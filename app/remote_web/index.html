@@ -3,10 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0a1122">
+<meta name="theme-color" content="#000000">
 <title>星屿剧场 · 手机遥控</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#0a1122;color:#f4f7ff;font:15px/1.5 system-ui,sans-serif;color-scheme:dark}main{margin:auto;max-width:580px;padding:max(22px,env(safe-area-inset-top)) 20px max(30px,env(safe-area-inset-bottom))}button,input{font:inherit;color:inherit}button{border:0;min-height:44px;padding:10px 16px;cursor:pointer;background:#25344d;border-radius:14px;font-weight:600;touch-action:manipulation}button:active{transform:scale(.97)}button:disabled{opacity:.48;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #79f2d2;outline-offset:3px}header,.row,.time{display:flex;align-items:center;justify-content:space-between;gap:12px}header{margin-bottom:24px;font-size:18px;font-weight:700}#link{font-size:12px;letter-spacing:.5px;color:#ffca88}#link::before{content:'●';margin-right:6px}.ok #link{color:#7beed0}.brand{display:flex;align-items:center;gap:10px}.logo{display:grid;place-items:center;width:32px;height:32px;border-radius:11px;background:#85f4d5;color:#0b2837}.screen{overflow:hidden;position:relative;padding:22px;border-radius:26px;border:1px solid #3a516c;background:radial-gradient(circle at 100% 0,#325b71,transparent 62%),linear-gradient(130deg,#253d63,#192437)}.screen::before{content:'';position:absolute;right:-48px;top:-96px;width:175px;height:175px;border-radius:50%;border:1px solid #98cee14d;box-shadow:0 0 0 28px #a0eaf60a,0 0 0 56px #a0eaf60a;pointer-events:none}.kicker{display:flex;align-items:center;gap:8px;color:#a3fae2;font-size:13px}.kicker svg{width:19px}h1{font-size:25px;margin:18px 0 2px;overflow-wrap:anywhere}h2{font-size:19px;margin:0 0 14px}p{margin:0;color:#b8cae1}progress{display:block;accent-color:#83f1d0;width:100%;height:6px;border:none;border-radius:12px;overflow:hidden;background:#3c536d;margin-top:18px}progress::-webkit-progress-bar{background:#3c536d}progress::-webkit-progress-value{background:#83f1d0}.time{margin:5px 0 16px;font-size:12px;color:#c9d9ed;font-variant-numeric:tabular-nums}.controls button{background:#ffffff1a;flex:1;min-height:50px}.controls #toggle,.active{background:#83f1d0;color:#0c2a30}.controls #toggle{flex:1.5}.library{margin-top:28px}input{width:100%;min-height:48px;padding:12px 16px;background:#151f34;border-radius:14px;border:1px solid #2a3a55}input::placeholder{color:#96abc5}details{padding:16px 0;border-bottom:1px solid #233248}summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;min-height:52px}summary::-webkit-details-marker{display:none}summary::after{content:'⌄';color:#aab9d1;font-size:20px;margin-left:auto}details[open] summary::after{transform:rotate(180deg)}.badge{display:grid;place-items:center;flex-shrink:0;width:44px;height:52px;background:linear-gradient(145deg,#364b69,#23314c);border-radius:12px;font-size:22px;font-weight:700;color:#bad5f7}.now .badge{background:#20443f;color:#99f9d8}.title{display:block;font-size:16px;font-weight:600;overflow-wrap:anywhere}.sub{color:#a4b8d4;font-size:13px}.synopsis{margin:14px 0;font-size:14px}.episodes{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:8px}.episodes button{padding:10px 8px;font-size:14px;overflow-wrap:anywhere}#message{color:#ffcf9e;margin-top:15px}#message:empty{margin:0}footer{padding-top:20px;text-align:center;color:#8099b8;font-size:12px}footer button{background:none;color:#c7d5ea;font-size:14px}.gap{margin-top:22px}#retry{margin-top:12px}#empty{text-align:center;padding:24px 0}svg{display:block}
+*{box-sizing:border-box}body{margin:0;color:#fff;background:#000;font:15px/1.5 system-ui,sans-serif;color-scheme:dark}main{max-width:620px;margin:auto;padding:0 18px calc(108px + env(safe-area-inset-bottom))}button,input{color:inherit;font:inherit;border:0;background:#1b1b1f;border-radius:24px;min-height:44px;padding:8px 16px}button{cursor:pointer;touch-action:manipulation}button:disabled{opacity:.42}button:active{transform:scale(.97)}header,.brand,.row,.time,.kicker{display:flex;align-items:center;justify-content:space-between;gap:10px}header{padding:max(22px,env(safe-area-inset-top)) 0 24px;font-weight:700;font-size:18px}#link{font-size:12px;font-weight:500;color:#aaa}#link:before{content:'●';margin-right:6px}.ok #link:before{color:#2ee06a}.logo{display:grid;place-items:center}.kicker{justify-content:start;color:#aaa;font-size:13px}.kicker svg{width:18px}h1{font-size:34px;line-height:1.16;letter-spacing:-.6px;margin:12px 0}p,.sub,footer,.time{margin:0;color:#99999f}h2{font-size:21px;margin:22px 0 12px}#subtitle,.time{font-size:13px}.screen{position:relative;isolation:isolate}.screen:before{content:'';position:absolute;z-index:-1;inset:-12px -18px -18px;background:linear-gradient(90deg,#000c,transparent),linear-gradient(transparent 55%,#000),var(--cover,none) center 30% / cover;filter:blur(2px) brightness(.76)}progress{width:100%;accent-color:white;height:6px;margin-top:20px}.controls{margin-top:12px}.controls button{flex:1;font-weight:600}.controls #toggle,.active{background:white;color:black}input{width:100%;height:50px;border-radius:15px;background:#141416;font-size:16px;margin:6px 0 12px}#go{margin-top:24px;width:100%;height:55px;font-size:16px;font-weight:600;border:2px solid transparent;border-radius:40px;background:linear-gradient(#101012,#101012) padding-box,linear-gradient(115deg,#9264ff,#ff719e,#ffc688,#43d9ff) border-box}#message{color:#f9b090}#message:not(:empty){margin-top:14px}
+nav{position:fixed;inset:auto 0 0;margin:auto;max-width:620px;display:flex;padding:6px 0 calc(8px + env(safe-area-inset-bottom));background:#141416f5;border-top:1px solid #ffffff14;backdrop-filter:blur(18px)}nav button{flex:1;min-width:0;border-radius:0;background:none;color:#8b8b92;font-size:12px;padding:4px}nav svg{width:23px;display:block;margin:0 auto 4px}nav [aria-current=true]{color:#fff;font-weight:700}#boards,.rail{display:flex;gap:10px;overflow:auto;scrollbar-width:none}#boards button{flex:none;padding:6px 12px;min-height:38px}.rail{margin:0 -18px;padding:0 18px;gap:13px;scroll-snap-type:x proximity}.rail button{background:none;text-align:left;flex:0 0 150px;padding:0;font-size:14px;font-weight:600;scroll-snap-align:center}.art{display:block;position:relative;border-radius:12px;overflow:hidden;aspect-ratio:3/4;background:linear-gradient(150deg,#423945,#17171a);margin-bottom:8px}.art img{width:100%;height:100%;object-fit:cover;display:block}.art span{position:absolute;left:8px;top:8px;border-radius:8px;background:#000a;padding:3px 8px;font-size:13px}.rail .sub{display:block;margin:3px 0;font-size:12px;font-weight:400}
+summary{display:flex;align-items:center;gap:13px;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}summary:after{content:'⌄';margin-left:auto;color:#aaa}details[open] summary:after{transform:rotate(180deg)}summary .art{width:61px;flex-shrink:0;margin:0}details{padding:14px 0;border-bottom:1px solid #ffffff14}.title,.sub{display:block}.title{font-size:17px;font-weight:600}.sub{font-size:13px;margin-top:4px}.synopsis{font-size:14px;margin:14px 0}.episodes{display:grid;grid-template-columns:repeat(auto-fill,minmax(50px,1fr));gap:9px}.episodes button{border-radius:11px;padding:6px}.now .title:before{content:'▶ ';font-size:13px}footer{text-align:center;font-size:12px;margin-top:28px}footer button{display:block;margin:0 auto 10px;background:none}#empty{text-align:center;padding:40px 0}[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -22,9 +24,10 @@
 </section>
 <p id="message" role="alert"></p><button id="retry" hidden>重新连接</button>
 <section class="library" id="library" hidden>
-<h2>选剧投到电视</h2><input type="search" id="query" placeholder="搜索剧名、题材或简介" aria-label="搜索剧集" maxlength="100" autocomplete="off">
+<button id="go">⌕　搜索剧名或拼音首字母</button><div id="shelves"></div>
+<h2 id="heading">选集</h2><div id="boards"></div><input type="search" id="query" placeholder="搜索剧名、题材或拼音首字母" aria-label="搜索剧集" maxlength="100" autocomplete="off">
 <div id="shows"></div><p id="empty" hidden>没有找到匹配的剧集</p>
-</section>
+<nav aria-label="手机遥控" id="tabs"></nav></section>
 <footer><button id="disconnect" hidden>断开连接</button><div>仅在可信的本地网络中使用</div></footer>
 </main>
 <script>
@@ -71,40 +74,97 @@ function controls() {
     button.classList.toggle('active', button.dataset.id === model?.episode);
   });
 }
-function filter() {
-  const q = el('query').value.toLowerCase().trim();
-  let shown = 0;
-  for (const details of el('shows').children) {
-    details.hidden = !details.dataset.match.includes(q);
-    if (!details.hidden) shown++;
-  }
-  el('empty').hidden = shown > 0;
+const sections = ['首页','预约','榜单','新剧','找剧','收藏'];
+const paths = ['M3 10 12 3 21 10V21H15V14H9V21H3Z','M4 5H20V21H4ZM8 3V8M16 3V8M4 11H20','M3 21V11H9V21ZM9 21V4H15V21ZM15 21V8H21V21Z','M3 5H21V19H3ZM10 9V15L15 12Z','M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21','M12 21C-9 8 7 -2 12 7C17 -2 33 8 12 21Z'];
+let tab=0, board='', images={}, imageRequest=false;
+sections.forEach((label,i)=>{
+  const link=create('button','');
+  link.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="'+paths[i]+'"/></svg>';
+  link.append(label); link.onclick=()=>navigate(i); el('tabs').append(link);
+});
+function navigate(i){
+  tab=i; library(model.items); controls(); window.scrollTo(0,0);
+  if(i===4) el('query').focus();
 }
-function library(items) {
-  const key = JSON.stringify(items);
-  if (key === lastCatalog) return;
-  const expanded = new Set(Array.from(el('shows').querySelectorAll('details[open]'), node => node.dataset.id));
-  lastCatalog = key;
-  el('shows').replaceChildren();
-  for (const show of items) {
-    const details = create('details','');
-    details.dataset.id = show.id;
-    details.dataset.match = [show.title,show.genre,show.summary].join(' ').toLowerCase();
-    details.open = expanded.has(show.id);
-    const summary = create('summary','');
-    const info = create('div','');
-    const labels = [show.genre, show.episodes.length + ' 集', show.favorite && '已收藏', show.reserved && '已预约'];
-    info.append(create('span','title',show.title),create('span','sub',labels.filter(Boolean).join(' · ')));
-    summary.append(create('span','badge',Array.from(show.title)[0]),info);
-    const episodes = create('div','episodes');
-    for (const episode of show.episodes) {
-      const button = create('button','',episode.title);
-      button.dataset.id = episode.id;
-      button.onclick = () => issue('select', episode.id);
-      episodes.append(button);
+el('go').onclick=()=>navigate(4);
+function art(show,rank){
+  const box=create('span','art'); const img=create('img','');img.alt='';img.dataset.cover=show.id;
+  if(images[show.id]) img.src=images[show.id];
+  box.append(img); if(rank) box.append(create('span','',String(rank)));return box;
+}
+async function loadArt(){
+  if(imageRequest || Object.keys(images).length) return;
+  imageRequest=true;
+  const current=session;
+  try {
+    const result=await send('posters');
+    if(session!==current) return;
+    for(const [id,data] of Object.entries(result.images)) images[id]='data:image/jpeg;base64,'+data;
+    document.querySelectorAll('[data-cover]').forEach(img=>{if(images[img.dataset.cover])img.src=images[img.dataset.cover];});
+    background();
+  } catch (_) { /* Text selection stays available without artwork. */ }
+  finally {imageRequest=false;}
+}
+function background(){
+  const show=model?.items.find(s=>s.episodes.some(e=>e.id===model.episode));
+  const url=images[show?.id];
+  if(url) document.querySelector('.screen').style.setProperty('--cover','url('+url+')');
+  else document.querySelector('.screen').style.removeProperty('--cover');
+}
+function filter(){
+  const q=tab===4?el('query').value.toLowerCase().replace(/\s/g,''):'';
+  let shown=0;
+  for(const details of el('shows').children){
+    details.hidden=!details.dataset.match.includes(q);
+    if(!details.hidden)shown++;
+  }
+  el('empty').textContent=({1:'还没有预约的剧',5:'还没有收藏'})[tab]||'没有找到匹配的剧集';
+  el('empty').hidden=shown>0;
+}
+function library(items){
+  const boards=model.boards||{};
+  if(!boards[board])board=Object.keys(boards)[0];
+  const key=JSON.stringify([items,boards,tab,board]);
+  if(key===lastCatalog)return;
+  lastCatalog=key;
+  const expanded=new Set(Array.from(el('shows').querySelectorAll('details[open]'),node=>node.dataset.id));
+  Array.from(el('tabs').children).forEach((btn,i)=>btn.setAttribute('aria-current',String(tab===i)));
+  el('query').hidden=tab!==4;el('go').hidden=tab!==0;
+  el('heading').textContent=['全部剧集','我的预约','排行榜','新剧推荐','找剧','我的收藏'][tab];
+  el('boards').replaceChildren();el('shelves').replaceChildren();el('shows').replaceChildren();
+  const byId=new Map(items.map(s=>[s.id,s]));
+  const ranked=name=>(boards[name]||[]).map(id=>byId.get(id)).filter(Boolean);
+  if(tab===2)for(const name of Object.keys(boards)){
+    const button=create('button',board===name?'active':'',name);
+    button.onclick=()=>{board=name;library(items);controls();};el('boards').append(button);
+  }
+  if(tab===0)for(const name of Object.keys(boards).slice(0,2)){
+    const row=create('div','rail');
+    for(const [i,show] of ranked(name).entries()){
+      const card=create('button','');card.append(art(show,i+1),show.title,create('span','sub',show.genre));
+      card.onclick=()=>{
+        const target=Array.from(el('shows').children).find(d=>d.dataset.id===show.id);
+        target.open=true;target.scrollIntoView({block:'center'});
+      };row.append(card);
     }
-    details.append(summary,create('p','synopsis',show.summary),episodes);
-    el('shows').append(details);
+    el('shelves').append(create('h2','',name),row);
+  }
+  const list=tab===1?items.filter(s=>s.reserved):tab===5?items.filter(s=>s.favorite):tab===2?ranked(board):tab===3?ranked('新剧榜'):items;
+  for(const [i,show] of list.entries()){
+    const details=create('details','');details.dataset.id=show.id;
+    const py=(show.pinyin||'').split(' ');
+    details.dataset.match=[show.title,show.genre,show.summary,py.join(''),py.map(s=>s[0]).join('')].join(' ').toLowerCase();
+    details.open=expanded.has(show.id);
+    const summary=create('summary','');const info=create('div','');
+    const labels=[show.genre,show.episodes.length+' 集',show.favorite&&'已收藏',show.reserved&&'已预约'];
+    info.append(create('span','title',show.title),create('span','sub',labels.filter(Boolean).join(' · ')));
+    summary.append(art(show,tab===2?i+1:0),info);
+    const episodes=create('div','episodes');
+    show.episodes.forEach((episode,j)=>{
+      const button=create('button','',String(j+1));button.setAttribute('aria-label',episode.title);button.title=episode.title;
+      button.dataset.id=episode.id;button.onclick=()=>issue('select',episode.id);episodes.append(button);
+    });
+    details.append(summary,create('p','synopsis',show.summary),episodes);el('shows').append(details);
   }
   filter();
 }
@@ -119,7 +179,7 @@ function render(data) {
   el('link').textContent = '已连接电视';
   el('library').hidden = false;
   el('retry').hidden = true;
-  library(data.items);
+  library(data.items);loadArt();background();
   const show = data.items.find(s => s.episodes.some(ep => ep.id === data.episode));
   for (const row of el('shows').children) row.classList.toggle('now', row.dataset.id === show?.id);
   el('player').hidden = !show;
@@ -139,7 +199,7 @@ function reset(reason) {
   clearTimeout(timer);
   store('');
   online = false;
-  model = lastCatalog = null;
+  model = lastCatalog = null;images={};background();tab=0;board='';el('query').value='';el('shelves').replaceChildren();
   el('link').textContent = '未连接';
   el('title').textContent = reason;
   el('subtitle').textContent = '请在电视上重新开启遥控，扫描新的二维码。';
@@ -180,7 +240,7 @@ async function issue(action, episode) {
   busy = true;
   el('message').textContent = '';
   controls();
-  try { render(await send('command', {action, episode, generation:model.generation})); }
+  try { render(await send('command', {action, episode, generation:model.generation})); if(action==='select')window.scrollTo(0,0); }
   catch (error) { failed(error); }
   finally { busy = false; controls(); schedule(); }
 }

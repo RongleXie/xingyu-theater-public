@@ -194,7 +194,7 @@
     }
   ],
   "boards": {
-    "本周热播": [
+    "热搜榜": [
       "tide",
       "train",
       "lantern",
@@ -204,19 +204,19 @@
       "bakery",
       "ballad"
     ],
-    "新剧速递": [
+    "新剧榜": [
       "radio",
       "valley",
       "train",
       "roof"
     ],
-    "悬疑冒险": [
+    "热播榜": [
       "lantern",
       "tide",
       "valley",
       "radio"
     ],
-    "暖心治愈": [
+    "臻果榜": [
       "bakery",
       "ballad",
       "train",

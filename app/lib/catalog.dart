@@ -81,6 +81,7 @@ class Drama {
     );
   }
 
+  String get pinyin => _pinyin;
   bool _matches(String query) =>
       title.toLowerCase().contains(query) ||
       genre.contains(query) ||
@@ -136,11 +137,44 @@ class Catalog {
   }
 }
 
+@immutable
+class Preferences {
+  const Preferences({
+    this.columns = 6,
+    this.gap = 31.4,
+    this.backdrop = true,
+    this.autoNext = false,
+  });
+  final int columns;
+  final double gap;
+  final bool backdrop, autoNext;
+  factory Preferences.read(Object? raw) {
+    if (raw is! _Json) return const Preferences();
+    final columns = raw['columns'], gap = raw['gap'];
+    return Preferences(
+      columns: columns is int && columns >= 4 && columns <= 8 ? columns : 6,
+      gap: gap is num && gap >= 8 && gap <= 42 ? gap.toDouble() : 31.4,
+      backdrop: raw['backdrop'] != false,
+      autoNext: raw['autoNext'] == true,
+    );
+  }
+  Map<String, dynamic> toJson() => {
+    'columns': columns,
+    'gap': gap,
+    'backdrop': backdrop,
+    'autoNext': autoNext,
+  };
+}
+
 /// Single writer per file. Publish an update once its file has been replaced.
 class Library extends ChangeNotifier {
   Library(this._file);
 
   final File _file;
+  Preferences _preferences = const Preferences();
+  Preferences get preferences => _preferences;
+  List<String> _history = const [];
+  List<String> get history => _history;
   Set<String> _favorites = const {};
   Set<String> _following = const {};
   Set<String> get following => _following;
@@ -179,12 +213,19 @@ class Library extends ChangeNotifier {
       }
       progress[_id(entry.key)] = seconds;
     }
-    _publish(
-      favorites,
-      reserved,
-      progress,
-      _list(data['following'] ?? []).map(_id).toSet(),
-    );
+    final following = _list(data['following'] ?? []).map(_id).toSet();
+    _preferences = Preferences.read(data['preferences']);
+    final history = data['history'];
+    if (history is List) {
+      _history = List.unmodifiable(
+        history
+            .whereType<String>()
+            .where((q) => q.isNotEmpty && q.length <= 100)
+            .toSet()
+            .take(8),
+      );
+    }
+    _publish(favorites, reserved, progress, following);
   });
 
   void _publish(
@@ -201,12 +242,19 @@ class Library extends ChangeNotifier {
   }
 
   Future<void> _save({
+    Preferences? preferences,
+    String? query,
     String? follow,
     String? favorite,
     String? reservation,
     String? episode,
     int? seconds,
   }) => _enqueue(() async {
+    final history = query == null
+        ? _history
+        : query.isEmpty
+        ? <String>[]
+        : [query, ..._history.where((q) => q != query)].take(8).toList();
     final following = {..._following};
     if (follow != null && !following.remove(follow)) following.add(follow);
     final favorites = {..._favorites};
@@ -230,6 +278,8 @@ class Library extends ChangeNotifier {
     await temp.writeAsString(
       jsonEncode({
         'version': 1,
+        'preferences': (preferences ?? _preferences).toJson(),
+        'history': history,
         'following': following.toList(),
         'favorites': favorites.toList(),
         'reserved': reserved.toList(),
@@ -238,8 +288,18 @@ class Library extends ChangeNotifier {
       flush: true,
     );
     await temp.rename(_file.path);
+    _history = List.unmodifiable(history);
+    _preferences = preferences ?? _preferences;
     _publish(favorites, reserved, progress, following);
   });
+
+  Future<void> savePreferences(Preferences value) => _save(preferences: value);
+  Future<void> clearHistory() => _save(query: '');
+  Future<void> remember(String text) {
+    final query = text.trim();
+    if (query.isEmpty || query.length > 100) return Future.value();
+    return _save(query: query);
+  }
 
   Future<void> toggleFollowing(String id) => _save(follow: _id(id));
   Future<void> toggleFavorite(String id) => _save(favorite: _id(id));

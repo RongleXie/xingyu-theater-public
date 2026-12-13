@@ -81,6 +81,38 @@ void main() {
     });
 
     test(
+      'remembers preferences and recent distinct searches across restarts',
+      () async {
+        await Future.wait([
+          library.savePreferences(
+            const Preferences(
+              columns: 4,
+              gap: 12,
+              backdrop: false,
+              autoNext: true,
+            ),
+          ),
+          for (int i = 0; i < 10; i++) library.remember('词$i'),
+          library.remember(' 词4 '),
+          library.saveProgress('tide-1', 9),
+        ]);
+        final copy = Library(file);
+        addTearDown(copy.dispose);
+        await copy.load();
+        expect(copy.history.length, 8);
+        expect(copy.history.first, '词4');
+        expect(copy.history, isNot(contains('词0')));
+        expect(copy.preferences.columns, 4);
+        expect(copy.preferences.gap, 12);
+        expect(copy.preferences.autoNext, isTrue);
+        expect(copy.preferences.backdrop, isFalse);
+        await copy.clearHistory();
+        await library.load();
+        expect(library.history, isEmpty);
+        expect(library.progress['tide-1'], 9);
+      },
+    );
+    test(
       'serializes overlapping updates and restores a fresh instance',
       () async {
         await library.load();

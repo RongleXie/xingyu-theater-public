@@ -17,6 +17,11 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   bool closed = false;
   bool broken = false;
   int plays = 0;
+  double rate = 1;
+  @override
+  Future<void> setSpeed(double speed) async {
+    rate = speed;
+  }
 
   @override
   Future<void> initialize() async {
@@ -76,6 +81,32 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test('auto next runs only once and respects cancellation', () async {
+    final first = queue.first, second = queue[1];
+    playback.autoNext = true;
+    await playback.select(episodes.first);
+    first.value = first.value.copyWith(isCompleted: true, isPlaying: false);
+    await second.started.future.timeout(const Duration(seconds: 3));
+    while (!playback.playing) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(playback.episode, episodes[1]);
+    second.value = second.value.copyWith(isCompleted: true, isPlaying: false);
+    playback.autoNext = false;
+    await Future<void>.delayed(Duration.zero);
+    expect(playback.episode, episodes[1]);
+  });
+  test('rate is applied to current and next episode', () async {
+    final first = queue.first;
+    final second = queue[1];
+    await playback.select(episodes.first);
+    await playback.changeSpeed(1.5);
+    expect(first.rate, 1.5);
+    await playback.next();
+    expect(second.rate, 1.5);
+    await playback.changeSpeed(-2);
+    expect(playback.speed, 1.5);
+  });
   test(
     'pause, switch, resume and close persist episode-specific progress',
     () async {

@@ -61,7 +61,7 @@ void main() {
     await boot(t);
     await t.tap(find.text('排行榜'));
     await t.pumpAndSettle();
-    await t.tap(find.text(catalog.boards.keys.last));
+    await t.tap(find.text('臻果榜'));
     await t.pumpAndSettle();
     expect(
       find.text('1   ${catalog.boards.values.last.first.title}'),
@@ -115,4 +115,44 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('站台以南'), findsOneWidget);
   });
+  testWidgets(
+    'screen keyboard filters by initials and backspace restores results',
+    (t) async {
+      await boot(t);
+      await t.tap(find.byKey(const ValueKey('action-2')));
+      await t.pumpAndSettle();
+      for (final key in ['C', 'X', 'L', 'X']) {
+        await t.tap(find.byKey(ValueKey('letter-$key')));
+        await t.pumpAndSettle();
+      }
+      expect(find.byKey(const ValueKey('tide')), findsOneWidget);
+      expect(find.byKey(const ValueKey('train')), findsNothing);
+      await t.tap(find.byKey(const ValueKey('letter-退格')));
+      await t.pumpAndSettle();
+      expect(
+        t.widget<TextField>(find.byType(TextField)).controller!.text,
+        'CXL',
+      );
+    },
+  );
+
+  testWidgets(
+    'calendar keeps a common left edge and switches from preview to reservations',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(1264, 681);
+      addTearDown(t.view.resetDevicePixelRatio);
+      addTearDown(t.view.resetPhysicalSize);
+      await boot(t);
+      await t.tap(find.text('新剧日历'));
+      await t.pumpAndSettle();
+      expect(t.getTopLeft(find.text('待上线')).dx, lessThan(90));
+      await t.tap(find.text('已上线'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('tide')), findsOneWidget);
+      await t.tap(find.text('已预约'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('还没有预约'), findsOneWidget);
+    },
+  );
 }

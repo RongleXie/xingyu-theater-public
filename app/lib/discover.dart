@@ -12,7 +12,7 @@ const _tabs = [
   '搜索',
   '设置',
 ];
-const _muted = Color(0xffaaa9b1);
+const _muted = Color(0xffa0a0a9);
 
 Widget _photo(
   Drama d, {
@@ -32,14 +32,14 @@ Widget _photo(
 
 BoxDecoration _glass(double r) => BoxDecoration(
   borderRadius: BorderRadius.circular(r),
-  border: Border.all(color: const Color(0x42ffffff)),
+  border: Border.all(color: const Color(0x38ffffff)),
   gradient: const LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    colors: [Color(0x22ffffff), Color(0x0affffff)],
+    colors: [Color(0x23ffffff), Color(0x0fffffff)],
   ),
   boxShadow: const [
-    BoxShadow(color: Color(0x19000000), blurRadius: 14, offset: Offset(0, 6)),
+    BoxShadow(color: Color(0x0c000000), blurRadius: 16, offset: Offset(0, 3)),
   ],
 );
 
@@ -66,29 +66,44 @@ extension _Discover on _LoungeState {
     fit: StackFit.expand,
     children: [
       if (showBackdrop) ...[
-        ImageFiltered(
-          imageFilter: ui.ImageFilter.blur(
-            sigmaX: 36,
-            sigmaY: 36,
-            tileMode: ui.TileMode.clamp,
-          ),
-          child: _photo(d, width: 96, alignment: const Alignment(0, -.45)),
-        ),
         const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                Color(0xa40c0e11),
-                Color(0xc61c0e08),
-                Color(0xf8090504),
-                Color(0xff050403),
+                Color(0xff30241c),
+                Color(0xff171310),
+                Color(0xff402923),
+                Color(0xff302016),
+                Color(0xff0f0a08),
+                Color(0xff050302),
               ],
-              stops: [0, .52, .88, 1],
+              stops: [0, .09, .42, .60, .88, 1],
             ),
           ),
         ),
+        Opacity(
+          opacity: .065,
+          child: ShaderMask(
+            shaderCallback: (bounds) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.white, Colors.white, Colors.transparent],
+              stops: [0, .48, .78],
+            ).createShader(bounds),
+            blendMode: BlendMode.dstIn,
+            child: ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(
+                sigmaX: 34,
+                sigmaY: 34,
+                tileMode: ui.TileMode.clamp,
+              ),
+              child: _photo(d, width: 96, alignment: const Alignment(0, -.45)),
+            ),
+          ),
+        ),
+        const CustomPaint(painter: _HeaderLights()),
       ] else
         const ColoredBox(color: base),
     ],
@@ -104,23 +119,50 @@ extension _Discover on _LoungeState {
     bool glass = true,
     Key? key,
   }) => DecoratedBox(
-    decoration: glass ? _glass(40 * s) : const BoxDecoration(),
+    decoration: glass
+        ? _glass(40 * s)
+        : BoxDecoration(
+            borderRadius: BorderRadius.circular(40 * s),
+            boxShadow: active
+                ? const [
+                    BoxShadow(
+                      blurRadius: 14,
+                      offset: Offset(0, 3),
+                      color: Colors.black45,
+                    ),
+                  ]
+                : null,
+          ),
     child: TextButton(
       key: key,
       autofocus: focus,
       onPressed: tap,
-      style: TextButton.styleFrom(
-        padding: EdgeInsets.zero,
-        minimumSize: Size.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        shape: const StadiumBorder(),
-        backgroundColor: active ? Colors.white : null,
-        foregroundColor: active
-            ? Colors.black
-            : large
-            ? Colors.white
-            : _muted,
-      ),
+      style:
+          TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            shape: const StadiumBorder(),
+            backgroundColor: active ? Colors.white : null,
+            foregroundColor: active
+                ? Colors.black
+                : large
+                ? Colors.white
+                : _muted,
+          ).copyWith(
+            side: keyboardNavigation
+                ? null
+                : const WidgetStatePropertyAll(BorderSide.none),
+            overlayColor: keyboardNavigation
+                ? null
+                : WidgetStateProperty.resolveWith(
+                    (states) =>
+                        states.contains(WidgetState.hovered) ||
+                            states.contains(WidgetState.pressed)
+                        ? Colors.white12
+                        : Colors.transparent,
+                  ),
+          ),
       child: Center(
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -128,8 +170,12 @@ extension _Discover on _LoungeState {
             if (icon != null)
               Icon(
                 icon,
-                size: (large ? 20 : 18) * s,
-                color: large ? Colors.white : const Color(0xffdddde2),
+                size: (large || label.isEmpty ? 20 : 18) * s,
+                color: large
+                    ? Colors.white
+                    : label.isEmpty
+                    ? const Color(0xffdddde2)
+                    : _muted,
               ),
             if (icon != null && label.isNotEmpty) SizedBox(width: 8 * s),
             if (label.isNotEmpty)
@@ -137,6 +183,8 @@ extension _Discover on _LoungeState {
                 label,
                 style: TextStyle(
                   fontSize: (large ? 19 : 16) * s,
+                  letterSpacing: 0,
+                  height: 1.3,
                   fontWeight: active || large
                       ? FontWeight.w700
                       : FontWeight.w500,
@@ -149,13 +197,13 @@ extension _Discover on _LoungeState {
   );
   Widget header(double s) {
     const actions = [
-      Icons.dashboard_rounded,
+      Icons.grid_view_rounded,
       Icons.person_outline_rounded,
       Icons.search_rounded,
       Icons.settings_outlined,
     ];
     return SizedBox(
-      height: 121 * s,
+      height: 100 * s,
       child: Stack(
         children: [
           Positioned(
@@ -248,14 +296,37 @@ extension _Discover on _LoungeState {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                _photo(d, width: 1280, alignment: const Alignment(0, -.3)),
+                if (d.id == 'lantern') ...[
+                  Transform.scale(
+                    scale: 1.18,
+                    alignment: Alignment.centerLeft,
+                    child: _photo(
+                      d,
+                      width: 1440,
+                      alignment: const Alignment(0, -.70),
+                    ),
+                  ),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          Color(0x24181410),
+                          Color(0x619f532a),
+                          Color(0x8ff19e49),
+                        ],
+                        stops: [0, .76, 1],
+                      ),
+                    ),
+                  ),
+                ] else
+                  _photo(d, width: 1280, alignment: const Alignment(0, -.2)),
                 const DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       colors: [
-                        Color(0xec0c0806),
-                        Color(0x98150905),
-                        Color(0x39130b06),
+                        Color(0xf01d1715),
+                        Color(0x871a0e0b),
+                        Color(0x15130b06),
                       ],
                     ),
                   ),
@@ -268,7 +339,7 @@ extension _Discover on _LoungeState {
                       colors: [
                         Colors.transparent,
                         Color(0x1d000000),
-                        Color(0xba090504),
+                        Color(0xa5090504),
                       ],
                       stops: [0, .4, 1],
                     ),
@@ -281,6 +352,7 @@ extension _Discover on _LoungeState {
                     d.title,
                     style: TextStyle(
                       fontSize: 30 * s,
+                      color: Colors.white,
                       height: 1.34,
                       fontWeight: FontWeight.bold,
                     ),
@@ -308,7 +380,7 @@ extension _Discover on _LoungeState {
                     style: TextStyle(
                       fontSize: 15 * s,
                       height: 1.55,
-                      color: const Color(0xd0ffffff),
+                      color: const Color(0xc8ffffff),
                     ),
                   ),
                 ),
@@ -359,7 +431,7 @@ extension _Discover on _LoungeState {
                           onTap: () => refresh(() => feature = i),
                           child: Padding(
                             padding: EdgeInsets.symmetric(
-                              horizontal: 2.6 * s,
+                              horizontal: 2.4 * s,
                               vertical: 12 * s,
                             ),
                             child: Container(
@@ -393,12 +465,12 @@ extension _Discover on _LoungeState {
     );
   }
 
-  Widget poster(Drama d, int index, double s) {
+  Widget poster(Drama d, int index, double s, {String? shelf}) {
     final time = library.progress[resumeEpisode(d).id] ?? 0;
     return SizedBox(
       width: 160 * s,
       child: TextButton(
-        key: ValueKey(d.id),
+        key: ValueKey(shelf == null ? d.id : '$shelf-${d.id}'),
         onPressed: () => openDetail(d),
         style: TextButton.styleFrom(
           padding: EdgeInsets.zero,
@@ -418,44 +490,7 @@ extension _Discover on _LoungeState {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    _photo(d),
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Colors.transparent, Color(0xb5080402)],
-                          stops: [.46, 1],
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: 6 * s,
-                      right: 6 * s,
-                      bottom: 32 * s,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          d.title,
-                          style: TextStyle(
-                            fontFamily: 'KaiTi',
-                            fontSize: 32 * s,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 1 * s,
-                            color: index.isOdd
-                                ? const Color(0xffffdfa4)
-                                : Colors.white,
-                            shadows: const [
-                              Shadow(
-                                blurRadius: 6,
-                                color: Colors.black,
-                                offset: Offset(1, 2),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                    _PosterArt(d),
                     Positioned(
                       left: 6 * s,
                       bottom: 5 * s,
@@ -484,15 +519,123 @@ extension _Discover on _LoungeState {
               ),
             ),
             SizedBox(height: 10 * s),
+            if (tab == 3 && calendarFilter == 0)
+              Text(
+                '下一季 · 周${["一", "二", "三", "四", "五", "六", "日"][index % 7]} 20:00',
+                style: TextStyle(color: Colors.white70, fontSize: 14 * s),
+              ),
             Text(
               '${tab == 5 ? "${index + 1}   " : ""}${d.title}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12 * s, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                fontSize: 12 * s,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0,
+              ),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget searchPanel(double s) {
+    void type(String key) {
+      final text = search.text;
+      final range = search.selection;
+      final end = range.isValid ? range.end : text.length;
+      var start = range.isValid ? range.start : text.length;
+      if (key == '退格' && start == end && start > 0) {
+        start -= text.substring(0, start).characters.last.length;
+      }
+      if (key != '退格' && text.length - (end - start) >= 100) {
+        return;
+      }
+      final insert = key == '退格' ? '' : key;
+      refresh(
+        () => search.value = TextEditingValue(
+          text: text.replaceRange(start, end, insert),
+          selection: TextSelection.collapsed(offset: start + insert.length),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          autofocus: true,
+          controller: search,
+          inputFormatters: [LengthLimitingTextInputFormatter(100)],
+          textInputAction: TextInputAction.search,
+          onSubmitted: (q) => unawaited(persist(library.remember(q))),
+          onChanged: (_) => refresh(() {}),
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: Colors.black38,
+            border: const OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(32)),
+            ),
+            prefixIcon: const Icon(Icons.search),
+            hintText: '搜索剧名或拼音首字母',
+            suffixIcon: IconButton(
+              tooltip: '清空',
+              onPressed: () => refresh(search.clear),
+              icon: const Icon(Icons.clear),
+            ),
+          ),
+        ),
+        SizedBox(height: 14 * s),
+        Wrap(
+          spacing: 6 * s,
+          runSpacing: 6 * s,
+          children: [
+            for (final key in [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), '退格'])
+              SizedBox(
+                width: (1143 * s - 8 * 6 * s) / 9 - .01,
+                height: 42 * s,
+                child: pill(
+                  s,
+                  key,
+                  () => type(key),
+                  key: ValueKey('letter-$key'),
+                ),
+              ),
+          ],
+        ),
+        if (search.text.isEmpty && library.history.isNotEmpty)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '历史搜索   ',
+                style: TextStyle(fontSize: 18 * s, color: Colors.white70),
+              ),
+              for (final q in library.history)
+                link(q, () => refresh(() => search.text = q)),
+              link('清空历史', () => unawaited(persist(library.clearHistory()))),
+            ],
+          ),
+        if (search.text.isEmpty)
+          Padding(
+            padding: EdgeInsets.only(top: 12 * s),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '热搜   ',
+                  style: TextStyle(fontSize: 18 * s, color: Colors.white70),
+                ),
+                for (final drama in catalog.boards.values.first.take(4))
+                  link(
+                    drama.title,
+                    () => refresh(() => search.text = drama.title),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
@@ -503,12 +646,18 @@ extension _Discover on _LoungeState {
     if (lantern > 1) features.insert(1, features.removeAt(lantern));
     final slides = features.take(6).toList();
     final selected = slides[feature % slides.length];
-    final newest = catalog.boards['新剧速递'] ?? catalog.items;
+    final ranks = catalog.boards.keys.toList();
+    final newest = catalog.boards['新剧榜'] ?? catalog.items;
     final entries = switch (tab) {
       1 =>
         catalog.items.where((d) => library.following.contains(d.id)).toList(),
       2 => recent,
-      3 => catalog.items.where((d) => library.reserved.contains(d.id)).toList(),
+      3 => switch (calendarFilter) {
+        0 => newest,
+        1 => catalog.items,
+        _ =>
+          catalog.items.where((d) => library.reserved.contains(d.id)).toList(),
+      },
       4 => newest,
       5 => catalog.boards.values.elementAt(board),
       6 =>
@@ -518,15 +667,13 @@ extension _Discover on _LoungeState {
       7 =>
         catalog.items.where((d) => library.favorites.contains(d.id)).toList(),
       8 => catalog.search(search.text),
-      _ => [
-        ...catalog.items.where((d) => d != selected).take(5),
-        selected,
-        ...catalog.items.where((d) => d != selected).skip(5),
-      ],
+      _ => [...catalog.items.where((d) => d != selected).take(5), selected],
     };
     return LayoutBuilder(
       builder: (context, box) {
         final s = box.maxWidth / 1264;
+        final tileScale =
+            s * (1117 - (columns - 1) * posterGap) / columns / 160;
         return MediaQuery.withClampedTextScaling(
           maxScaleFactor: 1.12,
           child: Stack(
@@ -535,134 +682,218 @@ extension _Discover on _LoungeState {
               ambient(selected),
               Column(
                 children: [
-                  header(s),
+                  SizedBox(height: 100 * s),
                   Expanded(
-                    child: Scrollbar(
+                    child: RawScrollbar(
+                      radius: Radius.circular(4 * s),
+                      thickness: 6.6 * s,
+                      crossAxisMargin: 1.4 * s,
+                      thumbColor: const Color(0x55ffffff),
                       thumbVisibility: true,
                       controller: scroll,
-                      child: SingleChildScrollView(
-                        controller: scroll,
-                        padding: EdgeInsets.fromLTRB(
-                          60.5 * s,
-                          0,
-                          60.5 * s,
-                          36 * s,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (tab == 0) spotlight(s, slides),
-                            if (tab == 5 || tab == 6)
-                              Wrap(
-                                spacing: 6,
-                                children: [
-                                  for (final (i, name)
-                                      in (tab == 5
-                                              ? catalog.boards.keys.toList()
-                                              : genres)
-                                          .indexed)
-                                    link(
-                                      name,
-                                      () => refresh(() {
-                                        if (tab == 5) {
-                                          board = i;
-                                        } else {
-                                          category = i;
-                                        }
-                                      }),
-                                      selected:
-                                          i == (tab == 5 ? board : category),
-                                    ),
-                                ],
-                              ),
-                            if (tab == 8)
-                              TextField(
-                                autofocus: true,
-                                controller: search,
-                                onChanged: (_) => refresh(() {}),
-                                decoration: InputDecoration(
-                                  filled: true,
-                                  fillColor: Colors.black38,
-                                  border: const OutlineInputBorder(
-                                    borderRadius: BorderRadius.all(
-                                      Radius.circular(32),
-                                    ),
-                                  ),
-                                  prefixIcon: const Icon(Icons.search),
-                                  hintText: '搜索剧名或拼音首字母',
-                                  suffixIcon: IconButton(
-                                    onPressed: () => refresh(search.clear),
-                                    icon: const Icon(Icons.clear),
-                                  ),
+                      child: ScrollConfiguration(
+                        behavior: ScrollConfiguration.of(context)
+                            .copyWith(scrollbars: false),
+                        child: SingleChildScrollView(
+                          controller: scroll,
+                          padding: EdgeInsets.fromLTRB(
+                            60.5 * s,
+                            21 * s,
+                            60.5 * s,
+                            36 * s,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const SizedBox(width: double.infinity),
+                              if (tab == 0) spotlight(s, slides),
+                              if (tab == 5 || tab == 6)
+                                Wrap(
+                                  spacing: 6,
+                                  children: [
+                                    for (final (i, name)
+                                        in (tab == 5 ? ranks : genres).indexed)
+                                      link(
+                                        name,
+                                        () => refresh(() {
+                                          if (tab == 5) {
+                                            board = i;
+                                          } else {
+                                            category = i;
+                                          }
+                                        }),
+                                        selected:
+                                            i == (tab == 5 ? board : category),
+                                      ),
+                                  ],
                                 ),
-                              ),
-                            if (tab == 7)
-                              Wrap(
-                                children: [
-                                  link('我的追剧', () => navigate(1)),
-                                  link('已预约的剧', () => navigate(3)),
-                                  link('观看历史', () => navigate(2)),
-                                ],
-                              ),
-                            Padding(
-                              padding: EdgeInsets.only(
-                                top: 19 * s,
-                                bottom: 11 * s,
-                              ),
-                              child: Text(
-                                switch (tab) {
-                                  0 => '热门剧',
-                                  1 => '我的追剧',
-                                  3 => '已预约的剧',
-                                  5 => catalog.boards.keys.elementAt(board),
-                                  7 => '我的收藏',
-                                  8 => '搜索结果',
-                                  _ => _tabs[tab],
-                                },
-                                style: TextStyle(
-                                  fontSize: 27 * s,
-                                  height: 1.35,
-                                  fontWeight: FontWeight.w700,
+                              if (tab == 3)
+                                Wrap(
+                                  spacing: 10,
+                                  children: [
+                                    for (final (i, label) in [
+                                      '待上线',
+                                      '已上线',
+                                      '已预约',
+                                    ].indexed)
+                                      link(
+                                        label,
+                                        () => refresh(() => calendarFilter = i),
+                                        selected: calendarFilter == i,
+                                      ),
+                                  ],
                                 ),
-                              ),
-                            ),
-                            if (tab == 9) ...[
-                              SwitchListTile(
-                                title: const Text('背景随推荐变化'),
-                                value: showBackdrop,
-                                onChanged: (v) =>
-                                    refresh(() => showBackdrop = v),
-                              ),
-                              link('手机遥控', pairing, icon: Icons.phonelink),
-                              link('返回发现', back, icon: Icons.arrow_back),
-                            ] else ...[
-                              if (entries.isEmpty)
-                                Text(
+                              if (tab == 8) searchPanel(s),
+                              if (tab == 7)
+                                Wrap(
+                                  children: [
+                                    link('我的追剧', () => navigate(1)),
+                                    link('已预约的剧', () {
+                                      calendarFilter = 2;
+                                      navigate(3);
+                                    }),
+                                    link('观看历史', () => navigate(2)),
+                                  ],
+                                ),
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  top: 19 * s,
+                                  bottom: 11 * s,
+                                ),
+                                child: Text(
                                   switch (tab) {
-                                    1 => '还没有追剧，在详情中选择「加入追剧」',
-                                    2 => '还没有观看记录',
-                                    3 => '还没有预约，离线片库暂无上线排期',
-                                    8 => '没有找到相关剧目，试试其他关键词',
-                                    _ => '还没有收藏，在详情中选择「收藏本剧」',
+                                    0 => '热门剧',
+                                    1 => '我的追剧',
+                                    3 => [
+                                      '下一季预告 · 离线示例',
+                                      '已上线剧目',
+                                      '已预约的剧',
+                                    ][calendarFilter],
+                                    5 => ranks[board],
+                                    7 => '我的收藏',
+                                    8 => '搜索结果',
+                                    _ => _tabs[tab],
                                   },
-                                  style: const TextStyle(color: Colors.white70),
+                                  style: TextStyle(
+                                    fontSize: 27 * s,
+                                    color: Colors.white,
+                                    height: 1.35,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                              Wrap(
-                                spacing: 31.4 * s,
-                                runSpacing: 20 * s,
-                                children: [
-                                  for (final (i, d) in entries.indexed)
-                                    poster(d, i, s),
-                                ],
                               ),
+                              if (tab == 9) ...[
+                                const Text('界面与播放', style: _heading),
+                                SwitchListTile(
+                                  title: const Text('自动连播'),
+                                  subtitle: const Text('一集播完自动进入下一集'),
+                                  value: player.autoNext,
+                                  onChanged: (v) {
+                                    refresh(() => player.autoNext = v);
+                                    saveSettings();
+                                  },
+                                ),
+                                ListTile(
+                                  title: const Text('每行封面数'),
+                                  subtitle: Slider(
+                                    value: columns.toDouble(),
+                                    min: 4,
+                                    max: 8,
+                                    divisions: 4,
+                                    label: '$columns',
+                                    onChangeEnd: (_) => saveSettings(),
+                                    onChanged: (v) =>
+                                        refresh(() => columns = v.round()),
+                                  ),
+                                  trailing: Text('$columns 张'),
+                                ),
+                                ListTile(
+                                  title: const Text('海报间距'),
+                                  subtitle: Slider(
+                                    value: posterGap,
+                                    min: 8,
+                                    max: 42,
+                                    onChangeEnd: (_) => saveSettings(),
+                                    onChanged: (v) =>
+                                        refresh(() => posterGap = v),
+                                  ),
+                                  trailing: Text('${posterGap.round()}'),
+                                ),
+                                SwitchListTile(
+                                  title: const Text('背景随推荐变化'),
+                                  value: showBackdrop,
+                                  onChanged: (v) {
+                                    refresh(() => showBackdrop = v);
+                                    saveSettings();
+                                  },
+                                ),
+                                link('手机遥控', pairing, icon: Icons.phonelink),
+                                link('返回发现', back, icon: Icons.arrow_back),
+                              ] else ...[
+                                if (entries.isEmpty)
+                                  Text(
+                                    switch (tab) {
+                                      1 => '还没有追剧，在详情中选择「加入追剧」',
+                                      2 => '还没有观看记录',
+                                      3 => '还没有预约，在详情页选择预约',
+                                      8 => '没有找到相关剧目，试试其他关键词',
+                                      _ => '还没有收藏，在详情中选择「收藏本剧」',
+                                    },
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                    ),
+                                  ),
+                                Wrap(
+                                  spacing: posterGap * s,
+                                  runSpacing: 20 * s,
+                                  children: [
+                                    for (final (i, d) in entries.indexed)
+                                      poster(d, i, tileScale),
+                                  ],
+                                ),
+                                if (tab == 0)
+                                  for (final shelf
+                                      in catalog.boards.entries.skip(1)) ...[
+                                    Padding(
+                                      padding: EdgeInsets.only(
+                                        top: 42 * s,
+                                        bottom: 16 * s,
+                                      ),
+                                      child: Text(
+                                        shelf.key,
+                                        style: TextStyle(
+                                          fontSize: 27 * s,
+                                          height: 1.35,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                    Wrap(
+                                      spacing: posterGap * s,
+                                      runSpacing: 20 * s,
+                                      children: [
+                                        for (final (i, d)
+                                            in shelf.value.indexed)
+                                          poster(
+                                            d,
+                                            i,
+                                            tileScale,
+                                            shelf: shelf.key,
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ],
               ),
+              Align(alignment: Alignment.topCenter, child: header(s)),
             ],
           ),
         );

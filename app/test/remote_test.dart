@@ -38,6 +38,7 @@ void main() {
   }) async {
     server = RemoteServer(
       html: '<html>星屿剧场</html>',
+      posters: () async => {'tide': 'picture'},
       pairLifetime: expiredPin ? Duration.zero : const Duration(minutes: 2),
       sessionLifetime: expiredSession
           ? Duration.zero
@@ -91,6 +92,12 @@ void main() {
     expect(server.pairingUrl, isEmpty);
   }
 
+  test('posters are available to a paired phone', () async {
+    await start();
+    await post('posters', status: 401);
+    await pair();
+    expect((await post('posters'))['images'], {'tide': 'picture'});
+  });
   test('bind requires an explicit LAN address', () {
     expect(RemoteServer.isLocal(InternetAddress.anyIPv4), isFalse);
     expect(RemoteServer.isLocal(InternetAddress.loopbackIPv6), isFalse);

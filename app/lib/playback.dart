@@ -16,6 +16,7 @@ abstract interface class PlaybackBackend {
   Future<void> play();
   Future<void> pause();
   Future<void> seekTo(Duration position);
+  Future<void> setSpeed(double speed);
   Future<void> dispose();
 }
 
@@ -64,6 +65,8 @@ class _VideoBackend implements PlaybackBackend {
   @override
   Future<void> seekTo(Duration position) => _controller.seekTo(position);
   @override
+  Future<void> setSpeed(double speed) => _controller.setPlaybackSpeed(speed);
+  @override
   Future<void> dispose() => _controller.dispose();
 }
 
@@ -91,6 +94,27 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   String? _error;
   String? _saveError;
   int _lastCheckpoint = 0;
+  static const speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
+  double _speed = 1;
+  double get speed => _speed;
+  bool _speedBusy = false;
+  Future<void> changeSpeed(double speed) async {
+    if (!speeds.contains(speed) || _speedBusy || _disposed) return;
+    final backend = _backend;
+    if (backend != null && _loading) return;
+    _speedBusy = true;
+    try {
+      await backend?.setSpeed(speed).timeout(_deadline);
+      if (!_disposed && backend == _backend) {
+        _speed = speed;
+        notifyListeners();
+      }
+    } finally {
+      _speedBusy = false;
+    }
+  }
+
+  bool autoNext = false;
   bool _wasComplete = false;
   Future<void> _saving = Future.value();
 
@@ -160,6 +184,14 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(_save());
     }
     notifyListeners();
+    if (completedNow && autoNext && !_hidden && _autoplay) {
+      final token = _generation;
+      scheduleMicrotask(() {
+        if (_current(token) && _autoplay && !_hidden && autoNext) {
+          unawaited(next());
+        }
+      });
+    }
   }
 
   Future<void> _release() async {
@@ -221,6 +253,14 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         await backend.seekTo(Duration(seconds: resume)).timeout(_deadline);
         if (!_current(token) || _backend != backend) return;
         _lastCheckpoint = resume;
+      }
+      if (_speed != 1) {
+        try {
+          await backend.setSpeed(_speed).timeout(_deadline);
+        } catch (_) {
+          if (_current(token)) _speed = 1;
+        }
+        if (!_current(token) || _backend != backend) return;
       }
       _loading = false;
       if (_autoplay && !_hidden) await backend.play().timeout(_deadline);

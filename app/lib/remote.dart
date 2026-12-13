@@ -9,6 +9,7 @@ class RemoteServer {
     required this.snapshot,
     required this.command,
     required this.html,
+    this.posters,
     this.pairLifetime = const Duration(minutes: 2),
     this.sessionLifetime = const Duration(hours: 2),
   });
@@ -17,6 +18,7 @@ class RemoteServer {
   final Future<void> Function(String action, String? episode, int generation)
   command;
   final String html;
+  final Future<Map<String, String>> Function()? posters;
   final Duration pairLifetime;
   final Duration sessionLifetime;
   final _random = Random.secure();
@@ -123,7 +125,7 @@ class RemoteServer {
         ..set('X-Content-Type-Options', 'nosniff')
         ..set(
           'Content-Security-Policy',
-          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         );
       try {
         final data = await _route(request, epoch);
@@ -181,6 +183,7 @@ class RemoteServer {
         !const {
           '/v1/pair',
           '/v1/state',
+          '/v1/posters',
           '/v1/command',
           '/v1/revoke',
         }.contains(path)) {
@@ -219,6 +222,11 @@ class RemoteServer {
       return {'revoked': true};
     }
     if (path == '/v1/state') return snapshot();
+    if (path == '/v1/posters') {
+      final images = await posters?.call();
+      if (epoch != _epoch || !paired) throw const _Problem(401, '会话已关闭');
+      return {'images': images ?? <String, String>{}};
+    }
     if (++_commands > 6) throw const _Problem(429, '操作太快，请稍后再试');
     if (_busy) throw const _Problem(409, '正在切换，请稍后再试');
     final action = body['action'];

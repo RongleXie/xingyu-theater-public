@@ -22,7 +22,16 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 flutter:
   uses-material-design: true
+  fonts:
+    - family: NotoSansSC
+      fonts:
+        - asset: assets/fonts/NotoSansSC.ttf
+    - family: MaShanZheng
+      fonts:
+        - asset: assets/fonts/MaShanZheng.ttf
   assets:
+    - assets/fonts/NotoSansSC-OFL.txt
+    - assets/fonts/MaShanZheng-OFL.txt
     - assets/catalog.json
     - assets/media/
     - assets/posters/

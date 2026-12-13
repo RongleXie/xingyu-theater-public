@@ -61,7 +61,7 @@ extension _Screens on _LoungeState {
                       child: SizedBox(
                         width: box.maxWidth * .19,
                         height: box.maxWidth * .253,
-                        child: _photo(d, width: 640),
+                        child: _PosterArt(d),
                       ),
                     ),
                     SizedBox(width: 34 * s),
@@ -189,99 +189,149 @@ extension _Screens on _LoungeState {
       );
     },
   );
+  Widget speedControl() => PopupMenuButton<double>(
+    tooltip: '播放倍速',
+    initialValue: player.speed,
+    onSelected: (speed) async {
+      try {
+        await player.changeSpeed(speed);
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('当前播放器不支持此倍速')));
+        }
+      }
+    },
+    itemBuilder: (_) => [
+      for (final speed in Playback.speeds)
+        CheckedPopupMenuItem(
+          value: speed,
+          checked: player.speed == speed,
+          child: Text('$speed×'),
+        ),
+    ],
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Text(
+        '倍速  ${player.speed}×',
+        style: const TextStyle(fontSize: 16, color: Colors.white),
+      ),
+    ),
+  );
   Widget screen() {
     final d = detail!;
     final e = player.episode!;
     final togglePlay = player.playing ? player.pause : player.play;
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.mediaPlayPause): togglePlay,
-        const SingleActivator(LogicalKeyboardKey.mediaTrackNext): player.next,
-      },
-      child: ColoredBox(
-        color: Colors.black,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            player.surface,
-            if (player.loading)
-              const Center(child: CircularProgressIndicator()),
-            if (player.error != null) Center(child: Text(player.error!)),
-            Align(
-              alignment: Alignment.topLeft,
-              child: ColoredBox(
-                color: Colors.black54,
-                child: link(
-                  '${d.title}   /   ${e.title}',
-                  back,
-                  icon: Icons.arrow_back,
-                ),
-              ),
-            ),
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Colors.black87],
+    final show = controlsVisible || !player.playing;
+    return Listener(
+      onPointerDown: (_) => revealControls(),
+      onPointerHover: (_) => revealControls(),
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.mediaPlayPause): togglePlay,
+          const SingleActivator(LogicalKeyboardKey.mediaTrackNext): player.next,
+        },
+        child: ColoredBox(
+          color: Colors.black,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              player.surface,
+              if (player.loading)
+                const Center(child: CircularProgressIndicator()),
+              if (player.error != null) Center(child: Text(player.error!)),
+              if (show)
+                Align(
+                  alignment: Alignment.topLeft,
+                  child: ColoredBox(
+                    color: Colors.black54,
+                    child: link(
+                      '${d.title}   /   ${e.title}',
+                      back,
+                      icon: Icons.arrow_back,
+                    ),
                   ),
                 ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 32,
-                  vertical: 14,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (player.saveError != null) Text(player.saveError!),
-                    Row(
+              if (show)
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Colors.black87],
+                      ),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 32,
+                      vertical: 14,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(_time(player.position)),
-                        Expanded(
-                          child: Slider(
-                            value: player.position
-                                .clamp(0, player.duration)
-                                .toDouble(),
-                            max: player.duration.toDouble(),
-                            onChanged: player.duration == 0
-                                ? null
-                                : (v) => player.seek(v.round()),
+                        if (player.saveError != null) Text(player.saveError!),
+                        Row(
+                          children: [
+                            Text(_time(player.position)),
+                            Expanded(
+                              child: Slider(
+                                value: player.position
+                                    .clamp(0, player.duration)
+                                    .toDouble(),
+                                max: player.duration.toDouble(),
+                                onChanged: player.duration == 0
+                                    ? null
+                                    : (v) => player.seek(v.round()),
+                              ),
+                            ),
+                            Text(_time(player.duration)),
+                          ],
+                        ),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          primary: false,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              link(
+                                '退 5 秒',
+                                () => player.seek(player.position - 5),
+                              ),
+                              link(
+                                player.error != null
+                                    ? '重试'
+                                    : player.playing
+                                    ? '暂停'
+                                    : '播放',
+                                togglePlay,
+                                icon: player.playing
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                focus: true,
+                                key: const ValueKey('playToggle'),
+                                selected: true,
+                              ),
+                              link(
+                                '进 5 秒',
+                                () => player.seek(player.position + 5),
+                              ),
+                              link(
+                                '下一集',
+                                e == d.episodes.last ? null : player.next,
+                              ),
+                              link('选集', back),
+                              speedControl(),
+                              link('手机遥控', pairing),
+                            ],
                           ),
                         ),
-                        Text(_time(player.duration)),
                       ],
                     ),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      children: [
-                        link('退 5 秒', () => player.seek(player.position - 5)),
-                        link(
-                          player.error != null
-                              ? '重试'
-                              : player.playing
-                              ? '暂停'
-                              : '播放',
-                          togglePlay,
-                          icon: player.playing
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                          focus: true,
-                          key: const ValueKey('playToggle'),
-                          selected: true,
-                        ),
-                        link('进 5 秒', () => player.seek(player.position + 5)),
-                        link('下一集', e == d.episodes.last ? null : player.next),
-                        link('选集', back),
-                        link('手机遥控', pairing),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
