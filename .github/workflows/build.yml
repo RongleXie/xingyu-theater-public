@@ -88,8 +88,13 @@ jobs:
           }
           Get-Service AudioEndpointBuilder, Audiosrv | Format-Table Name, Status
           Get-CimInstance Win32_SoundDevice | Format-Table Name, Status
+          foreach ($file in 'mfmediaengine.dll', 'mfplat.dll', 'msmpeg2vdec.dll', 'd3d10warp.dll') {
+            Write-Host "$file present: $(Test-Path "$env:SystemRoot/System32/$file")"
+          }
+          $env:XINGYU_PLAYER_LOG = "$env:RUNNER_TEMP/native-player.log"
           $log = "$env:RUNNER_TEMP/playback.log"
           flutter test -v -d windows integration_test/playback_test.dart *> $log
           $result = $LASTEXITCODE
+          if (Test-Path $env:XINGYU_PLAYER_LOG) { Get-Content $env:XINGYU_PLAYER_LOG }
           Select-String -Path $log -Pattern 'Native player|Native playback|Invalid native|OpenURL|\[video_player_win\]|tests passed' | ForEach-Object { $_.Line }
           if ($result) { Get-Content $log -Tail 100; exit $result }
