@@ -80,4 +80,12 @@ jobs:
           if-no-files-found: error
       - name: Exercise Windows player
         if: runner.os == 'Windows'
-        run: flutter test -d windows integration_test/playback_test.dart
+        run: |
+          Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion
+          Get-Service AudioEndpointBuilder, Audiosrv | Format-Table Name, Status
+          Get-CimInstance Win32_SoundDevice | Select-Object Name, Status
+          $log = "$env:RUNNER_TEMP/playback.log"
+          flutter test -v -d windows integration_test/playback_test.dart *> $log
+          $result = $LASTEXITCODE
+          Select-String -Path $log -Pattern 'Native player|Native playback|Invalid native|OpenURL|video_player_win.*native|tests passed' | ForEach-Object { $_.Line }
+          if ($result) { Get-Content $log -Tail 100; exit $result }

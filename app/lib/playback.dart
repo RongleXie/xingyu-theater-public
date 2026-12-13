@@ -203,6 +203,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       if (!initial.isInitialized ||
           initial.hasError ||
           initial.duration <= Duration.zero) {
+        assert(() {
+          debugPrint('Invalid native player initialization: $initial');
+          return true;
+        }());
         _fail(token);
         return;
       }
