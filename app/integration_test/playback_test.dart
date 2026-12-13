@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:xingyu/catalog.dart';
 import 'package:xingyu/main.dart';
 
 void main() {
@@ -15,9 +16,23 @@ void main() {
       'xingyu-integration-',
     );
     final file = File.fromUri(directory.uri.resolve('library.json'));
+    // Escape returns to the details page before Playback.close finishes.
+    // A fresh read on the same path waits for queued writes and lock closure.
+    final persisted = Library(file);
     addTearDown(() async {
-      if (await directory.exists()) await directory.delete(recursive: true);
+      try {
+        await persisted.load();
+      } finally {
+        persisted.dispose();
+        if (await directory.exists()) await directory.delete(recursive: true);
+      }
     });
+    Future<void> unmountAndCheckProgress() async {
+      await t.pumpWidget(const SizedBox.shrink());
+      await persisted.load();
+      expect(persisted.progress['lantern-1'], inInclusiveRange(6, 9));
+    }
+
     await t.pumpWidget(Theater(libraryFile: file));
     Future<void> waitFor(Finder target) async {
       for (int i = 0; i < 150 && target.evaluate().isEmpty; i++) {
@@ -63,7 +78,7 @@ void main() {
     await t.pump();
     await waitFor(find.text('返回片库'));
     await waitFor(find.textContaining(RegExp(r'^续播 0:0[6-9]$')));
-    await t.pumpWidget(const SizedBox.shrink());
+    await unmountAndCheckProgress();
     await t.pumpWidget(Theater(libraryFile: file));
     await tap('详情');
     await waitFor(find.textContaining(RegExp(r'^续播 0:0[6-9]$')));
@@ -78,6 +93,6 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     await waitFor(find.text('返回片库'));
-    await t.pumpWidget(const SizedBox.shrink());
+    await unmountAndCheckProgress();
   });
 }
