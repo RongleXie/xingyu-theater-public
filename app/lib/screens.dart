@@ -132,7 +132,19 @@ extension _Screens on _LoungeState {
                   ],
                 ),
                 SizedBox(height: 26 * s),
-                const Text('选集', style: _heading),
+                Row(
+                  children: [
+                    const Text('选集', style: _heading),
+                    const SizedBox(width: 14),
+                    Text(
+                      '共 ${d.episodes.length} 集',
+                      style: const TextStyle(
+                        color: Colors.white60,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
+                ),
                 SizedBox(height: 16 * s),
                 Wrap(
                   spacing: 14 * s,
@@ -147,7 +159,12 @@ extension _Screens on _LoungeState {
                           autofocus: e == next,
                           onPressed: () => watch(d, e),
                           style: TextButton.styleFrom(
-                            backgroundColor: Colors.white10,
+                            backgroundColor: e == next
+                                ? const Color(0x384c4038)
+                                : Colors.white10,
+                            side: e == next
+                                ? const BorderSide(color: Colors.white38)
+                                : null,
                             padding: EdgeInsets.zero,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
@@ -243,8 +260,17 @@ extension _Screens on _LoungeState {
               if (show)
                 Align(
                   alignment: Alignment.topLeft,
-                  child: ColoredBox(
-                    color: Colors.black54,
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.black87, Colors.transparent],
+                      ),
+                    ),
+                    alignment: Alignment.topLeft,
                     child: link(
                       '${d.title}   /   ${e.title}',
                       back,
@@ -260,7 +286,11 @@ extension _Screens on _LoungeState {
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        colors: [Colors.transparent, Colors.black87],
+                        colors: [
+                          Colors.transparent,
+                          Color(0x99000000),
+                          Colors.black87,
+                        ],
                       ),
                     ),
                     padding: const EdgeInsets.symmetric(
@@ -270,7 +300,6 @@ extension _Screens on _LoungeState {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (player.saveError != null) Text(player.saveError!),
                         Row(
                           children: [
                             Text(_time(player.position)),

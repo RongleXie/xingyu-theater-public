@@ -41,6 +41,7 @@ const create = (tag, className, text) => {
 };
 const pin = location.hash.slice(1);
 history.replaceState(null, '', '/');
+let reconnects = 0;
 let session = '', model, online = false, busy = false, revision = 0, timer, lastCatalog;
 try { session = pin ? '' : sessionStorage.getItem('xy-session') || ''; } catch (_) {}
 function store(value) {
@@ -65,7 +66,7 @@ async function send(route, body = {}) {
 function controls() {
   const locked = busy || !online;
   document.body.classList.toggle('ok', online);
-  el('toggle').disabled = locked;
+  el('toggle').disabled = locked || model?.phase === 'loading';
   el('next').disabled = locked || el('next').dataset.last === 'yes';
   el('disconnect').hidden = !session;
   el('disconnect').disabled = busy;
@@ -174,6 +175,7 @@ function time(seconds) {
 }
 function render(data) {
   if (!online) el('message').textContent = '';
+  reconnects = 0;
   online = true;
   model = data;
   el('link').textContent = '已连接电视';
@@ -185,8 +187,10 @@ function render(data) {
   el('player').hidden = !show;
   el('title').textContent = show ? show.title : '电视还没有播放';
   el('subtitle').textContent = show ? show.episodes.find(ep => ep.id === data.episode).title : '在下方找到想看的剧，展开选集即可播放。';
-  el('mode').textContent = !show ? '电视遥控' : data.playing ? '电视正在播放' : '播放已暂停';
-  el('toggle').textContent = data.playing ? '暂停' : '播放';
+  const phase = data.phase || (data.playing ? 'playing' : 'paused');
+  el('mode').textContent = !show ? '电视遥控' : ({loading:'电视正在加载',failed:'播放失败',playing:'电视正在播放',paused:'播放已暂停'})[phase];
+  if (phase === 'failed') el('subtitle').textContent = data.error || '请重试或切换剧集';
+  el('toggle').textContent = ({failed:'重试',loading:'加载中',playing:'暂停'})[phase] || '播放';
   el('next').dataset.last = show && show.episodes[show.episodes.length-1].id === data.episode ? 'yes' : 'no';
   el('bar').max = data.duration || 1;
   el('bar').value = data.position || 0;
@@ -214,6 +218,7 @@ function failed(error) {
   if (error.status) {
     el('message').textContent = error.message;
   } else {
+    if (++reconnects >= 5) return reset('连接已断开，请重新扫码');
     online = false;
     el('link').textContent = '正在重连';
     el('message').textContent = '连接中断，请检查电视遥控开关和 Wi-Fi。';
@@ -252,8 +257,10 @@ el('disconnect').onclick = async () => {
   ++revision;
   busy = true;
   controls();
-  try { await send('revoke'); reset('已断开连接'); }
-  catch (error) { failed(error); }
+  try {
+    if (online) await send('revoke');
+    reset(online ? '已断开连接' : '已在本机断开，请在电视上关闭遥控');
+  } catch (_) { reset('已在本机断开，请在电视上关闭遥控'); }
   finally { busy = false; controls(); schedule(); }
 };
 document.addEventListener('visibilitychange', () => {

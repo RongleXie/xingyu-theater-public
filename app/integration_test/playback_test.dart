@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +11,14 @@ void main() {
   testWidgets('open a bundled clip, pause, seek, resume and switch episode', (
     t,
   ) async {
-    await t.pumpWidget(const Theater());
+    final directory = await Directory.systemTemp.createTemp(
+      'xingyu-integration-',
+    );
+    final file = File.fromUri(directory.uri.resolve('library.json'));
+    addTearDown(() async {
+      if (await directory.exists()) await directory.delete(recursive: true);
+    });
+    await t.pumpWidget(Theater(libraryFile: file));
     Future<void> waitFor(Finder target) async {
       for (int i = 0; i < 150 && target.evaluate().isEmpty; i++) {
         await t.pump(const Duration(milliseconds: 150));
@@ -39,10 +48,12 @@ void main() {
     await t.tap(episode);
     await t.pump();
     await waitFor(find.text('暂停'));
+    // A pause icon alone cannot establish that the native clock is running.
+    await waitFor(find.textContaining(RegExp(r'^0:0[1-3]$')));
     await tap('暂停');
     await waitFor(find.text('播放'));
     await tap('进 5 秒');
-    await waitFor(find.textContaining(RegExp(r'^0:0[5-9]$')));
+    await waitFor(find.textContaining(RegExp(r'^0:0[6-9]$')));
     await tap('播放');
     await waitFor(find.text('暂停'));
     await tap('下一集');
@@ -51,5 +62,22 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     await waitFor(find.text('返回片库'));
+    await waitFor(find.textContaining(RegExp(r'^续播 0:0[6-9]$')));
+    await t.pumpWidget(const SizedBox.shrink());
+    await t.pumpWidget(Theater(libraryFile: file));
+    await tap('详情');
+    await waitFor(find.textContaining(RegExp(r'^续播 0:0[6-9]$')));
+    await waitFor(episode);
+    await t.ensureVisible(episode);
+    await t.tap(episode);
+    await t.pump();
+    await waitFor(find.text('暂停'));
+    await waitFor(find.textContaining(RegExp(r'^0:0[6-9]$')));
+    await tap('暂停');
+    await waitFor(find.text('播放'));
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    await waitFor(find.text('返回片库'));
+    await t.pumpWidget(const SizedBox.shrink());
   });
 }

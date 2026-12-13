@@ -91,7 +91,10 @@ jobs:
           foreach ($file in 'mfmediaengine.dll', 'mfplat.dll', 'msmpeg2vdec.dll', 'd3d10warp.dll') {
             Write-Host "$file present: $(Test-Path "$env:SystemRoot/System32/$file")"
           }
+          python tool/check_release.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:XINGYU_PLAYER_LOG = "$env:RUNNER_TEMP/native-player.log"
+          $env:XINGYU_TEST_NO_DISPLAY = '1'
           $log = "$env:RUNNER_TEMP/playback.log"
           flutter test -v -d windows integration_test/playback_test.dart *> $log
           $result = $LASTEXITCODE

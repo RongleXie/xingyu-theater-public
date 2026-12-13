@@ -276,6 +276,16 @@ extension _Discover on _LoungeState {
     final d = features[feature % features.length];
     void step(int delta) =>
         refresh(() => feature = (feature + delta) % features.length);
+    Widget edge(Widget button, LogicalKeyboardKey key, int direction) =>
+        CallbackShortcuts(
+          bindings: {
+            SingleActivator(key): () {
+              setInputMode(true);
+              step(direction);
+            },
+          },
+          child: button,
+        );
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.pageDown): () => step(1),
@@ -311,8 +321,8 @@ extension _Discover on _LoungeState {
                       gradient: LinearGradient(
                         colors: [
                           Color(0x24181410),
-                          Color(0x619f532a),
-                          Color(0x8ff19e49),
+                          Color(0x3b9f532a),
+                          Color(0x58f19e49),
                         ],
                         stops: [0, .76, 1],
                       ),
@@ -325,8 +335,8 @@ extension _Discover on _LoungeState {
                     gradient: LinearGradient(
                       colors: [
                         Color(0xf01d1715),
-                        Color(0x871a0e0b),
-                        Color(0x15130b06),
+                        Color(0x701a0e0b),
+                        Color(0x05130b06),
                       ],
                     ),
                   ),
@@ -338,8 +348,8 @@ extension _Discover on _LoungeState {
                       end: Alignment.bottomCenter,
                       colors: [
                         Colors.transparent,
-                        Color(0x1d000000),
-                        Color(0xa5090504),
+                        Color(0x12000000),
+                        Color(0x91090504),
                       ],
                       stops: [0, .4, 1],
                     ),
@@ -389,12 +399,16 @@ extension _Discover on _LoungeState {
                   top: 167 * s,
                   width: 106 * s,
                   height: 45 * s,
-                  child: pill(
-                    s,
-                    '播放',
-                    () => watch(d, resumeEpisode(d)),
-                    icon: Icons.play_arrow_rounded,
-                    large: true,
+                  child: edge(
+                    pill(
+                      s,
+                      '播放',
+                      () => watch(d, resumeEpisode(d)),
+                      icon: Icons.play_arrow_rounded,
+                      large: true,
+                    ),
+                    LogicalKeyboardKey.arrowLeft,
+                    -1,
                   ),
                 ),
                 Positioned(
@@ -402,13 +416,17 @@ extension _Discover on _LoungeState {
                   top: 167 * s,
                   width: 106 * s,
                   height: 45 * s,
-                  child: pill(
-                    s,
-                    '详情',
-                    () => openDetail(d),
-                    icon: Icons.info_outline_rounded,
-                    large: true,
-                    focus: true,
+                  child: edge(
+                    pill(
+                      s,
+                      '详情',
+                      () => openDetail(d),
+                      icon: Icons.info_outline_rounded,
+                      large: true,
+                      focus: true,
+                    ),
+                    LogicalKeyboardKey.arrowRight,
+                    1,
                   ),
                 ),
                 Positioned(

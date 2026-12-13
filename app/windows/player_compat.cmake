@@ -29,6 +29,17 @@ replace_player_code("    CHECK_HR(hr);" [=[
         PlayerDiagnostic("WARP device", hr);
     }
     CHECK_HR(hr);]=])
+# A software device may have no attached display. Pace frames even when
+# the original adapter is missing or its output disappears during playback.
+replace_player_code("m_adapter->EnumOutputs(0, &pDXGIOutput);" [=[
+    if (PlayerHasDisplay() && m_adapter.get() != nullptr) {
+        HRESULT outputResult = m_adapter->EnumOutputs(0, &pDXGIOutput);
+        if (FAILED(outputResult)) pDXGIOutput.reset();
+    }]=])
+replace_player_code("pDXGIOutput->WaitForVBlank();" [=[
+        if (!pDXGIOutput || FAILED(pDXGIOutput->WaitForVBlank())) {
+            Sleep(16);
+        }]=])
 replace_player_code("printErrorMessage(param1);" [=[
             PlayerDiagnostic("Media Engine error", static_cast<HRESULT>(param2));
             printErrorMessage(param1);]=])

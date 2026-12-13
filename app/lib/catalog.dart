@@ -166,7 +166,12 @@ class Preferences {
   };
 }
 
-/// Single writer per file. Publish an update once its file has been replaced.
+class NewerLibraryVersion extends FormatException {
+  const NewerLibraryVersion() : super('片库版本较新，请升级应用后再试');
+}
+
+/// Queue local writers and lock a separate file across windows so replacing
+/// the JSON atomically cannot invalidate the lock.
 class Library extends ChangeNotifier {
   Library(this._file);
 
@@ -180,7 +185,7 @@ class Library extends ChangeNotifier {
   Set<String> get following => _following;
   Set<String> _reserved = const {};
   Map<String, int> _progress = const {};
-  Future<void> _pending = Future<void>.value();
+  static final _queues = <String, Future<void>>{};
   bool _disposed = false;
 
   Set<String> get favorites => _favorites;
@@ -188,17 +193,24 @@ class Library extends ChangeNotifier {
   Map<String, int> get progress => _progress;
 
   Future<void> _enqueue(Future<void> Function() run) {
-    final next = _pending.then((_) => run());
-    // A failed operation must report to its caller without blocking retries.
-    _pending = next.catchError((Object _) {});
-    return next;
+    final key = _file.absolute.path;
+    final next = (_queues[key] ?? Future<void>.value()).then((_) => run());
+    final tail = next.catchError((Object _) {});
+    _queues[key] = tail;
+    return next.whenComplete(() {
+      if (identical(_queues[key], tail)) _queues.remove(key);
+    });
   }
 
-  Future<void> load() => _enqueue(() async {
+  Future<void> load() => _enqueue(_read);
+  Future<void> _read() async {
     if (!await _file.exists()) return;
     final data = _object(jsonDecode(await _file.readAsString()));
     final legacy = !data.containsKey('version');
     if (!legacy && data['version'] != 1) {
+      if (data['version'] is int && (data['version'] as int) > 1) {
+        throw const NewerLibraryVersion();
+      }
       throw const FormatException('不支持的个人片库版本');
     }
     final favorites = _list(data['favorites']).map(_id).toSet();
@@ -226,7 +238,7 @@ class Library extends ChangeNotifier {
       );
     }
     _publish(favorites, reserved, progress, following);
-  });
+  }
 
   void _publish(
     Set<String> favorites,
@@ -250,47 +262,60 @@ class Library extends ChangeNotifier {
     String? episode,
     int? seconds,
   }) => _enqueue(() async {
-    final history = query == null
-        ? _history
-        : query.isEmpty
-        ? <String>[]
-        : [query, ..._history.where((q) => q != query)].take(8).toList();
-    final following = {..._following};
-    if (follow != null && !following.remove(follow)) following.add(follow);
-    final favorites = {..._favorites};
-    final reserved = {..._reserved};
-    final progress = {..._progress};
-    if (favorite != null && !favorites.remove(favorite)) {
-      favorites.add(favorite);
-    }
-    if (reservation != null && !reserved.remove(reservation)) {
-      reserved.add(reservation);
-    }
-    if (episode != null && seconds != null) {
-      if (progress.keys.lastOrNull == episode && progress[episode] == seconds) {
-        return;
-      }
-      progress.remove(episode);
-      progress[episode] = seconds;
-    }
     await _file.parent.create(recursive: true);
-    final temp = File('${_file.path}.tmp');
-    await temp.writeAsString(
-      jsonEncode({
-        'version': 1,
-        'preferences': (preferences ?? _preferences).toJson(),
-        'history': history,
-        'following': following.toList(),
-        'favorites': favorites.toList(),
-        'reserved': reserved.toList(),
-        'progress': progress,
-      }),
-      flush: true,
-    );
-    await temp.rename(_file.path);
-    _history = List.unmodifiable(history);
-    _preferences = preferences ?? _preferences;
-    _publish(favorites, reserved, progress, following);
+    final lock = await File('${_file.path}.lock').open(mode: FileMode.append);
+    final latest = Library(_file);
+    try {
+      await lock.lock(FileLock.blockingExclusive);
+      await latest._read();
+      final history = query == null
+          ? latest.history
+          : query.isEmpty
+          ? <String>[]
+          : [
+              query,
+              ...latest.history.where((q) => q != query),
+            ].take(8).toList();
+      final following = {...latest.following};
+      if (follow != null && !following.remove(follow)) following.add(follow);
+      final favorites = {...latest.favorites};
+      final reserved = {...latest.reserved};
+      final progress = {...latest.progress};
+      if (favorite != null && !favorites.remove(favorite)) {
+        favorites.add(favorite);
+      }
+      if (reservation != null && !reserved.remove(reservation)) {
+        reserved.add(reservation);
+      }
+      if (episode != null && seconds != null) {
+        if (progress.keys.lastOrNull == episode &&
+            progress[episode] == seconds) {
+          return;
+        }
+        progress.remove(episode);
+        progress[episode] = seconds;
+      }
+      final temp = File('${_file.path}.tmp');
+      await temp.writeAsString(
+        jsonEncode({
+          'version': 1,
+          'preferences': (preferences ?? latest.preferences).toJson(),
+          'history': history,
+          'following': following.toList(),
+          'favorites': favorites.toList(),
+          'reserved': reserved.toList(),
+          'progress': progress,
+        }),
+        flush: true,
+      );
+      await temp.rename(_file.path);
+      _history = List.unmodifiable(history);
+      _preferences = preferences ?? latest.preferences;
+      _publish(favorites, reserved, progress, following);
+    } finally {
+      latest.dispose();
+      await lock.close();
+    }
   });
 
   Future<void> savePreferences(Preferences value) => _save(preferences: value);

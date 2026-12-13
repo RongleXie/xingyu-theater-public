@@ -93,6 +93,17 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool _autoplay = false;
   String? _error;
   String? _saveError;
+  final _unsaved = <String, int>{};
+  Future<bool> _releasing = Future.value(true);
+  String get phase => _error != null
+      ? 'failed'
+      : _loading
+      ? 'loading'
+      : episode == null
+      ? 'idle'
+      : playing
+      ? 'playing'
+      : 'paused';
   int _lastCheckpoint = 0;
   static const speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
   double _speed = 1;
@@ -144,20 +155,37 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     }
     final seconds = value.isCompleted ? 0 : position;
     _lastCheckpoint = seconds;
+    return _writeProgress(id, seconds);
+  }
+
+  Future<void> retrySaves() async {
+    for (final entry in _unsaved.entries.toList()) {
+      if (_unsaved[entry.key] == entry.value) {
+        await _writeProgress(entry.key, entry.value);
+      }
+    }
+  }
+
+  Future<void> _writeProgress(String id, int seconds) {
     _saving = _library
         .saveProgress(id, seconds)
         .then<void>(
           (_) {
-            if (!_disposed && episode?.id == id && _saveError != null) {
+            _unsaved.remove(id);
+            if (!_disposed && _unsaved.isEmpty && _saveError != null) {
               _saveError = null;
               notifyListeners();
             }
           },
           onError: (Object error) {
-            if (!_disposed && episode?.id == id) {
-              _saveError = error is FileSystemException
-                  ? '观看进度保存失败（系统错误 ${error.osError?.errorCode}）'
-                  : '观看进度保存失败（${error.runtimeType}）';
+            if (!_disposed) {
+              _unsaved[id] = seconds;
+              final code = error is FileSystemException
+                  ? error.osError?.errorCode
+                  : null;
+              _saveError = code == null
+                  ? '观看进度保存失败，请检查存储空间'
+                  : '观看进度保存失败（系统错误 $code）';
               notifyListeners();
             }
           },
@@ -194,18 +222,14 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _release() async {
+  Future<bool> _release() {
     final backend = _backend;
+    if (backend == null) return _releasing;
     _backend = null;
-    if (backend == null) return;
     backend.removeListener(_onEvent);
-    try {
-      // A native failure may notify synchronously from the player itself.
-      // Let that notification finish before destroying its notifier.
-      await Future<void>.microtask(backend.dispose).timeout(_deadline);
-    } catch (_) {
-      // The detached player can no longer send events into the next session.
-    }
+    // All selections must wait for disposal, even after a caller times out.
+    return _releasing = Future<void>.microtask(backend.dispose)
+        .then((_) => true, onError: (Object _) => false);
   }
 
   void _fail(int token) {
@@ -213,7 +237,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _error = '片源无法播放，请重试或更换剧集';
     _loading = false;
     _autoplay = false;
-    unawaited(_release());
+    _release().ignore();
     notifyListeners();
   }
 
@@ -225,12 +249,19 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _episode = e;
     _loading = true;
     _autoplay = !_hidden;
-    _error = _saveError = null;
+    _error = null;
     _lastCheckpoint = 0;
     _wasComplete = false;
     notifyListeners();
-    await Future.wait([saved, released]);
+    await saved;
+    final ready = await released.timeout(_deadline, onTimeout: () => false);
     if (!_current(token)) return;
+    if (!ready) {
+      _loading = _autoplay = false;
+      _error = '上一集未能释放，请稍后重试或重启应用';
+      notifyListeners();
+      return;
+    }
     try {
       final backend = _factory(e);
       _backend = backend;
@@ -248,7 +279,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         _fail(token);
         return;
       }
-      final resume = _library.progress[e.id] ?? 0;
+      final resume = _unsaved[e.id] ?? _library.progress[e.id] ?? 0;
       if (resume > 0 && resume < duration) {
         await backend.seekTo(Duration(seconds: resume)).timeout(_deadline);
         if (!_current(token) || _backend != backend) return;
@@ -352,9 +383,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final released = _release();
     _episode = null;
     _loading = _autoplay = false;
-    _error = _saveError = null;
+    _error = null;
     notifyListeners();
-    await Future.wait([saved, released]);
+    await saved;
+    await released.timeout(_deadline, onTimeout: () => false);
   }
 
   @override
@@ -363,7 +395,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _disposed = true;
     _generation++;
     unawaited(_save());
-    unawaited(_release());
+    _release().ignore();
     super.dispose();
   }
 }

@@ -2,6 +2,15 @@
 
 #include <cstdio>
 
+static bool PlayerHasDisplay() {
+#ifdef _DEBUG
+  if (GetEnvironmentVariableW(L"XINGYU_TEST_NO_DISPLAY", nullptr, 0)) {
+    return false;
+  }
+#endif
+  return true;
+}
+
 // A GUI runner may have no console. Keep diagnostics opt-in and debug only.
 static void PlayerDiagnostic(const char* stage, HRESULT result) {
 #ifdef _DEBUG

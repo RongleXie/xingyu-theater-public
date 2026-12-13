@@ -22,7 +22,8 @@ const accent = Color(0xffffffff),
     panel = Color(0xff242222);
 
 class Theater extends StatelessWidget {
-  const Theater({super.key, this.home});
+  const Theater({super.key, this.home, this.libraryFile});
+  final File? libraryFile;
   final Widget? home;
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -60,12 +61,13 @@ class Theater extends StatelessWidget {
             ),
           ),
         ),
-    home: home ?? const _Bootstrap(),
+    home: home ?? _Bootstrap(libraryFile),
   );
 }
 
 class _Bootstrap extends StatefulWidget {
-  const _Bootstrap();
+  const _Bootstrap(this.libraryFile);
+  final File? libraryFile;
   @override
   State<_Bootstrap> createState() => _BootstrapState();
 }
@@ -93,12 +95,16 @@ class _BootstrapState extends State<_Bootstrap> {
     stage = '读取遥控页面';
     final page = await rootBundle.loadString('remote_web/index.html');
     stage = '定位存储目录';
-    final dir = await supportDirectory();
+    final dir = widget.libraryFile?.parent ?? await supportDirectory();
     stage = '读取个人片库';
-    final file = File.fromUri(dir.uri.resolve('library.json'));
+    final file =
+        widget.libraryFile ?? File.fromUri(dir.uri.resolve('library.json'));
     final library = Library(file);
     try {
       await library.load();
+    } on NewerLibraryVersion {
+      library.dispose();
+      rethrow;
     } on FormatException {
       await file.rename(
         '${file.path}.invalid-${DateTime.now().millisecondsSinceEpoch}',
@@ -121,7 +127,11 @@ class _BootstrapState extends State<_Bootstrap> {
           child: s.hasError
               ? FilledButton(
                   onPressed: () => setState(() => init = load()),
-                  child: Text('$stage失败，点击重试'),
+                  child: Text(
+                    s.error is NewerLibraryVersion
+                        ? '片库版本较新，请升级应用后再试'
+                        : '$stage失败，点击重试',
+                  ),
                 )
               : const CircularProgressIndicator(),
         ),
@@ -182,11 +192,24 @@ class _LoungeState extends State<Lounge> {
     posterGap = preferences.gap;
     showBackdrop = preferences.backdrop;
     player.autoNext = preferences.autoNext;
+    player.addListener(playbackChanged);
+  }
+
+  bool wasPlaying = false;
+  void playbackChanged() {
+    if (wasPlaying == player.playing) return;
+    wasPlaying = player.playing;
+    if (wasPlaying && watching && !showRemote) revealControls();
   }
 
   Future<void> persist(Future<void> op) async {
     try {
       await op;
+    } on NewerLibraryVersion catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
     } on FileSystemException {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -274,6 +297,8 @@ class _LoungeState extends State<Lounge> {
     'generation': player.generation,
     'episode': player.episode?.id,
     'playing': player.playing,
+    'phase': player.phase,
+    'error': player.error,
     'position': player.position,
     'duration': player.duration,
     'boards': {
@@ -332,6 +357,11 @@ class _LoungeState extends State<Lounge> {
           : favorite
           ? library.toggleFavorite(d.id)
           : library.toggleReservation(d.id));
+    } on NewerLibraryVersion catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
     } on FileSystemException {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -423,6 +453,7 @@ class _LoungeState extends State<Lounge> {
   void back() {
     if (showRemote) {
       setState(() => showRemote = false);
+      if (watching) revealControls();
       restore(remoteFocus);
       return;
     }
@@ -446,6 +477,7 @@ class _LoungeState extends State<Lounge> {
     tick?.cancel();
     unawaited(remote.stop());
     hideTimer?.cancel();
+    player.removeListener(playbackChanged);
     player.dispose();
     library.dispose();
     scroll.dispose();
@@ -507,6 +539,26 @@ class _LoungeState extends State<Lounge> {
                             onKeyEvent: hiddenControls,
                             child: screen(),
                           ),
+                        ),
+                      ),
+                    if (!showRemote)
+                      Align(
+                        alignment: Alignment.topCenter,
+                        child: ListenableBuilder(
+                          listenable: player,
+                          builder: (context, _) {
+                            final message = player.saveError;
+                            if (message == null) return const SizedBox.shrink();
+                            return Material(
+                              color: const Color(0xff582d21),
+                              borderRadius: BorderRadius.circular(14),
+                              child: TextButton.icon(
+                                icon: const Icon(Icons.refresh),
+                                label: Text('$message · 重试保存'),
+                                onPressed: player.retrySaves,
+                              ),
+                            );
+                          },
                         ),
                       ),
                     if (showRemote)

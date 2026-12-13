@@ -53,6 +53,26 @@ void main() {
     await press(LogicalKeyboardKey.enter);
     expect(find.text('返回片库'), findsOneWidget);
   });
+  testWidgets('five way keys cycle the banner and open the selected title', (
+    t,
+  ) async {
+    await boot(t);
+    Future<void> press(LogicalKeyboardKey k) async {
+      await t.sendKeyEvent(k, platform: 'android');
+      await t.pumpAndSettle();
+    }
+
+    await press(LogicalKeyboardKey.arrowRight);
+    expect(find.text(catalog.items[1].summary), findsOneWidget);
+    await press(LogicalKeyboardKey.select);
+    expect(find.textContaining('站台以南'), findsOneWidget);
+    await press(LogicalKeyboardKey.escape);
+    await press(LogicalKeyboardKey.arrowLeft);
+    await press(LogicalKeyboardKey.arrowLeft);
+    expect(find.text('长街灯火'), findsWidgets);
+    await press(LogicalKeyboardKey.select);
+    expect(find.textContaining('第八盏灯'), findsOneWidget);
+  });
   testWidgets('browse rankings and search offline at TV width', (t) async {
     t.view.physicalSize = const Size(1280, 720);
     t.view.devicePixelRatio = 1;

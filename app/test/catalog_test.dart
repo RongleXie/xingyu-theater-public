@@ -142,6 +142,35 @@ void main() {
       },
     );
 
+    test('different windows merge writes to one library', () async {
+      final other = Library(file);
+      addTearDown(other.dispose);
+      await Future.wait([library.load(), other.load()]);
+      await library.toggleFavorite('tide');
+      await other.saveProgress('train-1', 8);
+      await Future.wait([
+        library.toggleReservation('roof'),
+        other.remember('潮汐'),
+      ]);
+      await library.load();
+      expect(library.favorites, {'tide'});
+      expect(library.reserved, {'roof'});
+      expect(library.progress, {'train-1': 8});
+      expect(library.history, ['潮汐']);
+    });
+    test(
+      'newer library blocks reading and saving without moving the file',
+      () async {
+        const raw = '{"version":2,"favorites":["tide"]}';
+        await file.writeAsString(raw);
+        await expectLater(library.load(), throwsA(isA<NewerLibraryVersion>()));
+        await expectLater(
+          library.toggleFavorite('radio'),
+          throwsA(isA<NewerLibraryVersion>()),
+        );
+        expect(await file.readAsString(), raw);
+      },
+    );
     test(
       'migrates an unversioned file without reservations on next save',
       () async {

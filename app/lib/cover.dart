@@ -78,7 +78,31 @@ class _PosterArt extends StatelessWidget {
                 alignment: id == 'lantern'
                     ? Alignment.topCenter
                     : Alignment.center,
-                child: _photo(drama, width: 720),
+                child: ColorFiltered(
+                  colorFilter: const ColorFilter.matrix([
+                    1.18,
+                    -.06,
+                    -.02,
+                    0,
+                    -6,
+                    -.03,
+                    1.12,
+                    -.04,
+                    0,
+                    -5,
+                    -.02,
+                    -.04,
+                    1.14,
+                    0,
+                    -7,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                  ]),
+                  child: _photo(drama, width: 720),
+                ),
               ),
               DecoratedBox(
                 decoration: BoxDecoration(
@@ -87,10 +111,10 @@ class _PosterArt extends StatelessWidget {
                     end: top ? Alignment.topCenter : Alignment.bottomCenter,
                     colors: [
                       Colors.transparent,
-                      tone.withValues(alpha: .08),
+                      tone.withValues(alpha: .14),
                       tone,
                     ],
-                    stops: const [0, .43, 1],
+                    stops: const [0, .38, 1],
                   ),
                 ),
               ),
@@ -123,16 +147,37 @@ class _PosterArt extends StatelessWidget {
                                   : 38,
                               height: .99,
                               letterSpacing: -1,
-                              color: gold
-                                  ? const Color(0xffffdc91)
-                                  : const Color(0xfffff5e5),
+                              foreground: Paint()
+                                ..shader =
+                                    LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: gold
+                                          ? const [
+                                              Color(0xfffff6c6),
+                                              Color(0xffffcf6b),
+                                              Color(0xffffedbd),
+                                            ]
+                                          : const [
+                                              Colors.white,
+                                              Color(0xffffe7c0),
+                                              Colors.white,
+                                            ],
+                                    ).createShader(
+                                      Rect.fromLTWH(
+                                        0,
+                                        0,
+                                        vertical ? 28 : 145,
+                                        36,
+                                      ),
+                                    ),
                               shadows: const [
                                 Shadow(
                                   color: Colors.black87,
                                   blurRadius: 4,
-                                  offset: Offset(1, 2),
+                                  offset: Offset(1.5, 2),
                                 ),
-                                Shadow(color: Colors.black54, blurRadius: 9),
+                                Shadow(color: Colors.black87, blurRadius: 9),
                               ],
                             ),
                           ),

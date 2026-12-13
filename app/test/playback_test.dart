@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/playback.dart';
+import 'package:xingyu/main.dart';
 
 class _Player extends ValueNotifier<VideoPlayerValue>
     implements PlaybackBackend {
@@ -14,6 +15,8 @@ class _Player extends ValueNotifier<VideoPlayerValue>
 
   final started = Completer<void>();
   Completer<void>? waitFor;
+  Completer<void>? disposing;
+  final startedDisposal = Completer<void>();
   bool closed = false;
   bool broken = false;
   int plays = 0;
@@ -50,8 +53,21 @@ class _Player extends ValueNotifier<VideoPlayerValue>
 
   @override
   Future<void> dispose() async {
+    startedDisposal.complete();
+    if (disposing != null) await disposing!.future;
     closed = true;
     super.dispose();
+  }
+}
+
+class _MemoryLibrary extends Library {
+  _MemoryLibrary() : super(File('unused.json'));
+  bool fail = false;
+  final positions = <String, int>{};
+  @override
+  Future<void> saveProgress(String id, int seconds) async {
+    if (fail) throw const FileSystemException('write failed');
+    positions[id] = seconds;
   }
 }
 
@@ -81,6 +97,73 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test(
+    'rapid consecutive changes wait for the first decoder to release',
+    () async {
+      final first = queue.first..disposing = Completer<void>();
+      await playback.select(episodes.first);
+      final switching = playback.next();
+      await first.startedDisposal.future;
+      final last = playback.next();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final count = queue.length;
+      first.disposing!.complete();
+      await Future.wait([switching, last]);
+      expect(count, 2);
+      expect(first.closed, isTrue);
+      expect(playback.episode, episodes.last);
+    },
+  );
+  test('failed dispose blocks a new decoder', () async {
+    final first = queue.first..disposing = Completer<void>();
+    await playback.select(episodes.first);
+    final changing = playback.next();
+    await first.startedDisposal.future;
+    first.disposing!.completeError(StateError('busy'));
+    await changing;
+    expect(playback.phase, 'failed');
+    expect(queue.length, 2);
+  });
+  test('save failure survives exit until retry', () async {
+    final l = _MemoryLibrary()..fail = true;
+    final a = _Player();
+    final p = Playback(
+      l,
+      Catalog.parse(File('assets/catalog.json').readAsStringSync()),
+      factory: (_) => a,
+    );
+    await p.select(episodes.first);
+    await a.seekTo(const Duration(seconds: 3));
+    await p.close();
+    expect(p.saveError, isNotNull);
+    l.fail = false;
+    await p.retrySaves();
+    expect(l.positions[episodes.first.id], 3);
+    expect(p.saveError, isNull);
+    p.dispose();
+    l.dispose();
+  });
+  testWidgets('remote resume restarts control timeout', (t) async {
+    final l = _MemoryLibrary();
+    final cat = Catalog.parse(File('assets/catalog.json').readAsStringSync());
+    final p = Playback(l, cat, factory: (_) => _Player());
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(catalog: cat, library: l, html: '', player: p),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('播放'));
+    await t.pumpAndSettle();
+    await p.pause();
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 7));
+    await p.play();
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 7));
+    expect(p.phase, 'playing');
+    expect(find.text('暂停'), findsNothing);
+  });
   test('auto next runs only once and respects cancellation', () async {
     final first = queue.first, second = queue[1];
     playback.autoNext = true;
