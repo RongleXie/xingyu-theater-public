@@ -26,7 +26,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Extract pinned Flutter SDK on Windows
+        if: runner.os == 'Windows'
+        run: |
+          $zip = "$env:RUNNER_TEMP/flutter.zip"
+          curl.exe -fsSL --retry 3 -o $zip 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.3-stable.zip'
+          if ((Get-FileHash $zip).Hash -ne '83e0f5179acbef95a2f01db609753820296834fb7b4e15907a425726fb9963b3') { throw 'Flutter archive checksum mismatch' }
+          7z x $zip "-o$env:RUNNER_TEMP" -bso0 -bsp0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git config --global --add safe.directory "$env:RUNNER_TEMP/flutter"
+          "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
       - uses: subosito/flutter-action@v2
+        if: runner.os == 'Linux'
         with:
           flutter-version: '3.50.3'
           channel: stable

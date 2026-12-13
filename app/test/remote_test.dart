@@ -76,9 +76,9 @@ void main() {
     request.contentLength = bytes.length;
     request.add(bytes);
     final response = await request.close();
-    final result =
-        jsonDecode(await response.transform(utf8.decoder).join())
-            as Map<String, dynamic>;
+    final result = jsonDecode(
+      await response.transform(utf8.decoder).join(),
+    ) as Map<String, dynamic>;
     expect(response.statusCode, status, reason: route);
     if (status != 200) expect(result['error'], isA<String>());
     return result;

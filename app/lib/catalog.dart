@@ -63,9 +63,9 @@ class Drama {
   final String _pinyin;
 
   factory Drama._parse(_Json data) {
-    final episodes = _list(
-      data['episodes'],
-    ).map((item) => Episode._parse(_object(item))).toList();
+    final episodes = _list(data['episodes'])
+        .map((item) => Episode._parse(_object(item)))
+        .toList();
     if (episodes.isEmpty) throw const FormatException('剧集不能为空');
     final pinyin = _text(data['pinyin']).toLowerCase();
     if (!RegExp(r'^[a-z]+( [a-z]+)*$').hasMatch(pinyin)) {

@@ -167,26 +167,23 @@ void main() {
     },
   );
 
-  test(
-    'seek is clamped and completion resets progress, next stops at show boundary',
-    () async {
-      final player = queue.first;
-      await playback.select(episodes.last);
-      await playback.seek(-9);
-      expect(playback.position, 0);
-      await playback.seek(190);
-      expect(playback.position, 30);
-      player.value = player.value.copyWith(isCompleted: true, isPlaying: false);
-      final before = playback.generation;
-      await playback.next();
-      expect(playback.generation, before);
-      await playback.play();
-      expect(playback.position, 0);
-      expect(playback.playing, isTrue);
-      await playback.close();
-      expect(library.progress[episodes.last.id], 0);
-    },
-  );
+  test('seek is clamped and completion resets progress, next stops at show boundary', () async {
+    final player = queue.first;
+    await playback.select(episodes.last);
+    await playback.seek(-9);
+    expect(playback.position, 0);
+    await playback.seek(190);
+    expect(playback.position, 30);
+    player.value = player.value.copyWith(isCompleted: true, isPlaying: false);
+    final before = playback.generation;
+    await playback.next();
+    expect(playback.generation, before);
+    await playback.play();
+    expect(playback.position, 0);
+    expect(playback.playing, isTrue);
+    await playback.close();
+    expect(library.progress[episodes.last.id], 0);
+  });
 
   test(
     'initialization error and native playback error both allow explicit retry',

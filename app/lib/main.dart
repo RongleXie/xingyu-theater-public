@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+
 import 'catalog.dart';
 import 'cover.dart';
 import 'playback.dart';
@@ -190,9 +192,8 @@ class _LoungeState extends State<Lounge> {
           : library.toggleReservation(d.id));
     } on FileSystemException {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('无法保存，请检查存储空间')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('无法保存，请检查存储空间')));
       }
     }
   }
