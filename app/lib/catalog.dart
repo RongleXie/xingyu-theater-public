@@ -142,6 +142,8 @@ class Library extends ChangeNotifier {
 
   final File _file;
   Set<String> _favorites = const {};
+  Set<String> _following = const {};
+  Set<String> get following => _following;
   Set<String> _reserved = const {};
   Map<String, int> _progress = const {};
   Future<void> _pending = Future<void>.value();
@@ -177,14 +179,21 @@ class Library extends ChangeNotifier {
       }
       progress[_id(entry.key)] = seconds;
     }
-    _publish(favorites, reserved, progress);
+    _publish(
+      favorites,
+      reserved,
+      progress,
+      _list(data['following'] ?? []).map(_id).toSet(),
+    );
   });
 
   void _publish(
     Set<String> favorites,
     Set<String> reserved,
     Map<String, int> progress,
+    Set<String> following,
   ) {
+    _following = Set.unmodifiable(following);
     _favorites = Set.unmodifiable(favorites);
     _reserved = Set.unmodifiable(reserved);
     _progress = Map.unmodifiable(progress);
@@ -192,11 +201,14 @@ class Library extends ChangeNotifier {
   }
 
   Future<void> _save({
+    String? follow,
     String? favorite,
     String? reservation,
     String? episode,
     int? seconds,
   }) => _enqueue(() async {
+    final following = {..._following};
+    if (follow != null && !following.remove(follow)) following.add(follow);
     final favorites = {..._favorites};
     final reserved = {..._reserved};
     final progress = {..._progress};
@@ -207,7 +219,10 @@ class Library extends ChangeNotifier {
       reserved.add(reservation);
     }
     if (episode != null && seconds != null) {
-      if (progress[episode] == seconds) return;
+      if (progress.keys.lastOrNull == episode && progress[episode] == seconds) {
+        return;
+      }
+      progress.remove(episode);
       progress[episode] = seconds;
     }
     await _file.parent.create(recursive: true);
@@ -215,6 +230,7 @@ class Library extends ChangeNotifier {
     await temp.writeAsString(
       jsonEncode({
         'version': 1,
+        'following': following.toList(),
         'favorites': favorites.toList(),
         'reserved': reserved.toList(),
         'progress': progress,
@@ -222,9 +238,10 @@ class Library extends ChangeNotifier {
       flush: true,
     );
     await temp.rename(_file.path);
-    _publish(favorites, reserved, progress);
+    _publish(favorites, reserved, progress, following);
   });
 
+  Future<void> toggleFollowing(String id) => _save(follow: _id(id));
   Future<void> toggleFavorite(String id) => _save(favorite: _id(id));
   Future<void> toggleReservation(String id) => _save(reservation: _id(id));
 

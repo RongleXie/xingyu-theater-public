@@ -32,8 +32,8 @@ void main() {
       await t.pump();
     }
 
-    await tap('查看剧集');
-    final episode = find.textContaining('消失的邮戳');
+    await tap('详情');
+    final episode = find.textContaining('第八盏灯');
     await waitFor(episode);
     await t.ensureVisible(episode);
     await t.tap(episode);
@@ -46,7 +46,7 @@ void main() {
     await tap('播放');
     await waitFor(find.text('暂停'));
     await tap('下一集');
-    await waitFor(find.textContaining('退潮线'));
+    await waitFor(find.textContaining('纸上迷城'));
     await waitFor(find.text('暂停'));
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -7,15 +8,16 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'catalog.dart';
-import 'cover.dart';
+
 import 'playback.dart';
 import 'remote.dart';
 part 'screens.dart';
+part 'discover.dart';
 
 void main() => runApp(const Theater());
-const accent = Color(0xff83efd1),
-    base = Color(0xff0a101b),
-    panel = Color(0xff172232);
+const accent = Color(0xffffffff),
+    base = Color(0xff090706),
+    panel = Color(0xff242222);
 
 class Theater extends StatelessWidget {
   const Theater({super.key, this.home});
@@ -68,7 +70,9 @@ class _BootstrapState extends State<_Bootstrap> {
     if (Platform.isWindows) {
       final roaming = Platform.environment['APPDATA'];
       if (roaming != null && roaming.isNotEmpty) {
-        return Directory('$roaming/studio.xingyu/星屿剧场');
+        return Directory.fromUri(
+          Directory(roaming).uri.resolve('studio.xingyu/星屿剧场/'),
+        );
       }
     }
     return getApplicationSupportDirectory();
@@ -84,7 +88,7 @@ class _BootstrapState extends State<_Bootstrap> {
     stage = '定位存储目录';
     final dir = await supportDirectory();
     stage = '读取个人片库';
-    final file = File('${dir.path}/library.json');
+    final file = File.fromUri(dir.uri.resolve('library.json'));
     final library = Library(file);
     try {
       await library.load();
@@ -146,7 +150,8 @@ class _LoungeState extends State<Lounge> {
   );
   final search = TextEditingController();
   final scroll = ScrollController();
-  int tab = 0, board = 0, feature = 0;
+  int tab = 0, board = 0, feature = 1, category = 0;
+  bool showBackdrop = true;
   Drama? detail;
   bool watching = false, showRemote = false;
   Timer? tick;
@@ -201,9 +206,11 @@ class _LoungeState extends State<Lounge> {
     await player.select(e);
   }
 
-  Future<void> toggle(Drama d, bool favorite) async {
+  Future<void> toggle(Drama d, bool? favorite) async {
     try {
-      await (favorite
+      await (favorite == null
+          ? library.toggleFollowing(d.id)
+          : favorite
           ? library.toggleFavorite(d.id)
           : library.toggleReservation(d.id));
     } on FileSystemException {

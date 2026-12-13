@@ -84,6 +84,7 @@ void main() {
       'serializes overlapping updates and restores a fresh instance',
       () async {
         await library.load();
+        await library.toggleFollowing('roof');
         expect(library.favorites, isEmpty);
         await Future.wait([
           library.toggleFavorite('tide'),
@@ -97,6 +98,7 @@ void main() {
         final resumed = Library(file);
         addTearDown(resumed.dispose);
         await resumed.load();
+        expect(resumed.following, {'roof'});
         expect(resumed.favorites, {'tide'});
         expect(resumed.reserved, {'radio'});
         expect(resumed.progress, {'tide-1': 5, 'train-2': 6});

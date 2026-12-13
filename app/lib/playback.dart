@@ -129,9 +129,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
               notifyListeners();
             }
           },
-          onError: (Object _) {
+          onError: (Object error) {
             if (!_disposed && episode?.id == id) {
-              _saveError = '观看进度保存失败，请检查可用空间';
+              _saveError = error is FileSystemException
+                  ? '观看进度保存失败（系统错误 ${error.osError?.errorCode}）'
+                  : '观看进度保存失败（${error.runtimeType}）';
               notifyListeners();
             }
           },

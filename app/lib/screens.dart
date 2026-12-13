@@ -1,6 +1,5 @@
 part of 'main.dart';
 
-const _tabs = ['精选', '榜单', '搜索', '收藏', '预约'];
 const _heading = TextStyle(
   fontSize: 21,
   fontWeight: FontWeight.w700,
@@ -35,277 +34,161 @@ extension _Screens on _LoungeState {
     ),
   );
 
-  Widget art(Drama d, Widget child) => ClipRRect(
-    borderRadius: BorderRadius.circular(18),
-    child: CustomPaint(painter: Cover(catalog.items.indexOf(d)), child: child),
-  );
-  Widget hero(Drama d, {bool full = false}) => art(
-    d,
-    Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(25),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xf4091120), Color(0x99091120), Colors.transparent],
-          stops: [0, .52, 1],
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+  Widget details(Drama d) => LayoutBuilder(
+    builder: (context, box) {
+      final s = (box.maxWidth / 1264).clamp(.7, 1.6);
+      final next = resumeEpisode(d);
+      return Stack(
+        fit: StackFit.expand,
         children: [
-          Text(
-            '${full ? d.genre : '今日推荐   /   ${d.genre}'}    ·    全 ${d.episodes.length} 集',
-            style: const TextStyle(color: accent, letterSpacing: 1),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            d.title,
-            style: const TextStyle(
-              fontSize: 32,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 2,
+          ambient(d),
+          SingleChildScrollView(
+            primary: false,
+            padding: EdgeInsets.symmetric(
+              horizontal: box.maxWidth * .048,
+              vertical: 22 * s,
             ),
-          ),
-          const SizedBox(height: 8),
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: (MediaQuery.sizeOf(context).width * .54).clamp(
-                235,
-                530,
-              ),
-            ),
-            child: Text(
-              d.summary,
-              style: const TextStyle(height: 1.65, color: Color(0xd7ffffff)),
-            ),
-          ),
-          const SizedBox(height: 15),
-          Wrap(
-            spacing: 12,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (!full) ...[
-                FilledButton.icon(
-                  autofocus: true,
-                  onPressed: () => openDetail(d),
-                  icon: const Icon(Icons.play_arrow_rounded),
-                  label: const Text('查看剧集'),
-                ),
-                link(
-                  '换一部',
-                  () => refresh(() {
-                    feature = (feature + 1) % catalog.items.length;
-                  }),
-                  icon: Icons.refresh,
-                ),
-              ] else ...[
-                link(
-                  library.favorites.contains(d.id) ? '已收藏' : '收藏本剧',
-                  () => toggle(d, true),
-                  selected: library.favorites.contains(d.id),
-                  icon: Icons.favorite_outline,
-                ),
-                link(
-                  library.reserved.contains(d.id) ? '已预约' : '预约本剧',
-                  () => toggle(d, false),
-                  selected: library.reserved.contains(d.id),
-                  icon: Icons.notifications_none,
-                ),
-              ],
-            ],
-          ),
-        ],
-      ),
-    ),
-  );
-
-  Widget browse() {
-    final entries = switch (tab) {
-      1 => catalog.boards.values.elementAt(board),
-      2 => catalog.search(search.text),
-      3 =>
-        catalog.items.where((d) => library.favorites.contains(d.id)).toList(),
-      4 => catalog.items.where((d) => library.reserved.contains(d.id)).toList(),
-      _ => catalog.items,
-    };
-    return LayoutBuilder(
-      builder: (context, box) {
-        final gap = box.maxWidth >= 800 ? 32.0 : 14.0;
-        final cols = (box.maxWidth / 215).floor().clamp(1, 5);
-        final tile = (box.maxWidth - gap * 2 - 14 * (cols - 1)) / cols;
-        return Padding(
-          padding: EdgeInsets.symmetric(horizontal: gap),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Wrap(
-                  spacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                link('返回片库', back, icon: Icons.arrow_back),
+                SizedBox(height: 18 * s),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.only(right: 16),
-                      child: Text(
-                        '✦ 星屿剧场',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 20,
-                          color: accent,
-                          letterSpacing: 2,
-                        ),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14 * s),
+                      child: SizedBox(
+                        width: box.maxWidth * .19,
+                        height: box.maxWidth * .253,
+                        child: _photo(d, width: 640),
                       ),
                     ),
-                    for (int i = 0; i < _tabs.length; i++)
-                      link(_tabs[i], () => navigate(i), selected: tab == i),
-                    link(
-                      connected ? '遥控中' : '手机遥控',
-                      pairing,
-                      icon: Icons.phonelink_ring,
+                    SizedBox(width: 34 * s),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            d.title,
+                            style: TextStyle(
+                              fontSize: 34 * s,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          SizedBox(height: 10 * s),
+                          Text(
+                            '共 ${d.episodes.length} 集 · ${d.genre}',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 17 * s,
+                            ),
+                          ),
+                          SizedBox(height: 20 * s),
+                          Text(
+                            d.summary,
+                            style: TextStyle(
+                              height: 1.65,
+                              fontSize: 17 * s,
+                              color: const Color(0xddffffff),
+                            ),
+                          ),
+                          SizedBox(height: 24 * s),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              link(
+                                library.following.contains(d.id)
+                                    ? '已追剧'
+                                    : '加入追剧',
+                                () => toggle(d, null),
+                                icon: library.following.contains(d.id)
+                                    ? Icons.done
+                                    : Icons.add,
+                                selected: library.following.contains(d.id),
+                              ),
+                              link(
+                                library.favorites.contains(d.id)
+                                    ? '已收藏'
+                                    : '收藏本剧',
+                                () => toggle(d, true),
+                                icon: Icons.favorite_outline,
+                                selected: library.favorites.contains(d.id),
+                              ),
+                              link(
+                                library.reserved.contains(d.id)
+                                    ? '已预约'
+                                    : '预约本剧',
+                                () => toggle(d, false),
+                                icon: Icons.notifications_none,
+                                selected: library.reserved.contains(d.id),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-              ),
-              Expanded(
-                child: SingleChildScrollView(
-                  controller: scroll,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (tab == 0) hero(catalog.items[feature]),
-                      if (tab == 1)
-                        Wrap(
-                          children: [
-                            for (int i = 0; i < catalog.boards.length; i++)
-                              link(
-                                catalog.boards.keys.elementAt(i),
-                                () => refresh(() => board = i),
-                                selected: board == i,
-                              ),
-                          ],
-                        ),
-                      if (tab == 2)
-                        TextField(
-                          controller: search,
-                          onChanged: (_) => refresh(() {}),
-                          decoration: InputDecoration(
-                            prefixIcon: const Icon(Icons.search),
-                            hintText: '输入片名、拼音或题材',
-                            suffixIcon: IconButton(
-                              onPressed: () => refresh(search.clear),
-                              icon: const Icon(Icons.clear),
+                SizedBox(height: 26 * s),
+                const Text('选集', style: _heading),
+                SizedBox(height: 16 * s),
+                Wrap(
+                  spacing: 14 * s,
+                  runSpacing: 12,
+                  children: [
+                    for (final (i, e) in d.episodes.indexed)
+                      SizedBox(
+                        width: (box.maxWidth * .904 - 28 * s) / 3,
+                        height: 78 * s,
+                        child: TextButton(
+                          key: ValueKey(e.id),
+                          autofocus: e == next,
+                          onPressed: () => watch(d, e),
+                          style: TextButton.styleFrom(
+                            backgroundColor: Colors.white10,
+                            padding: EdgeInsets.zero,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
                             ),
                           ),
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.only(top: 22, bottom: 14),
-                        child: Text(
-                          [
-                            '全部短剧',
-                            catalog.boards.keys.elementAt(board),
-                            '搜索结果',
-                            '我的收藏',
-                            '我的预约',
-                          ][tab],
-                          style: _heading,
-                        ),
-                      ),
-                      if (entries.isEmpty)
-                        Text(
-                          tab == 2 ? '没有找到相关剧目，试试其他关键词' : '暂无内容，可在剧集详情中添加',
-                          style: const TextStyle(color: Colors.white70),
-                        ),
-                      Wrap(
-                        spacing: 14,
-                        runSpacing: 16,
-                        children: [
-                          for (final (i, d) in entries.indexed)
-                            SizedBox(
-                              width: tile,
-                              child: TextButton(
-                                key: ValueKey(d.id),
-                                onPressed: () => openDetail(d),
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.all(5),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(18),
-                                  ),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    art(
-                                      d,
-                                      const AspectRatio(aspectRatio: 1.72),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      '${tab == 1 ? "${i + 1}   " : ""}${d.title}',
-                                      style: const TextStyle(
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    Text(
-                                      '${d.genre}   ·   ${d.episodes.length} 集',
-                                      style: const TextStyle(
-                                        color: Colors.white60,
-                                      ),
-                                    ),
-                                  ],
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '第 ${i + 1} 集   ${e.title}',
+                                style: TextStyle(
+                                  fontSize: 18 * s,
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
-                            ),
-                        ],
+                              if ((library.progress[e.id] ?? 0) > 0)
+                                Text(
+                                  '续播 ${_time(library.progress[e.id]!)}',
+                                  style: TextStyle(
+                                    fontSize: 14 * s,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: 32),
-                    ],
-                  ),
+                  ],
                 ),
-              ),
-            ],
+                SizedBox(height: 18 * s),
+                const Text(
+                  '离线演示  ·  各剧共用三段原创风景样片',
+                  style: TextStyle(color: Colors.white54),
+                ),
+              ],
+            ),
           ),
-        );
-      },
-    );
-  }
-
-  Widget details(Drama d) => SingleChildScrollView(
-    primary: false,
-    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        link('返回片库', back, icon: Icons.arrow_back),
-        hero(d, full: true),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 16),
-          child: Text('选集', style: _heading),
-        ),
-        Wrap(
-          spacing: 16,
-          runSpacing: 8,
-          children: [
-            for (final (i, e) in d.episodes.indexed)
-              link(
-                '第 ${i + 1} 集   ${e.title}${(library.progress[e.id] ?? 0) > 0 ? '   续播 ${_time(library.progress[e.id]!)}' : ''}',
-                () => watch(d, e),
-                key: ValueKey(e.id),
-                focus: i == 0,
-                icon: Icons.play_circle_outline,
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        const Text(
-          '离线演示  ·  各剧共用三段原创风景样片',
-          style: TextStyle(color: Colors.white54),
-        ),
-      ],
-    ),
+        ],
+      );
+    },
   );
-
   Widget screen() {
     final d = detail!;
     final e = player.episode!;
@@ -338,10 +221,16 @@ extension _Screens on _LoungeState {
             Align(
               alignment: Alignment.bottomCenter,
               child: Container(
-                color: Colors.black87,
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.transparent, Colors.black87],
+                  ),
+                ),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
+                  horizontal: 32,
+                  vertical: 14,
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -375,6 +264,9 @@ extension _Screens on _LoungeState {
                               ? '暂停'
                               : '播放',
                           togglePlay,
+                          icon: player.playing
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
                           focus: true,
                           key: const ValueKey('playToggle'),
                           selected: true,

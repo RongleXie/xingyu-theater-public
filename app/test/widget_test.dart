@@ -38,18 +38,18 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    expect(find.text('全部短剧'), findsOneWidget);
+    expect(find.text('热门剧'), findsOneWidget);
     await press(LogicalKeyboardKey.enter);
-    expect(find.textContaining('消失的邮戳'), findsOneWidget);
+    expect(find.textContaining('第八盏灯'), findsOneWidget);
     await press(LogicalKeyboardKey.arrowRight);
     await press(LogicalKeyboardKey.enter);
-    expect(find.textContaining('退潮线'), findsOneWidget);
+    expect(find.textContaining('纸上迷城'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
     await press(LogicalKeyboardKey.enter);
     expect(find.text('重试'), findsOneWidget);
     await press(LogicalKeyboardKey.escape);
     await press(LogicalKeyboardKey.escape);
-    expect(find.text('全部短剧'), findsOneWidget);
+    expect(find.text('热门剧'), findsOneWidget);
     await press(LogicalKeyboardKey.enter);
     expect(find.text('返回片库'), findsOneWidget);
   });
@@ -59,7 +59,7 @@ void main() {
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
     await boot(t);
-    await t.tap(find.text('榜单'));
+    await t.tap(find.text('排行榜'));
     await t.pumpAndSettle();
     await t.tap(find.text(catalog.boards.keys.last));
     await t.pumpAndSettle();
@@ -67,7 +67,7 @@ void main() {
       find.text('1   ${catalog.boards.values.last.first.title}'),
       findsOneWidget,
     );
-    await t.tap(find.text('搜索'));
+    await t.tap(find.byKey(const ValueKey('action-2')));
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField), '没有这部剧');
     await t.pumpAndSettle();
@@ -75,9 +75,44 @@ void main() {
     await t.enterText(find.byType(TextField), '潮汐');
     await t.pumpAndSettle();
     expect(find.text('末班车开往春天'), findsNothing);
-    await t.tap(find.text('潮汐来信'));
+    await t.tap(find.byKey(const ValueKey('tide')));
     await t.pumpAndSettle();
     expect(find.text('收藏本剧'), findsOneWidget);
     expect(find.text('预约本剧'), findsOneWidget);
+  });
+  testWidgets('reference geometry, six columns and keyboard carousel', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    for (final width in [1264.0, 750.0, 640.0, 375.0]) {
+      final scale = width / 1264;
+      t.view.physicalSize = Size(width, 681 * scale);
+      await boot(t);
+      final banner = t.getRect(find.byKey(const ValueKey('spotlight')));
+      expect(banner.left, closeTo(60.5 * scale, .1));
+      expect(banner.top, closeTo(121 * scale, .1));
+      expect(banner.height, closeTo(246 * scale, .1));
+      for (final (i, id) in [
+        'tide',
+        'train',
+        'roof',
+        'radio',
+        'bakery',
+        'lantern',
+      ].indexed) {
+        final box = t.getRect(find.byKey(ValueKey(id)));
+        expect(box.left, closeTo((60.5 + 191.4 * i) * scale, .1));
+        expect(box.top, closeTo(433.45 * scale, 1));
+        expect(box.width, closeTo(160 * scale, .1));
+      }
+    }
+    await t.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await t.pumpAndSettle();
+    expect(find.text(catalog.items[1].summary), findsOneWidget);
+    await t.tap(find.text('播放'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('站台以南'), findsOneWidget);
   });
 }

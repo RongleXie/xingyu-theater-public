@@ -25,4 +25,5 @@ flutter:
   assets:
     - assets/catalog.json
     - assets/media/
+    - assets/posters/
     - remote_web/index.html
