@@ -110,7 +110,7 @@ class _BootstrapState extends State<_Bootstrap> {
           child: s.hasError
               ? FilledButton(
                   onPressed: () => setState(() => init = load()),
-                  child: Text('${stage}失败，点击重试'),
+                  child: Text('$stage失败，点击重试'),
                 )
               : const CircularProgressIndicator(),
         ),

@@ -32,6 +32,10 @@ class _VideoBackend implements PlaybackBackend {
       // video_player_win is registered by Flutter's generated plugin registrant.
       final root = File(Platform.resolvedExecutable).parent.path;
       final file = File('$root/data/flutter_assets/$asset');
+      assert(() {
+        debugPrint('Native player input: $asset (${file.lengthSync()} bytes)');
+        return true;
+      }());
       return VideoPlayerController.file(file, videoPlayerOptions: options);
     }
     return VideoPlayerController.asset(asset, videoPlayerOptions: options);
