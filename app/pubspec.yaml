@@ -1,0 +1,28 @@
+name: xingyu
+description: 星屿剧场 · TV and desktop offline drama player
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: '>=3.13.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  path_provider: ^2.1.5
+  video_player: ^2.10.0
+  video_player_win: 3.3.2
+  qr_flutter: ^4.1.0
+  material_ui: ^1.13.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/catalog.json
+    - assets/media/
+    - remote_web/index.html

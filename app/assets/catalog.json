@@ -1,0 +1,226 @@
+{
+  "items": [
+    {
+      "id": "tide",
+      "title": "潮汐来信",
+      "genre": "海岛悬疑",
+      "pinyin": "chao xi lai xin",
+      "summary": "离岛前夜，邮差收到一封落款在十年后的信。下一次退潮，信里提到的小路真的从海上浮现。",
+      "episodes": [
+        {
+          "id": "tide-1",
+          "title": "消失的邮戳",
+          "asset": "assets/media/dawn.mp4"
+        },
+        {
+          "id": "tide-2",
+          "title": "退潮线",
+          "asset": "assets/media/dusk.mp4"
+        },
+        {
+          "id": "tide-3",
+          "title": "寄给明天",
+          "asset": "assets/media/stars.mp4"
+        }
+      ]
+    },
+    {
+      "id": "train",
+      "title": "末班车开往春天",
+      "genre": "都市爱情",
+      "pinyin": "mo ban che kai wang chun tian",
+      "summary": "末班车上，一本失物招领簿记录着两个人错过的每一站。这一次，他们约好在终点站碰面。",
+      "episodes": [
+        {
+          "id": "train-1",
+          "title": "站台以南",
+          "asset": "assets/media/dawn.mp4"
+        },
+        {
+          "id": "train-2",
+          "title": "遗失的车票",
+          "asset": "assets/media/dusk.mp4"
+        },
+        {
+          "id": "train-3",
+          "title": "花开时到站",
+          "asset": "assets/media/stars.mp4"
+        }
+      ]
+    },
+    {
+      "id": "roof",
+      "title": "天台放映室",
+      "genre": "青春成长",
+      "pinyin": "tian tai fang ying shi",
+      "summary": "毕业前的夏天，电影社的三个朋友想在旧楼拆除前再办一场露天放映。唯一的胶片却只剩下一半。",
+      "episodes": [
+        {
+          "id": "roof-1",
+          "title": "借一面白墙",
+          "asset": "assets/media/dawn.mp4"
+        },
+        {
+          "id": "roof-2",
+          "title": "胶片尽头",
+          "asset": "assets/media/dusk.mp4"
+        },
+        {
+          "id": "roof-3",
+          "title": "最后的片尾曲",
+          "asset": "assets/media/stars.mp4"
+        }
+      ]
+    },
+    {
+      "id": "lantern",
+      "title": "长街灯火",
+      "genre": "古装探案",
+      "pinyin": "chang jie deng huo",
+      "summary": "上元夜，八盏宫灯依次熄灭。制灯师循着灯纸上的暗纹，重走父亲当年失踪的那条街。",
+      "episodes": [
+        {
+          "id": "lantern-1",
+          "title": "第八盏灯",
+          "asset": "assets/media/dawn.mp4"
+        },
+        {
+          "id": "lantern-2",
+          "title": "纸上迷城",
+          "asset": "assets/media/dusk.mp4"
+        },
+        {
+          "id": "lantern-3",
+          "title": "天明以前",
+          "asset": "assets/media/stars.mp4"
+        }
+      ]
+    },
+    {
+      "id": "radio",
+      "title": "第七频率",
+      "genre": "科幻",
+      "pinyin": "di qi pin lv",
+      "summary": "废弃的天文台收到七秒一轮的讯号。年轻的观测员发现，每次回信都会让镇上的时钟慢一拍。",
+      "episodes": [
+        {
+          "id": "radio-1",
+          "title": "静默七秒",
+          "asset": "assets/media/dawn.mp4"
+        },
+        {
+          "id": "radio-2",
+          "title": "倒转的星图",
+          "asset": "assets/media/dusk.mp4"
+        },
+        {
+          "id": "radio-3",
+          "title": "最后一次呼叫",
+          "asset": "assets/media/stars.mp4"
+        }
+      ]
+    },
+    {
+      "id": "bakery",
+      "title": "巷口面包房",
+      "genre": "治愈日常",
+      "pinyin": "xiang kou mian bao fang",
+      "summary": "一家只在清晨营业的面包房，接受客人用故事换早餐。新来的学徒要学会听懂每一道配方。",
+      "episodes": [
+        {
+          "id": "bakery-1",
+          "title": "第一炉面包",
+          "asset": "assets/media/dawn.mp4"
+        },
+        {
+          "id": "bakery-2",
+          "title": "盐与糖",
+          "asset": "assets/media/dusk.mp4"
+        },
+        {
+          "id": "bakery-3",
+          "title": "给夜班的人",
+          "asset": "assets/media/stars.mp4"
+        }
+      ]
+    },
+    {
+      "id": "valley",
+      "title": "云起山谷",
+      "genre": "冒险",
+      "pinyin": "yun qi shan gu",
+      "summary": "向导和气象员带着一张手绘地图进入云雾深处，寻找山洪来临前最后一座还未撤离的村落。",
+      "episodes": [
+        {
+          "id": "valley-1",
+          "title": "雾中的标记",
+          "asset": "assets/media/dawn.mp4"
+        },
+        {
+          "id": "valley-2",
+          "title": "悬桥",
+          "asset": "assets/media/dusk.mp4"
+        },
+        {
+          "id": "valley-3",
+          "title": "越过山脊",
+          "asset": "assets/media/stars.mp4"
+        }
+      ]
+    },
+    {
+      "id": "ballad",
+      "title": "晚风与吉他",
+      "genre": "音乐",
+      "pinyin": "wan feng yu ji ta",
+      "summary": "巡演取消后，吉他手回到儿时的海滨小镇。在旧唱片店，他听见母亲没能录完的那首歌。",
+      "episodes": [
+        {
+          "id": "ballad-1",
+          "title": "再见旧琴",
+          "asset": "assets/media/dawn.mp4"
+        },
+        {
+          "id": "ballad-2",
+          "title": "磁带背面",
+          "asset": "assets/media/dusk.mp4"
+        },
+        {
+          "id": "ballad-3",
+          "title": "海边的合唱",
+          "asset": "assets/media/stars.mp4"
+        }
+      ]
+    }
+  ],
+  "boards": {
+    "本周热播": [
+      "tide",
+      "train",
+      "lantern",
+      "radio",
+      "roof",
+      "valley",
+      "bakery",
+      "ballad"
+    ],
+    "新剧速递": [
+      "radio",
+      "valley",
+      "train",
+      "roof"
+    ],
+    "悬疑冒险": [
+      "lantern",
+      "tide",
+      "valley",
+      "radio"
+    ],
+    "暖心治愈": [
+      "bakery",
+      "ballad",
+      "train",
+      "roof"
+    ]
+  }
+}

@@ -1,0 +1,362 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'catalog.dart';
+import 'cover.dart';
+import 'playback.dart';
+import 'remote.dart';
+part 'screens.dart';
+
+void main() => runApp(const Theater());
+const accent = Color(0xff83efd1),
+    base = Color(0xff0a101b),
+    panel = Color(0xff172232);
+
+class Theater extends StatelessWidget {
+  const Theater({super.key, this.home});
+  final Widget? home;
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: '星屿剧场',
+    debugShowCheckedModeBanner: false,
+    locale: const Locale('zh', 'CN'),
+    supportedLocales: const [Locale('zh', 'CN')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    theme: ThemeData.dark(useMaterial3: true).copyWith(
+      scaffoldBackgroundColor: base,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: accent,
+        brightness: Brightness.dark,
+        primary: accent,
+        surface: panel,
+      ),
+      focusColor: accent.withValues(alpha: .35),
+      textButtonTheme: TextButtonThemeData(
+        style: ButtonStyle(
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.disabled)
+                ? Colors.white38
+                : Colors.white,
+          ),
+          side: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.focused)
+                ? const BorderSide(color: accent, width: 2)
+                : BorderSide.none,
+          ),
+        ),
+      ),
+    ),
+    home: home ?? const _Bootstrap(),
+  );
+}
+
+class _Bootstrap extends StatefulWidget {
+  const _Bootstrap();
+  @override
+  State<_Bootstrap> createState() => _BootstrapState();
+}
+
+class _BootstrapState extends State<_Bootstrap> {
+  Future<(Catalog, Library, String)> load() async {
+    final catalog = Catalog.parse(
+      await rootBundle.loadString('assets/catalog.json'),
+    );
+    final page = await rootBundle.loadString('remote_web/index.html');
+    final dir = await getApplicationSupportDirectory();
+    final file = File('${dir.path}/library.json');
+    final library = Library(file);
+    try {
+      await library.load();
+    } on FormatException {
+      await file.rename(
+        '${file.path}.invalid-${DateTime.now().millisecondsSinceEpoch}',
+      );
+    }
+    return (catalog, library, page);
+  }
+
+  late Future<(Catalog, Library, String)> init = load();
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: init,
+    builder: (context, s) {
+      if (s.hasData) {
+        final (c, l, h) = s.requireData;
+        return Lounge(catalog: c, library: l, html: h);
+      }
+      return Scaffold(
+        body: Center(
+          child: s.hasError
+              ? FilledButton(
+                  onPressed: () => setState(() => init = load()),
+                  child: const Text('片库加载失败，点击重试'),
+                )
+              : const CircularProgressIndicator(),
+        ),
+      );
+    },
+  );
+}
+
+class Lounge extends StatefulWidget {
+  const Lounge({
+    super.key,
+    required this.catalog,
+    required this.library,
+    required this.html,
+    this.player,
+  });
+  final Catalog catalog;
+  final Library library;
+  final String html;
+  final Playback? player;
+  @override
+  State<Lounge> createState() => _LoungeState();
+}
+
+class _LoungeState extends State<Lounge> {
+  Catalog get catalog => widget.catalog;
+  Library get library => widget.library;
+  late final Playback player = widget.player ?? Playback(library, catalog);
+  late final RemoteServer remote = RemoteServer(
+    snapshot: snapshot,
+    command: command,
+    html: widget.html,
+  );
+  final search = TextEditingController();
+  final scroll = ScrollController();
+  int tab = 0, board = 0, feature = 0;
+  Drama? detail;
+  bool watching = false, showRemote = false;
+  Timer? tick;
+  List<InternetAddress>? interfaces;
+  String? pairingError;
+  bool get connected => remote.paired || remote.acceptingPair;
+  Map<String, dynamic> snapshot() => {
+    'generation': player.generation,
+    'episode': player.episode?.id,
+    'playing': player.playing,
+    'position': player.position,
+    'duration': player.duration,
+    'items': [
+      for (final d in catalog.items)
+        {
+          'id': d.id,
+          'title': d.title,
+          'summary': d.summary,
+          'genre': d.genre,
+          'favorite': library.favorites.contains(d.id),
+          'reserved': library.reserved.contains(d.id),
+          'episodes': [
+            for (final e in d.episodes) {'id': e.id, 'title': e.title},
+          ],
+        },
+    ],
+  };
+  Future<void> command(String action, String? id, int generation) async {
+    if (!mounted || generation != player.generation) return;
+    switch (action) {
+      case 'select':
+        final d = catalog.items.firstWhere(
+          (d) => d.episodes.any((e) => e.id == id),
+        );
+        await watch(d, d.episodes.firstWhere((e) => e.id == id));
+      case 'next':
+        await player.next();
+      case 'play':
+        await player.play();
+      case 'pause':
+        await player.pause();
+    }
+  }
+
+  Future<void> watch(Drama d, Episode e) async {
+    if (!watching) detailFocus = FocusManager.instance.primaryFocus;
+    setState(() {
+      detail = d;
+      watching = true;
+      showRemote = false;
+    });
+    await player.select(e);
+  }
+
+  Future<void> toggle(Drama d, bool favorite) async {
+    try {
+      await (favorite
+          ? library.toggleFavorite(d.id)
+          : library.toggleReservation(d.id));
+    } on FileSystemException {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('无法保存，请检查存储空间')));
+      }
+    }
+  }
+
+  void refresh(VoidCallback fn) => setState(fn);
+  FocusNode? browseFocus, detailFocus, remoteFocus;
+  void restore(FocusNode? node) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && node?.context != null) node!.requestFocus();
+    });
+  }
+
+  void openDetail(Drama d) {
+    browseFocus = FocusManager.instance.primaryFocus;
+    setState(() => detail = d);
+  }
+
+  Future<void> disconnect() async {
+    tick?.cancel();
+    await remote.stop();
+    if (mounted) setState(() => pairingError = null);
+  }
+
+  void navigate(int i) {
+    if (scroll.hasClients) scroll.jumpTo(0);
+    setState(() {
+      tab = i;
+      detail = null;
+    });
+  }
+
+  Future<void> pairing() async {
+    if (!showRemote) remoteFocus = FocusManager.instance.primaryFocus;
+    setState(() {
+      showRemote = true;
+      interfaces = null;
+      pairingError = null;
+    });
+    try {
+      final list = await NetworkInterface.list(type: InternetAddressType.IPv4);
+      if (mounted) {
+        setState(
+          () => interfaces = list
+              .expand((i) => i.addresses)
+              .where((a) => !a.isLoopback && RemoteServer.isLocal(a))
+              .toList(),
+        );
+      }
+    } on SocketException {
+      if (mounted) setState(() => pairingError = '无法读取本机网络');
+    }
+  }
+
+  Future<void> bind(InternetAddress address) async {
+    try {
+      await remote.stop();
+      if (!mounted) return;
+      await remote.start(address);
+      if (!mounted) {
+        await remote.stop();
+        return;
+      }
+      tick?.cancel();
+      tick = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (!mounted) {
+          t.cancel();
+          return;
+        }
+        if (!connected) {
+          t.cancel();
+          unawaited(remote.stop());
+          pairingError = '配对已结束，请重新开启';
+        }
+        if (showRemote || !connected) setState(() {});
+      });
+      setState(() => pairingError = null);
+    } on SocketException {
+      if (mounted) setState(() => pairingError = '当前网络不可用，请更换网络');
+    }
+  }
+
+  void back() {
+    if (showRemote) {
+      setState(() => showRemote = false);
+      restore(remoteFocus);
+      return;
+    }
+    if (watching) {
+      setState(() => watching = false);
+      unawaited(player.close());
+      restore(detailFocus);
+      return;
+    }
+    if (detail != null) {
+      setState(() => detail = null);
+      restore(browseFocus);
+      return;
+    }
+    if (tab != 0) navigate(0);
+  }
+
+  @override
+  void dispose() {
+    tick?.cancel();
+    unawaited(remote.stop());
+    player.dispose();
+    library.dispose();
+    scroll.dispose();
+    search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !watching && !showRemote && detail == null && tab == 0,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) back();
+    },
+    child: CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): back,
+        const SingleActivator(LogicalKeyboardKey.goBack): back,
+      },
+      child: Scaffold(
+        body: SafeArea(
+          child: ListenableBuilder(
+            listenable: library,
+            builder: (context, _) => Stack(
+              fit: StackFit.expand,
+              children: [
+                Offstage(
+                  offstage: showRemote || watching || detail != null,
+                  child: ExcludeFocus(
+                    excluding: showRemote || watching || detail != null,
+                    child: browse(),
+                  ),
+                ),
+                if (detail != null)
+                  Offstage(
+                    offstage: watching || showRemote,
+                    child: ExcludeFocus(
+                      excluding: watching || showRemote,
+                      child: FocusScope(
+                        autofocus: true,
+                        child: details(detail!),
+                      ),
+                    ),
+                  ),
+                if (watching)
+                  ExcludeFocus(
+                    excluding: showRemote,
+                    child: ListenableBuilder(
+                      listenable: player,
+                      builder: (context, _) =>
+                          FocusScope(autofocus: true, child: screen()),
+                    ),
+                  ),
+                if (showRemote)
+                  FocusScope(autofocus: true, child: pairScreen()),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}

@@ -1,0 +1,305 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:video_player/video_player.dart';
+
+import 'catalog.dart';
+
+/// The native player boundary is also the injection point for deterministic tests.
+abstract interface class PlaybackBackend {
+  VideoPlayerValue get value;
+  Widget get surface;
+  void addListener(VoidCallback callback);
+  void removeListener(VoidCallback callback);
+  Future<void> initialize();
+  Future<void> play();
+  Future<void> pause();
+  Future<void> seekTo(Duration position);
+  Future<void> dispose();
+}
+
+class _VideoBackend implements PlaybackBackend {
+  _VideoBackend(Episode episode) : _controller = _open(episode.asset);
+
+  final VideoPlayerController _controller;
+
+  static VideoPlayerController _open(String asset) {
+    // Playback owns app lifecycle pauses. Prevent the plugin from independently
+    // resuming a clip after a phone or TV pause while the app was hidden.
+    final options = VideoPlayerOptions(allowBackgroundPlayback: true);
+    if (Platform.isWindows) {
+      // video_player_win is registered by Flutter's generated plugin registrant.
+      final root = File(Platform.resolvedExecutable).parent.path;
+      final file = File('$root/data/flutter_assets/$asset');
+      return VideoPlayerController.file(file, videoPlayerOptions: options);
+    }
+    return VideoPlayerController.asset(asset, videoPlayerOptions: options);
+  }
+
+  @override
+  VideoPlayerValue get value => _controller.value;
+  @override
+  Widget get surface => Center(
+    child: AspectRatio(
+      aspectRatio: value.aspectRatio,
+      child: VideoPlayer(_controller, key: ObjectKey(_controller)),
+    ),
+  );
+  @override
+  void addListener(VoidCallback callback) => _controller.addListener(callback);
+  @override
+  void removeListener(VoidCallback callback) =>
+      _controller.removeListener(callback);
+  @override
+  Future<void> initialize() => _controller.initialize();
+  @override
+  Future<void> play() => _controller.play();
+  @override
+  Future<void> pause() => _controller.pause();
+  @override
+  Future<void> seekTo(Duration position) => _controller.seekTo(position);
+  @override
+  Future<void> dispose() => _controller.dispose();
+}
+
+/// The TV and its paired remote both operate this one playback session.
+class Playback extends ChangeNotifier with WidgetsBindingObserver {
+  Playback(
+    this._library,
+    this._catalog, {
+    PlaybackBackend Function(Episode)? factory,
+  }) : _factory = factory ?? _VideoBackend.new {
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  final Library _library;
+  final Catalog _catalog;
+  final PlaybackBackend Function(Episode) _factory;
+  static const _deadline = Duration(seconds: 15);
+  PlaybackBackend? _backend;
+  Episode? _episode;
+  int _generation = 0;
+  bool _disposed = false;
+  bool _hidden = false;
+  bool _loading = false;
+  bool _autoplay = false;
+  String? _error;
+  String? _saveError;
+  int _lastCheckpoint = 0;
+  bool _wasComplete = false;
+  Future<void> _saving = Future.value();
+
+  Episode? get episode => _episode;
+  bool get playing => _error == null && (_backend?.value.isPlaying ?? false);
+  bool get loading => _loading;
+  String? get error => _error;
+  String? get saveError => _saveError;
+  int get generation => _generation;
+  int get position => _backend?.value.position.inSeconds ?? 0;
+  int get duration => _backend?.value.duration.inSeconds ?? 0;
+  Widget get surface => _loading || _backend == null || _error != null
+      ? const SizedBox.shrink()
+      : _backend!.surface;
+
+  bool _current(int token) => !_disposed && token == _generation;
+
+  Future<void> _save() {
+    final id = episode?.id;
+    final value = _backend?.value;
+    if (id == null ||
+        value == null ||
+        !value.isInitialized ||
+        _loading ||
+        value.hasError) {
+      return _saving;
+    }
+    final seconds = value.isCompleted ? 0 : position;
+    _lastCheckpoint = seconds;
+    _saving = _library
+        .saveProgress(id, seconds)
+        .then<void>(
+          (_) {
+            if (!_disposed && episode?.id == id && _saveError != null) {
+              _saveError = null;
+              notifyListeners();
+            }
+          },
+          onError: (Object _) {
+            if (!_disposed && episode?.id == id) {
+              _saveError = '观看进度保存失败，请检查可用空间';
+              notifyListeners();
+            }
+          },
+        );
+    return _saving;
+  }
+
+  void _onEvent() {
+    final value = _backend?.value;
+    if (_disposed || value == null) return;
+    if (value.hasError) {
+      _fail(_generation);
+      return;
+    }
+    if (_loading || !value.isInitialized) return;
+    final completedNow = !_wasComplete && value.isCompleted;
+    _wasComplete = value.isCompleted;
+    if (completedNow ||
+        (!value.isCompleted && (position - _lastCheckpoint).abs() >= 5)) {
+      unawaited(_save());
+    }
+    notifyListeners();
+  }
+
+  Future<void> _release() async {
+    final backend = _backend;
+    _backend = null;
+    if (backend == null) return;
+    backend.removeListener(_onEvent);
+    try {
+      // A native failure may notify synchronously from the player itself.
+      // Let that notification finish before destroying its notifier.
+      await Future<void>.microtask(backend.dispose).timeout(_deadline);
+    } catch (_) {
+      // The detached player can no longer send events into the next session.
+    }
+  }
+
+  void _fail(int token) {
+    if (!_current(token) || _error != null) return;
+    _error = '片源无法播放，请重试或更换剧集';
+    _loading = false;
+    _autoplay = false;
+    unawaited(_release());
+    notifyListeners();
+  }
+
+  Future<void> select(Episode e) async {
+    if (_disposed) return;
+    final token = ++_generation;
+    final saved = _save();
+    final released = _release();
+    _episode = e;
+    _loading = true;
+    _autoplay = !_hidden;
+    _error = _saveError = null;
+    _lastCheckpoint = 0;
+    _wasComplete = false;
+    notifyListeners();
+    await Future.wait([saved, released]);
+    if (!_current(token)) return;
+    try {
+      final backend = _factory(e);
+      _backend = backend;
+      backend.addListener(_onEvent);
+      await backend.initialize().timeout(_deadline);
+      if (!_current(token) || _backend != backend) return;
+      final initial = backend.value;
+      if (!initial.isInitialized ||
+          initial.hasError ||
+          initial.duration <= Duration.zero) {
+        _fail(token);
+        return;
+      }
+      final resume = _library.progress[e.id] ?? 0;
+      if (resume > 0 && resume < duration) {
+        await backend.seekTo(Duration(seconds: resume)).timeout(_deadline);
+        if (!_current(token) || _backend != backend) return;
+        _lastCheckpoint = resume;
+      }
+      _loading = false;
+      if (_autoplay && !_hidden) await backend.play().timeout(_deadline);
+      if (_current(token)) notifyListeners();
+    } catch (_) {
+      _fail(token);
+    }
+  }
+
+  Future<void> _run(
+    Future<void> Function(PlaybackBackend backend) operation,
+  ) async {
+    final backend = _backend;
+    if (_disposed || _loading || backend == null) return;
+    final token = _generation;
+    try {
+      await operation(backend).timeout(_deadline);
+      if (_current(token)) notifyListeners();
+    } catch (_) {
+      _fail(token);
+    }
+  }
+
+  Future<void> play() async {
+    final current = episode;
+    if (current == null || _disposed || _hidden) return;
+    if (_error != null) return select(current);
+    _autoplay = true;
+    await _run((backend) async {
+      if (backend.value.isCompleted ||
+          backend.value.position >= backend.value.duration) {
+        await backend.seekTo(Duration.zero);
+      }
+      if (_backend == backend && _autoplay && !_hidden) await backend.play();
+    });
+  }
+
+  Future<void> pause() async {
+    _autoplay = false;
+    await _run((backend) async {
+      await backend.pause();
+      if (_backend == backend) await _save();
+    });
+  }
+
+  Future<void> seek(int seconds) => _run((backend) async {
+    final target = seconds.clamp(0, duration).toInt();
+    await backend.seekTo(Duration(seconds: target));
+    if (_backend == backend) await _save();
+  });
+
+  Future<void> next() async {
+    final current = episode;
+    if (current == null) return;
+    for (final show in _catalog.items) {
+      final index = show.episodes.indexWhere((e) => e.id == current.id);
+      if (index < 0) continue;
+      if (index + 1 < show.episodes.length) {
+        await select(show.episodes[index + 1]);
+      }
+      return;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _hidden = false;
+    } else if (state != AppLifecycleState.inactive) {
+      _hidden = true;
+      unawaited(pause());
+    }
+  }
+
+  Future<void> close() async {
+    if (_disposed) return;
+    _generation++;
+    final saved = _save();
+    final released = _release();
+    _episode = null;
+    _loading = _autoplay = false;
+    _error = _saveError = null;
+    notifyListeners();
+    await Future.wait([saved, released]);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _disposed = true;
+    _generation++;
+    unawaited(_save());
+    unawaited(_release());
+    super.dispose();
+  }
+}

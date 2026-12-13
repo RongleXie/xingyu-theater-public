@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a1122">
+<title>星屿剧场 · 手机遥控</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a1122;color:#f4f7ff;font:15px/1.5 system-ui,sans-serif;color-scheme:dark}main{margin:auto;max-width:580px;padding:max(22px,env(safe-area-inset-top)) 20px max(30px,env(safe-area-inset-bottom))}button,input{font:inherit;color:inherit}button{border:0;min-height:44px;padding:10px 16px;cursor:pointer;background:#25344d;border-radius:14px;font-weight:600;touch-action:manipulation}button:active{transform:scale(.97)}button:disabled{opacity:.48;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #79f2d2;outline-offset:3px}header,.row,.time{display:flex;align-items:center;justify-content:space-between;gap:12px}header{margin-bottom:24px;font-size:18px;font-weight:700}#link{font-size:12px;letter-spacing:.5px;color:#ffca88}#link::before{content:'●';margin-right:6px}.ok #link{color:#7beed0}.brand{display:flex;align-items:center;gap:10px}.logo{display:grid;place-items:center;width:32px;height:32px;border-radius:11px;background:#85f4d5;color:#0b2837}.screen{overflow:hidden;position:relative;padding:22px;border-radius:26px;border:1px solid #3a516c;background:radial-gradient(circle at 100% 0,#325b71,transparent 62%),linear-gradient(130deg,#253d63,#192437)}.screen::before{content:'';position:absolute;right:-48px;top:-96px;width:175px;height:175px;border-radius:50%;border:1px solid #98cee14d;box-shadow:0 0 0 28px #a0eaf60a,0 0 0 56px #a0eaf60a;pointer-events:none}.kicker{display:flex;align-items:center;gap:8px;color:#a3fae2;font-size:13px}.kicker svg{width:19px}h1{font-size:25px;margin:18px 0 2px;overflow-wrap:anywhere}h2{font-size:19px;margin:0 0 14px}p{margin:0;color:#b8cae1}progress{display:block;accent-color:#83f1d0;width:100%;height:6px;border:none;border-radius:12px;overflow:hidden;background:#3c536d;margin-top:18px}progress::-webkit-progress-bar{background:#3c536d}progress::-webkit-progress-value{background:#83f1d0}.time{margin:5px 0 16px;font-size:12px;color:#c9d9ed;font-variant-numeric:tabular-nums}.controls button{background:#ffffff1a;flex:1;min-height:50px}.controls #toggle,.active{background:#83f1d0;color:#0c2a30}.controls #toggle{flex:1.5}.library{margin-top:28px}input{width:100%;min-height:48px;padding:12px 16px;background:#151f34;border-radius:14px;border:1px solid #2a3a55}input::placeholder{color:#96abc5}details{padding:16px 0;border-bottom:1px solid #233248}summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;min-height:52px}summary::-webkit-details-marker{display:none}summary::after{content:'⌄';color:#aab9d1;font-size:20px;margin-left:auto}details[open] summary::after{transform:rotate(180deg)}.badge{display:grid;place-items:center;flex-shrink:0;width:44px;height:52px;background:linear-gradient(145deg,#364b69,#23314c);border-radius:12px;font-size:22px;font-weight:700;color:#bad5f7}.now .badge{background:#20443f;color:#99f9d8}.title{display:block;font-size:16px;font-weight:600;overflow-wrap:anywhere}.sub{color:#a4b8d4;font-size:13px}.synopsis{margin:14px 0;font-size:14px}.episodes{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:8px}.episodes button{padding:10px 8px;font-size:14px;overflow-wrap:anywhere}#message{color:#ffcf9e;margin-top:15px}#message:empty{margin:0}footer{padding-top:20px;text-align:center;color:#8099b8;font-size:12px}footer button{background:none;color:#c7d5ea;font-size:14px}.gap{margin-top:22px}#retry{margin-top:12px}#empty{text-align:center;padding:24px 0}svg{display:block}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><span class="logo"><svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 4q0-2 2-1l13 8q2 1 0 2L6 21q-2 1-2-1Z"/><path d="m18 0 1.3 3.7L23 5l-3.7 1.3L18 10l-1.3-3.7L13 5l3.7-1.3Z"/></svg></span>星屿剧场</div><span id="link" role="status">连接中</span></header>
+<section class="screen">
+<div class="kicker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8"/></svg><span id="mode">电视遥控</span></div>
+<h1 id="title">正在连接电视</h1><p id="subtitle">请保持手机和电视连接同一 Wi-Fi</p>
+<div id="player" hidden>
+<progress id="bar" max="1" value="0" aria-label="播放进度"></progress><div class="time"><span id="position"></span><span id="duration"></span></div>
+<div class="row controls"><button id="toggle" disabled>播放</button><button id="next" disabled>下一集</button></div>
+</div>
+</section>
+<p id="message" role="alert"></p><button id="retry" hidden>重新连接</button>
+<section class="library" id="library" hidden>
+<h2>选剧投到电视</h2><input type="search" id="query" placeholder="搜索剧名、题材或简介" aria-label="搜索剧集" maxlength="100" autocomplete="off">
+<div id="shows"></div><p id="empty" hidden>没有找到匹配的剧集</p>
+</section>
+<footer><button id="disconnect" hidden>断开连接</button><div>仅在可信的本地网络中使用</div></footer>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const create = (tag, className, text) => {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text) node.textContent = text;
+  return node;
+};
+const pin = location.hash.slice(1);
+history.replaceState(null, '', '/');
+let session = '', model, online = false, busy = false, revision = 0, timer, lastCatalog;
+try { session = pin ? '' : sessionStorage.getItem('xy-session') || ''; } catch (_) {}
+function store(value) {
+  session = value;
+  try {
+    if (value) sessionStorage.setItem('xy-session', value);
+    else sessionStorage.removeItem('xy-session');
+  } catch (_) {}
+}
+async function send(route, body = {}) {
+  const headers = {'Content-Type': 'application/json'};
+  if (session) headers.Authorization = 'Bearer ' + session;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9500);
+  try {
+    const res = await fetch('/v1/' + route, {method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal});
+    const data = await res.json();
+    if (!res.ok) throw Object.assign(new Error(data.error), {status: res.status});
+    return data;
+  } finally { clearTimeout(timeout); }
+}
+function controls() {
+  const locked = busy || !online;
+  document.body.classList.toggle('ok', online);
+  el('toggle').disabled = locked;
+  el('next').disabled = locked || el('next').dataset.last === 'yes';
+  el('disconnect').hidden = !session;
+  el('disconnect').disabled = busy;
+  document.querySelectorAll('.episodes button').forEach(button => {
+    button.disabled = locked;
+    button.classList.toggle('active', button.dataset.id === model?.episode);
+  });
+}
+function filter() {
+  const q = el('query').value.toLowerCase().trim();
+  let shown = 0;
+  for (const details of el('shows').children) {
+    details.hidden = !details.dataset.match.includes(q);
+    if (!details.hidden) shown++;
+  }
+  el('empty').hidden = shown > 0;
+}
+function library(items) {
+  const key = JSON.stringify(items);
+  if (key === lastCatalog) return;
+  const expanded = new Set(Array.from(el('shows').querySelectorAll('details[open]'), node => node.dataset.id));
+  lastCatalog = key;
+  el('shows').replaceChildren();
+  for (const show of items) {
+    const details = create('details','');
+    details.dataset.id = show.id;
+    details.dataset.match = [show.title,show.genre,show.summary].join(' ').toLowerCase();
+    details.open = expanded.has(show.id);
+    const summary = create('summary','');
+    const info = create('div','');
+    const labels = [show.genre, show.episodes.length + ' 集', show.favorite && '已收藏', show.reserved && '已预约'];
+    info.append(create('span','title',show.title),create('span','sub',labels.filter(Boolean).join(' · ')));
+    summary.append(create('span','badge',Array.from(show.title)[0]),info);
+    const episodes = create('div','episodes');
+    for (const episode of show.episodes) {
+      const button = create('button','',episode.title);
+      button.dataset.id = episode.id;
+      button.onclick = () => issue('select', episode.id);
+      episodes.append(button);
+    }
+    details.append(summary,create('p','synopsis',show.summary),episodes);
+    el('shows').append(details);
+  }
+  filter();
+}
+function time(seconds) {
+  const n = Math.max(0, Math.floor(seconds || 0));
+  return Math.floor(n/60) + ':' + String(n%60).padStart(2,'0');
+}
+function render(data) {
+  if (!online) el('message').textContent = '';
+  online = true;
+  model = data;
+  el('link').textContent = '已连接电视';
+  el('library').hidden = false;
+  el('retry').hidden = true;
+  library(data.items);
+  const show = data.items.find(s => s.episodes.some(ep => ep.id === data.episode));
+  for (const row of el('shows').children) row.classList.toggle('now', row.dataset.id === show?.id);
+  el('player').hidden = !show;
+  el('title').textContent = show ? show.title : '电视还没有播放';
+  el('subtitle').textContent = show ? show.episodes.find(ep => ep.id === data.episode).title : '在下方找到想看的剧，展开选集即可播放。';
+  el('mode').textContent = !show ? '电视遥控' : data.playing ? '电视正在播放' : '播放已暂停';
+  el('toggle').textContent = data.playing ? '暂停' : '播放';
+  el('next').dataset.last = show && show.episodes[show.episodes.length-1].id === data.episode ? 'yes' : 'no';
+  el('bar').max = data.duration || 1;
+  el('bar').value = data.position || 0;
+  el('position').textContent = time(data.position);
+  el('duration').textContent = time(data.duration);
+  controls();
+}
+function reset(reason) {
+  ++revision;
+  clearTimeout(timer);
+  store('');
+  online = false;
+  model = lastCatalog = null;
+  el('link').textContent = '未连接';
+  el('title').textContent = reason;
+  el('subtitle').textContent = '请在电视上重新开启遥控，扫描新的二维码。';
+  el('mode').textContent = '电视遥控';
+  el('message').textContent = '';
+  el('library').hidden = el('player').hidden = el('retry').hidden = true;
+  el('shows').replaceChildren();
+  controls();
+}
+function failed(error) {
+  if (!session || error.status === 401) return reset('请重新配对');
+  if (error.status) {
+    el('message').textContent = error.message;
+  } else {
+    online = false;
+    el('link').textContent = '正在重连';
+    el('message').textContent = '连接中断，请检查电视遥控开关和 Wi-Fi。';
+    el('retry').hidden = false;
+  }
+  controls();
+}
+function schedule() {
+  clearTimeout(timer);
+  if (session && !document.hidden) timer = setTimeout(sync, online ? 1500 : 4000);
+}
+async function sync() {
+  if (busy || !session) return;
+  const id = ++revision;
+  try {
+    const data = await send('state');
+    if (id === revision) render(data);
+  } catch (error) { if (id === revision) failed(error); }
+  finally { if (id === revision) schedule(); }
+}
+async function issue(action, episode) {
+  if (busy || !online) return;
+  ++revision;
+  busy = true;
+  el('message').textContent = '';
+  controls();
+  try { render(await send('command', {action, episode, generation:model.generation})); }
+  catch (error) { failed(error); }
+  finally { busy = false; controls(); schedule(); }
+}
+el('query').oninput = filter;
+el('toggle').onclick = () => issue(model.playing ? 'pause' : 'play');
+el('next').onclick = () => issue('next');
+el('retry').onclick = sync;
+el('disconnect').onclick = async () => {
+  ++revision;
+  busy = true;
+  controls();
+  try { await send('revoke'); reset('已断开连接'); }
+  catch (error) { failed(error); }
+  finally { busy = false; controls(); schedule(); }
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearTimeout(timer);
+  else if (!busy && session) { online = false; controls(); sync(); }
+});
+(async () => {
+  if (pin) {
+    store('');
+    try { store((await send('pair', {pin})).session); }
+    catch (error) { return failed(error); }
+  }
+  if (session) await sync();
+  else reset('扫码连接电视');
+})();
+</script>
+</body>
+</html>

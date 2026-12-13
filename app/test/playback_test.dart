@@ -1,0 +1,212 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:video_player/video_player.dart';
+
+import 'package:xingyu/catalog.dart';
+import 'package:xingyu/playback.dart';
+
+class _Player extends ValueNotifier<VideoPlayerValue>
+    implements PlaybackBackend {
+  _Player() : super(const VideoPlayerValue(duration: Duration(seconds: 30)));
+
+  final started = Completer<void>();
+  Completer<void>? waitFor;
+  bool closed = false;
+  bool broken = false;
+  int plays = 0;
+
+  @override
+  Future<void> initialize() async {
+    started.complete();
+    if (waitFor != null) await waitFor!.future;
+    if (broken) throw StateError('invalid video');
+    if (!closed) value = value.copyWith(isInitialized: true);
+  }
+
+  @override
+  Future<void> play() async {
+    plays++;
+    value = value.copyWith(isPlaying: true);
+  }
+
+  @override
+  Future<void> pause() async => value = value.copyWith(isPlaying: false);
+
+  @override
+  Future<void> seekTo(Duration position) async {
+    value = value.copyWith(position: position, isCompleted: false);
+  }
+
+  @override
+  Widget get surface => const Text('video');
+
+  @override
+  Future<void> dispose() async {
+    closed = true;
+    super.dispose();
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Playback playback;
+  late Library library;
+  late Directory directory;
+  late List<Episode> episodes;
+  late List<_Player> queue;
+
+  setUp(() {
+    final catalog = Catalog.parse(
+      File('assets/catalog.json').readAsStringSync(),
+    );
+    episodes = catalog.items.first.episodes;
+    queue = [_Player(), _Player(), _Player()];
+    directory = Directory.systemTemp.createTempSync('xingyu-playback-');
+    library = Library(File('${directory.path}/library.json'));
+    playback = Playback(library, catalog, factory: (_) => queue.removeAt(0));
+  });
+
+  tearDown(() async {
+    await playback.close();
+    playback.dispose();
+    library.dispose();
+    await directory.delete(recursive: true);
+  });
+
+  test(
+    'pause, switch, resume and close persist episode-specific progress',
+    () async {
+      final first = queue.first;
+      await playback.select(episodes.first);
+      expect(playback.playing, isTrue);
+      expect(playback.duration, 30);
+      expect(playback.surface, isA<Text>());
+      await first.seekTo(const Duration(seconds: 4));
+      await playback.pause();
+      expect(playback.playing, isFalse);
+      expect(library.progress[episodes.first.id], 4);
+      await playback.play();
+      expect(playback.playing, isTrue);
+      await playback.next();
+      expect(first.closed, isTrue);
+      expect(playback.episode, episodes[1]);
+      expect(playback.position, 0);
+      await playback.seek(12);
+      await playback.select(episodes.first);
+      expect(playback.position, 4);
+      expect(library.progress[episodes[1].id], 12);
+      await playback.close();
+      expect(playback.episode, isNull);
+      expect(playback.playing, isFalse);
+      expect(playback.position, 0);
+    },
+  );
+
+  test(
+    'slow initialisation and stale errors cannot override a later selection',
+    () async {
+      final slow = queue.first..waitFor = Completer<void>();
+      slow.broken = true;
+      final selecting = playback.select(episodes.first);
+      await slow.started.future;
+      expect(playback.loading, isTrue);
+      final oldGeneration = playback.generation;
+      await playback.select(episodes[1]);
+      slow.waitFor!.complete();
+      await selecting;
+      expect(playback.generation, greaterThan(oldGeneration));
+      expect(slow.closed, isTrue);
+      expect(slow.plays, 0);
+      expect(playback.episode, episodes[1]);
+      expect(playback.playing, isTrue);
+      expect(playback.error, isNull);
+    },
+  );
+
+  test(
+    'close cancels a pending load without dropping previous resume position',
+    () async {
+      await library.saveProgress(episodes.first.id, 9);
+      final slow = queue.first..waitFor = Completer<void>();
+      final selecting = playback.select(episodes.first);
+      await slow.started.future;
+      await playback.close();
+      slow.waitFor!.complete();
+      await selecting;
+      expect(playback.episode, isNull);
+      expect(playback.loading, isFalse);
+      expect(library.progress[episodes.first.id], 9);
+      expect(slow.closed, isTrue);
+      expect(slow.plays, 0);
+    },
+  );
+
+  test(
+    'backgrounding during load suppresses autoplay and persists pause',
+    () async {
+      final first = queue.first..waitFor = Completer<void>();
+      final selecting = playback.select(episodes.first);
+      await first.started.future;
+      playback.didChangeAppLifecycleState(AppLifecycleState.paused);
+      first.waitFor!.complete();
+      await selecting;
+      expect(playback.playing, isFalse);
+      await playback.play();
+      expect(playback.playing, isFalse);
+      playback.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      expect(playback.playing, isFalse);
+      await playback.play();
+      await first.seekTo(const Duration(seconds: 2));
+      playback.didChangeAppLifecycleState(AppLifecycleState.hidden);
+      expect(playback.playing, isFalse);
+      await playback.close();
+      expect(library.progress[episodes.first.id], 2);
+    },
+  );
+
+  test(
+    'seek is clamped and completion resets progress, next stops at show boundary',
+    () async {
+      final player = queue.first;
+      await playback.select(episodes.last);
+      await playback.seek(-9);
+      expect(playback.position, 0);
+      await playback.seek(190);
+      expect(playback.position, 30);
+      player.value = player.value.copyWith(isCompleted: true, isPlaying: false);
+      final before = playback.generation;
+      await playback.next();
+      expect(playback.generation, before);
+      await playback.play();
+      expect(playback.position, 0);
+      expect(playback.playing, isTrue);
+      await playback.close();
+      expect(library.progress[episodes.last.id], 0);
+    },
+  );
+
+  test(
+    'initialization error and native playback error both allow explicit retry',
+    () async {
+      queue.first.broken = true;
+      final second = queue[1];
+      await playback.select(episodes.first);
+      expect(playback.error, isNotEmpty);
+      expect(playback.playing, isFalse);
+      expect(playback.loading, isFalse);
+      await playback.play();
+      expect(playback.error, isNull);
+      expect(playback.playing, isTrue);
+      second.value = VideoPlayerValue.erroneous('decoder failure');
+      expect(playback.error, isNotEmpty);
+      expect(playback.playing, isFalse);
+      await playback.play();
+      expect(second.closed, isTrue);
+      expect(playback.playing, isTrue);
+      expect(playback.error, isNull);
+    },
+  );
+}
