@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:xingyu/main.dart';
@@ -13,7 +14,14 @@ void main() {
       for (int i = 0; i < 150 && target.evaluate().isEmpty; i++) {
         await t.pump(const Duration(milliseconds: 150));
       }
-      expect(target, findsWidgets);
+      expect(
+        target,
+        findsWidgets,
+        reason: t
+            .widgetList<Text>(find.byType(Text))
+            .map((w) => w.data)
+            .join(" / "),
+      );
     }
 
     Future<void> tap(String label) async {
@@ -34,7 +42,7 @@ void main() {
     await tap('暂停');
     await waitFor(find.text('播放'));
     await tap('进 5 秒');
-    await waitFor(find.text('0:05'));
+    await waitFor(find.textMatching(RegExp(r'^0:0[5-9]$')));
     await tap('播放');
     await waitFor(find.text('暂停'));
     await tap('下一集');

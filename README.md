@@ -1,0 +1,57 @@
+# 星屿剧场
+
+可离线运行的 Flutter 短剧演示客户端。Android TV 使用 Media3，Windows x64 使用 Media Foundation。内置 8 部原创剧目、4 个榜单和 24 条选集记录，轮用 3 段 24 秒的原创配乐风景视频。剧目与视频供功能测试，未接入商业内容或第三方服务。
+
+## 使用
+
+- 方向键移动焦点，Enter 确认，Esc 或系统返回键逐层退出。搜索支持中文、题材、拼音及首字母。收藏、预约和观看进度写入设备应用支持目录的 library.json。预约仅保存标记。
+- 选集后可暂停、前后跳转 5 秒、拖动进度和切换下一集。片源异常时可重试。播放过程中每隔约 5 秒保存进度，暂停、切集和退出时再次保存。
+- 手机和客户端连入同一可信局域网。在客户端选择「手机遥控」和局域网 IPv4 地址，用手机浏览器扫描二维码。配对码两分钟有效，单手机会话默认两小时，可在任一端断开。使用未加密的本地 HTTP，未开启时不监听。请勿将二维码转发给他人或开放公网端口。
+
+## 构建与验证
+
+使用 Flutter 3.50.3，revision 493b58a7f990b9f69491a0116208c713946ece77，Dart 3.14.3。检出后进入 app 目录。以下命令使用工程锁文件。
+
+~~~sh
+flutter pub get --enforce-lockfile
+dart format --output=none --set-exit-if-changed lib test integration_test
+flutter analyze --no-pub
+flutter test --no-pub --reporter expanded
+~~~
+
+### Android ARM32 和 ARM64
+
+JDK 17、Android SDK 36、NDK 28.2.13676358、Gradle wrapper 9.5.0。应用 ID 为 studio.xingyu.xingyu，版本 1.0.0+1，最低 API 24。构建使用 release 模式和调试证书，限内部测试。不同运行器的测试签名可能不同。正式分发前须替换为自有签名配置，密钥及密码留在仓库之外。
+
+~~~sh
+flutter build apk --release --target-platform android-arm,android-arm64 --split-per-abi
+bash tool/check_apks.sh
+~~~
+
+验证脚本在 Linux 运行，需要 ANDROID_HOME、aapt、apksigner 和 unzip。产物在 build/app/outputs/flutter-apk，按设备 ABI 选择 armeabi-v7a 或 arm64-v8a。verification.txt 记录实际版本、SDK、架构、签名及散列。
+
+### Windows x64
+
+需要带 C++ 桌面开发工作负载的 Visual Studio 2022、Windows SDK 和 CMake。目标机需要可用的 Media Foundation 和对应的 Visual C++ x64 运行库。使用 PowerShell 构建，分发时保留整个 Release 目录。
+
+~~~powershell
+flutter build windows --release
+./tool/check_windows.ps1
+./build/windows/x64/runner/Release/xingyu.exe
+~~~
+
+### CI 和设备检查
+
+GitHub Actions 的 Build theater 工作流可手动触发，main 分支的 app 或工作流变更也会触发。两个任务分别上传 android-internal 和 windows-x64。Windows 先上传构建结果，再运行插件集成测试。请分别核对构建步骤和播放测试结果。
+
+使用 flutter devices 确认设备，再运行以下命令。集成测试会操作本地播放进度，建议使用新测试配置。
+
+~~~sh
+flutter test -d DEVICE_ID integration_test/playback_test.dart
+~~~
+
+分别在 API 24 ARM32、ARM64 TV、Windows x64 检查离线启动、导航、播放画面和音频、暂停、跳转、切集、重启续播与错误恢复。使用实体手机检查配对、搜索、控制、撤销和切网。记录机器型号、系统、ABI、包哈希及结果。模拟回调或产物校验无法证明设备兼容性。
+
+### 素材与代码入口
+
+app/lib/main.dart 协调界面、播放和遥控，screens.dart 实现界面，catalog.dart 处理片库和本地数据，playback.dart 接入原生播放器，remote.dart 与 remote_web/index.html 提供局域网控制。素材已包含在工程内。需要重新生成时，准备 Python、Pillow、NumPy、FFmpeg 及可用中文字体，将 XINGYU_FONT 指向字体文件，再执行 python tool/generate_media.py。

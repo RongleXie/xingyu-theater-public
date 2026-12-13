@@ -139,6 +139,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final value = _backend?.value;
     if (_disposed || value == null) return;
     if (value.hasError) {
+      assert(() {
+        debugPrint("Native playback failure: ${value.errorDescription}");
+        return true;
+      }());
       _fail(_generation);
       return;
     }
@@ -211,7 +215,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       _loading = false;
       if (_autoplay && !_hidden) await backend.play().timeout(_deadline);
       if (_current(token)) notifyListeners();
-    } catch (_) {
+    } catch (error, stack) {
+      assert(() {
+        debugPrint("Native player operation failed: $error");
+        debugPrintStack(stackTrace: stack);
+        return true;
+      }());
       _fail(token);
     }
   }
@@ -225,7 +234,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await operation(backend).timeout(_deadline);
       if (_current(token)) notifyListeners();
-    } catch (_) {
+    } catch (error, stack) {
+      assert(() {
+        debugPrint("Native player operation failed: $error");
+        debugPrintStack(stackTrace: stack);
+        return true;
+      }());
       _fail(token);
     }
   }
