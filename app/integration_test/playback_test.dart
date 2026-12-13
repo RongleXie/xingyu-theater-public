@@ -42,7 +42,7 @@ void main() {
     await tap('暂停');
     await waitFor(find.text('播放'));
     await tap('进 5 秒');
-    await waitFor(find.textMatching(RegExp(r'^0:0[5-9]$')));
+    await waitFor(find.textContaining(RegExp(r'^0:0[5-9]$')));
     await tap('播放');
     await waitFor(find.text('暂停'));
     await tap('下一集');
