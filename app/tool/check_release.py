@@ -82,9 +82,12 @@ def check(process, profile):
     raise RuntimeError(f'Release clock did not advance twice: {readings}')
 
 
-if __name__ == '__main__':
-    exe = Path('build/windows/x64/runner/Release/xingyu.exe').resolve(strict=True)
+def exercise(exe, legacy=None):
     with tempfile.TemporaryDirectory(prefix='xingyu-release-') as folder:
+        library = Path(folder) / 'studio.xingyu' / '星屿剧场' / 'library.json'
+        if legacy is not None:
+            library.parent.mkdir(parents=True)
+            library.write_text(json.dumps(legacy), encoding='utf-8')
         app = subprocess.Popen([str(exe)], cwd=exe.parent, env=dict(os.environ, APPDATA=folder))
         try:
             check(app, Path(folder))
@@ -99,3 +102,18 @@ if __name__ == '__main__':
                 raise
         if app.returncode:
             raise SystemExit(app.returncode)
+        if legacy is not None:
+            saved = json.loads(library.read_text(encoding='utf-8'))
+            if saved['version'] != 2 or saved['progress'].get('tide-1') != 7:
+                raise RuntimeError('Legacy progress lost during upgrade')
+            for key in ('favorites', 'following', 'history', 'reserved'):
+                if saved[key] != legacy[key]:
+                    raise RuntimeError(f'Legacy {key} lost during upgrade')
+            print('Release migrated version 1 and preserved existing library', flush=True)
+
+
+if __name__ == '__main__':
+    exe = Path('build/windows/x64/runner/Release/xingyu.exe').resolve(strict=True)
+    exercise(exe)
+    exercise(exe, {'version': 1, 'favorites': ['tide'], 'following': ['roof'],
+                   'reserved': ['radio'], 'history': ['潮汐'], 'progress': {'tide-1': 7}})

@@ -78,6 +78,7 @@ class Lounge extends StatefulWidget {
     required this.catalog,
     required this.library,
     required this.html,
+    this.storageNotice,
     this.player,
     this.source = const BlenderSource(),
     this.hongguo = const HongguoSource(),
@@ -85,6 +86,7 @@ class Lounge extends StatefulWidget {
   final Catalog catalog;
   final Library library;
   final String html;
+  final String? storageNotice;
   final Playback? player;
   final OnlineSource source;
   final HongguoSource hongguo;
@@ -343,6 +345,20 @@ class _LoungeState extends State<Lounge> {
             const SingleActivator(LogicalKeyboardKey.goBack): back,
           },
           child: Scaffold(
+            bottomNavigationBar:
+                !watching && !showRemote && widget.storageNotice != null
+                ? Material(
+                    color: const Color(0xff582d21),
+                    child: SafeArea(
+                      top: false,
+                      minimum: const EdgeInsets.all(6),
+                      child: Text(
+                        widget.storageNotice!,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : null,
             body: SafeArea(
               child: ListenableBuilder(
                 listenable: library,

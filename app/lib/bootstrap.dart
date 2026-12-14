@@ -9,6 +9,7 @@ class _Bootstrap extends StatefulWidget {
 
 class _BootstrapState extends State<_Bootstrap> {
   String stage = '读取剧目';
+  String? storageNotice;
 
   Future<Directory> supportDirectory() async {
     if (Platform.isWindows) {
@@ -29,19 +30,35 @@ class _BootstrapState extends State<_Bootstrap> {
     );
     stage = '读取遥控页面';
     final page = await rootBundle.loadString('remote_web/index.html');
-    stage = '定位存储目录';
-    final dir = widget.libraryFile?.parent ?? await supportDirectory();
-    stage = '读取个人片库';
-    final file =
-        widget.libraryFile ?? File.fromUri(dir.uri.resolve('library.json'));
-    final library = Library(file);
+    Library? library;
     try {
+      final file =
+          widget.libraryFile ??
+          File.fromUri((await supportDirectory()).uri.resolve('library.json'));
+      library = Library(file);
       await library.loadOrQuarantine();
-    } catch (_) {
-      library.dispose();
-      rethrow;
+      return (catalog, library, page);
+    } on Exception catch (error) {
+      // An OS exception may contain the user's profile path or file contents.
+      final code = error is FileSystemException
+          ? error.osError?.errorCode
+          : null;
+      debugPrint('Library startup failed (${error.runtimeType}, OS $code)');
+      final reason = switch (error) {
+        NewerLibraryVersion() => '片库版本较新，请升级应用',
+        PathAccessException() => '无法访问个人片库存储，请检查文件权限',
+        _ => '个人片库暂时不可用',
+      };
+      storageNotice = '$reason。本次更改仅在本窗口有效';
+      try {
+        final temporary = await Library.temporary(
+          source: error is FileSystemException ? library : null,
+        );
+        return (catalog, temporary, page);
+      } finally {
+        library?.dispose();
+      }
     }
-    return (catalog, library, page);
   }
 
   late Future<(Catalog, Library, String)> init = load();
@@ -51,18 +68,19 @@ class _BootstrapState extends State<_Bootstrap> {
     builder: (context, s) {
       if (s.hasData) {
         final (c, l, h) = s.requireData;
-        return Lounge(catalog: c, library: l, html: h);
+        return Lounge(
+          catalog: c,
+          library: l,
+          html: h,
+          storageNotice: storageNotice,
+        );
       }
       return Scaffold(
         body: Center(
           child: s.hasError
               ? FilledButton(
                   onPressed: () => setState(() => init = load()),
-                  child: Text(
-                    s.error is NewerLibraryVersion
-                        ? '片库版本较新，请升级应用后再试'
-                        : '$stage失败，点击重试',
-                  ),
+                  child: Text('$stage失败，点击重试'),
                 )
               : const CircularProgressIndicator(),
         ),

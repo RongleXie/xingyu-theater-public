@@ -311,9 +311,32 @@ class _LibrarySnapshot {
 /// Queue operations by absolute path and lock a separate file across windows
 /// so replacing the JSON atomically cannot invalidate the lock.
 class Library extends ChangeNotifier {
-  Library(this._file);
+  Library(File file) : _file = file, _session = null;
 
-  final File _file;
+  /// Deliberately has no disk path, even if storage recovers later.
+  Library._sessionOnly(_LibrarySnapshot snapshot)
+    : _file = null,
+      _session = snapshot {
+    _publishSnapshot(snapshot);
+  }
+
+  /// A lock may be unwritable even when the last atomic snapshot is readable.
+  /// Read once without moving or modifying anything, then detach from disk.
+  static Future<Library> temporary({Library? source}) async {
+    if (source != null) {
+      try {
+        return Library._sessionOnly(await source._readSnapshot());
+      } on FileSystemException {
+        // The profile itself is inaccessible.
+      } on FormatException {
+        // Without a lock we must leave incompatible or damaged data in place.
+      }
+    }
+    return Library._sessionOnly(_LibrarySnapshot.empty());
+  }
+
+  final File? _file;
+  final _LibrarySnapshot? _session;
   Preferences _preferences = const Preferences();
   Preferences get preferences => _preferences;
   List<String> _history = const [];
@@ -323,17 +346,17 @@ class Library extends ChangeNotifier {
   Set<String> get following => _following;
   Set<String> _reserved = const {};
   Map<String, int> _progress = const {};
-  static final _queues = <String, Future<void>>{};
+  static final _queues = <Object, Future<void>>{};
   bool _disposed = false;
 
   Set<String> get favorites => _favorites;
   Set<String> get reserved => _reserved;
   Map<String, int> get progress => _progress;
 
-  String get _absolutePath => _file.absolute.path;
+  String get _absolutePath => _file!.absolute.path;
 
   Future<T> _enqueue<T>(Future<T> Function() run) {
-    final key = _absolutePath;
+    final key = _session ?? _absolutePath;
     final next = (_queues[key] ?? Future<void>.value()).then((_) => run());
     final tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     _queues[key] = tail;
@@ -342,12 +365,30 @@ class Library extends ChangeNotifier {
     });
   }
 
-  Future<T> _withFileLock<T>(Future<T> Function() action) async {
+  Future<T> _withFileLock<T>(
+    Future<T> Function() action, {
+    bool startup = false,
+  }) async {
+    if (_session != null) return action();
     final file = File(_absolutePath);
     await file.parent.create(recursive: true);
     final lock = await File('$_absolutePath.lock').open(mode: FileMode.append);
     try {
-      await lock.lock(FileLock.blockingExclusive);
+      if (startup) {
+        // Timing out a blocking lock would leave a pending OS operation.
+        // Retry briefly so concurrent launches can finish their short reads.
+        for (var attempt = 0; ; attempt++) {
+          try {
+            await lock.lock(FileLock.exclusive);
+            break;
+          } on FileSystemException {
+            if (attempt >= 20) rethrow;
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+        }
+      } else {
+        await lock.lock(FileLock.blockingExclusive);
+      }
       return await action();
     } finally {
       await lock.close();
@@ -355,9 +396,15 @@ class Library extends ChangeNotifier {
   }
 
   Future<_LibrarySnapshot> _readSnapshot() async {
+    if (_session case final snapshot?) return snapshot;
     final file = File(_absolutePath);
-    if (!await file.exists()) return _LibrarySnapshot.empty();
-    final data = _object(jsonDecode(await file.readAsString()));
+    late final List<int> bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } on PathNotFoundException {
+      return _LibrarySnapshot.empty();
+    }
+    final data = _object(jsonDecode(utf8.decode(bytes)));
     final version = data.containsKey('version') ? data['version'] : 0;
     if (version is! int) throw const FormatException('不支持的个人片库版本');
     if (version > 2) throw const NewerLibraryVersion();
@@ -428,6 +475,7 @@ class Library extends ChangeNotifier {
   }
 
   Future<void> _writeSnapshot(_LibrarySnapshot snapshot) async {
+    if (_session != null) return;
     final temp = File('$_absolutePath.tmp');
     await temp.writeAsString(jsonEncode(snapshot.toJson()), flush: true);
     await temp.rename(_absolutePath);
@@ -459,7 +507,7 @@ class Library extends ChangeNotifier {
         snapshot = _LibrarySnapshot.empty();
       }
       _publishSnapshot(snapshot);
-    }),
+    }, startup: true),
   );
 
   Future<void> _save({

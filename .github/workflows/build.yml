@@ -76,7 +76,7 @@ jobs:
       - name: Build and inspect Windows x64 release
         if: runner.os == 'Windows'
         run: |
-          flutter test --no-pub test/catalog_test.dart --reporter expanded
+          flutter test --no-pub test/catalog_test.dart test/bootstrap_test.dart --reporter expanded
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           flutter build windows --release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

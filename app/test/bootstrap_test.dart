@@ -1,0 +1,101 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xingyu/catalog.dart';
+import 'package:xingyu/main.dart';
+
+void main() {
+  late Directory profile;
+  late File file;
+
+  setUp(() {
+    profile = Directory.systemTemp.createTempSync('xingyu-startup-');
+    file = File.fromUri(profile.uri.resolve('studio.xingyu/星屿剧场/library.json'));
+  });
+  tearDown(() => profile.deleteSync(recursive: true));
+
+  Future<Library> launch(WidgetTester tester) async {
+    // Do not reuse asset futures from another test's fake async zone.
+    rootBundle.evict('assets/catalog.json');
+    rootBundle.evict('remote_web/index.html');
+    await tester.pumpWidget(Theater(libraryFile: file));
+    // Alternate real disk completions with widget frames on the fake clock.
+    for (var i = 0; i < 200 && find.byType(Lounge).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byType(Lounge), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('热门剧'), findsOneWidget);
+    return tester.widget<Lounge>(find.byType(Lounge)).library;
+  }
+
+  testWidgets('creates the profile directory and loads a fresh library', (
+    tester,
+  ) async {
+    final library = await launch(tester);
+    expect(find.textContaining('仅在本窗口有效'), findsNothing);
+    expect(library.favorites, isEmpty);
+    expect(file.parent.existsSync(), isTrue);
+    expect(file.existsSync(), isFalse);
+  });
+
+  testWidgets('a blocked lock still allows temporary playback and resume', (
+    tester,
+  ) async {
+    file.parent.createSync(recursive: true);
+    const original =
+        '{"version":1,"favorites":["roof"],"reserved":[],"progress":{}}';
+    file.writeAsStringSync(original);
+    final blocker = Directory('${file.path}.lock')..createSync();
+    final library = await launch(tester);
+    expect(find.textContaining('仅在本窗口有效'), findsOneWidget);
+    expect(library.favorites, {'roof'});
+    blocker.deleteSync();
+    await library.setFavorite('tide', true);
+    final first = await library.beginProgressSession('lantern-1');
+    expect(
+      await library.saveProgressForSession('lantern-1', 6, first.revision),
+      isTrue,
+    );
+    final second = await library.beginProgressSession('lantern-1');
+    expect(second.seconds, 6);
+    expect(
+      await library.saveProgressForSession('lantern-1', 9, first.revision),
+      isFalse,
+    );
+    expect(library.favorites, {'roof', 'tide'});
+    expect(library.progress['lantern-1'], 6);
+    expect(file.readAsStringSync(), original);
+    expect(file.parent.listSync(), hasLength(1));
+  });
+
+  testWidgets('unavailable profile still opens with a temporary library', (
+    tester,
+  ) async {
+    final blocker = File(file.parent.path)..createSync(recursive: true);
+    final library = await launch(tester);
+    expect(find.textContaining('仅在本窗口有效'), findsOneWidget);
+    await library.saveProgress('lantern-1', 4);
+    expect(library.progress['lantern-1'], 4);
+    expect(blocker.lengthSync(), 0);
+  });
+
+  testWidgets('newer library stays intact while home uses temporary data', (
+    tester,
+  ) async {
+    file.parent.createSync(recursive: true);
+    const original = '{"version":3,"favorites":["roof"]}';
+    file.writeAsStringSync(original);
+    final library = await launch(tester);
+    expect(find.textContaining('片库版本较新'), findsOneWidget);
+    expect(find.textContaining('仅在本窗口有效'), findsOneWidget);
+    await library.setFollowing('tide', true);
+    expect(library.following, {'tide'});
+    expect(file.readAsStringSync(), original);
+    expect(file.parent.listSync(), hasLength(2));
+  });
+}
