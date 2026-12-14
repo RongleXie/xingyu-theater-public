@@ -143,6 +143,79 @@ void main() {
       },
     );
 
+    test(
+      'flush waits for queued updates without reading or writing on its own',
+      () async {
+        await library.flush();
+        expect(await directory.list().isEmpty, isTrue);
+        final writes = Future.wait([
+          library.remember('潮汐'),
+          library.saveProgress('tide-1', 5),
+        ]);
+        await library.flush();
+        expect(library.progress['tide-1'], 5);
+        expect(jsonDecode(await file.readAsString())['history'], ['潮汐']);
+        await writes;
+      },
+    );
+
+    test('storage notices show only known labels and the numeric OS code', () {
+      final denied = Platform.isWindows ? 5 : 13;
+      String describe(int code) => libraryFailureMessage(
+        PathAccessException(
+          file.path,
+          OSError('private OS detail', code),
+          'private message',
+        ),
+      );
+      expect(describe(denied), '访问个人片库失败，访问被拒绝（系统错误 $denied）');
+      expect(describe(999), '访问个人片库失败（系统错误 999）');
+      if (Platform.isWindows) {
+        for (final code in [32, 33]) {
+          expect(describe(code), '访问个人片库失败，文件被占用（系统错误 $code）');
+        }
+      }
+    });
+
+    test('runtime lock contention expires without late writes and retries short waits', () async {
+      await library.saveProgress('tide-1', 2);
+      final original = await file.readAsString();
+      final handle = await File('${file.path}.lock')
+          .open(mode: FileMode.append);
+      try {
+        await handle.lock(FileLock.exclusive);
+        final timer = Stopwatch()..start();
+        await expectLater(
+          library.saveProgress('tide-1', 8).timeout(const Duration(seconds: 7)),
+          throwsA(
+            isA<FileSystemException>().having(
+              libraryFailureMessage,
+              'diagnostic',
+              contains('获取片库锁失败，文件被占用'),
+            ),
+          ),
+        );
+        expect(timer.elapsedMilliseconds, greaterThanOrEqualTo(1900));
+        expect(library.progress['tide-1'], 2);
+        final released = Future<void>.delayed(
+          const Duration(milliseconds: 320),
+          () async {
+            await handle.unlock();
+          },
+        );
+        await library
+            .setFavorite('roof', true)
+            .timeout(const Duration(seconds: 7));
+        await released;
+      } finally {
+        await handle.close();
+      }
+      await library.flush();
+      final saved = jsonDecode(await file.readAsString());
+      expect(saved['favorites'], ['roof']);
+      expect(saved['progress'], jsonDecode(original)['progress']);
+    }, skip: !Platform.isWindows);
+
     test('different windows merge writes to one library', () async {
       final other = Library(file);
       addTearDown(other.dispose);
@@ -381,7 +454,13 @@ void main() {
 
       await expectLater(
         library.setFavorite('tide', true),
-        throwsA(isA<FileSystemException>()),
+        throwsA(
+          isA<FileSystemException>().having(
+            libraryFailureMessage,
+            'diagnostic',
+            startsWith('写入片库临时文件失败'),
+          ),
+        ),
       );
       expect(await file.readAsString(), original);
       expect(library.favorites, isEmpty);

@@ -465,6 +465,91 @@ void main() {
       expect(p.saveError, contains('接管'));
     },
   );
+  for (final suffix in ['lock', 'tmp']) {
+    test(
+      'blocked .$suffix allows isolated resume after storage recovers',
+      () async {
+        final file = File('${directory.path}/library.json');
+        final other = Library(file);
+        addTearDown(other.dispose);
+        final episode = episodes.first;
+        await library.loadOrQuarantine();
+        await other.saveProgress(episode.id, 6);
+        final original = await file.readAsString();
+        if (suffix == 'lock') await File('${file.path}.lock').delete();
+        final blocker = await Directory('${file.path}.$suffix').create();
+        await playback.select(episode);
+        expect(playback.playing, isTrue);
+        expect(playback.temporaryNotice, contains('仅在本窗口有效'));
+        expect(playback.temporaryNotice, isNot(contains(directory.path)));
+        expect(playback.position, 6);
+        await playback.seek(13);
+        await playback.close();
+        expect(playback.canRetrySave, isFalse);
+        expect(await file.readAsString(), original);
+
+        await blocker.delete();
+        final session = await other.beginProgressSession(episode.id);
+        await other.saveProgressForSession(episode.id, 9, session.revision);
+        await playback.select(episodes.last);
+        expect(playback.temporaryNotice, isNull);
+        await playback.seek(4);
+        await playback.select(episode);
+        expect(playback.temporaryNotice, isNotNull);
+        expect(playback.position, 13);
+        await playback.seek(17);
+        await playback.close();
+        await playback.retrySaves();
+        await other.load();
+        expect(other.progress[episode.id], 9);
+        expect(other.progress[episodes.last.id], 4);
+        expect(
+          await other.saveProgressForSession(episode.id, 10, session.revision),
+          isTrue,
+        );
+      },
+    );
+  }
+
+  test('reopening after failed save keeps disk retry and temporary positions distinct', () async {
+    final l = _MemoryLibrary()..fail = true;
+    addTearDown(l.dispose);
+    final p = Playback(l, catalog, factory: (_) => _Player());
+    addTearDown(p.dispose);
+    final episode = episodes.first;
+    await p.select(episode);
+    await p.seek(3);
+    await p.close();
+    await p.select(episode);
+    expect(p.playing, isTrue);
+    expect(p.position, 3);
+    expect(p.temporaryNotice, isNotNull);
+    await p.seek(11);
+    await p.close();
+    expect(p.canRetrySave, isTrue);
+    l.fail = false;
+    await p.retrySaves();
+    expect(l.positions[episode.id], 3);
+    expect(l.revision, 1);
+    await p.select(episode);
+    expect(p.position, 11);
+    await p.close();
+    expect(l.positions[episode.id], 3);
+  });
+
+  test(
+    'newer disk schema is preserved when a new session is requested',
+    () async {
+      await library.loadOrQuarantine();
+      const newer = '{"version":99}';
+      final file = await File('${directory.path}/library.json')
+          .writeAsString(newer);
+      await playback.select(episodes.first);
+      expect(playback.error, contains('升级'));
+      expect(await file.readAsString(), newer);
+    },
+  );
+
   test('save failure survives exit until retry', () async {
     final l = _MemoryLibrary()..fail = true;
     final a = _Player();

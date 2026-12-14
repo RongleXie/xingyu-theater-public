@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +16,29 @@ class _WidgetLibrary extends Library {
   @override
   Future<ProgressSession> beginProgressSession(String episodeId) async =>
       ProgressSession(revision: ++revision, seconds: 0);
+}
+
+class _ExitingLibrary extends _WidgetLibrary {
+  final writes = Completer<void>();
+  int flushes = 0;
+
+  @override
+  Future<void> flush() {
+    flushes++;
+    return writes.future;
+  }
+}
+
+class _ExitingPlayer extends Playback {
+  _ExitingPlayer(super.library, super.catalog);
+  final saved = Completer<void>();
+  int closes = 0;
+
+  @override
+  Future<void> close() {
+    closes++;
+    return saved.future;
+  }
 }
 
 void main() {
@@ -37,6 +62,67 @@ void main() {
     );
     await t.pumpAndSettle();
   }
+
+  testWidgets('exit waits for playback and queued writes once', (t) async {
+    final library = _ExitingLibrary();
+    final player = _ExitingPlayer(library, catalog);
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(
+          catalog: catalog,
+          library: library,
+          player: player,
+          html: '',
+        ),
+      ),
+    );
+    final first = t.binding.handleRequestAppExit();
+    final again = t.binding.handleRequestAppExit();
+    var exited = false;
+    unawaited(
+      first.then<void>((_) {
+        exited = true;
+      }),
+    );
+    await t.pump();
+    expect(player.closes, 1);
+    expect(library.flushes, 1);
+    expect(find.text('正在退出…'), findsOneWidget);
+    expect(find.text('热门剧'), findsNothing);
+    expect(exited, isFalse);
+    player.saved.complete();
+    await t.pump();
+    expect(exited, isFalse);
+    library.writes.complete();
+    await t.pump();
+    expect(await first, AppExitResponse.exit);
+    expect(await again, AppExitResponse.exit);
+  });
+
+  testWidgets('a stuck final save cannot keep a window open indefinitely', (
+    t,
+  ) async {
+    final library = _ExitingLibrary();
+    final player = _ExitingPlayer(library, catalog);
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(
+          catalog: catalog,
+          library: library,
+          player: player,
+          html: '',
+        ),
+      ),
+    );
+    final exit = t.binding.handleRequestAppExit();
+    await t.pump();
+    expect(player.closes, 1);
+    library.writes.complete();
+    await t.pump(const Duration(seconds: 5));
+    expect(await exit, AppExitResponse.exit);
+    player.saved.complete();
+    await t.pump();
+  });
 
   testWidgets('keyboard detail, playback error, retry and return focus', (
     t,

@@ -128,6 +128,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   String? _error;
   String? _saveError;
   final _unsaved = <String, _PendingProgress>{};
+  // Once detached, an episode remains in memory for this window. Keep disk
+  // retries separate, as both stores may issue the same revision number.
+  Library? _temporary;
+  final _temporaryNotices = <String, String>{};
   int? _sessionRevision;
   PlaybackBackend? _releaseFailed;
   Future<bool>? _releasing;
@@ -170,6 +174,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool get loading => _loading;
   String? get error => _error;
   String? get saveError => _saveError;
+  String? get temporaryNotice => _temporaryNotices[episode?.id];
   bool get canRetrySave => _unsaved.isNotEmpty;
   int get generation => _generation;
   int get position => _backend?.value.position.inSeconds ?? 0;
@@ -198,6 +203,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         ? 0
         : position.clamp(_lastCheckpoint, duration);
     _lastCheckpoint = seconds;
+    if (_temporaryNotices.containsKey(id)) {
+      return _saving = _temporary!
+          .saveProgressForSession(id, seconds, revision)
+          .then<void>((_) {});
+    }
     return _writeProgress(id, seconds, revision);
   }
 
@@ -231,12 +241,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
           },
           onError: (Object error) {
             if (!_disposed && identical(_unsaved[id], pending)) {
-              final code = error is FileSystemException
-                  ? error.osError?.errorCode
-                  : null;
-              _saveError = code == null
-                  ? '观看进度保存失败，请检查存储空间'
-                  : '观看进度保存失败（系统错误 $code）';
+              _saveError = switch (error) {
+                FileSystemException() =>
+                  '观看进度保存失败，${libraryFailureMessage(error)}',
+                NewerLibraryVersion() => error.message,
+                _ => '观看进度保存失败，请检查存储空间',
+              };
               notifyListeners();
             }
           },
@@ -304,6 +314,48 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  Future<ProgressSession?> _beginProgress(String id, int token) async {
+    if (_temporaryNotices.containsKey(id)) {
+      return _temporary!.beginProgressSession(id);
+    }
+    final previous = _unsaved[id];
+    if (previous != null) {
+      await _writeProgress(id, previous.seconds, previous.revision);
+      if (!_current(token)) return null;
+    }
+    final pending = _unsaved[id];
+    String reason;
+    int? seconds;
+    if (pending != null) {
+      // Reopening must not replace an outstanding disk retry with a new owner.
+      reason = '上次进度尚未保存';
+      seconds = pending.seconds;
+    } else {
+      try {
+        return await _library.beginProgressSession(id);
+      } on FileSystemException catch (error) {
+        if (!_current(token)) return null;
+        reason = libraryFailureMessage(error);
+        // If only the lock or write failed, another window may have committed
+        // a fresher checkpoint than the one visible at startup.
+        final snapshot = await Library.temporary(source: _library);
+        seconds = snapshot.progress[id] ?? _library.progress[id];
+        snapshot.dispose();
+      }
+    }
+    if (!_current(token)) return null;
+    final memory = _temporary ?? await Library.temporary();
+    if (!_current(token)) {
+      if (!identical(memory, _temporary)) memory.dispose();
+      return null;
+    }
+    _temporary = memory;
+    _temporaryNotices[id] = '$reason。该集进度仅在本窗口有效';
+    if (seconds != null) await memory.saveProgress(id, seconds);
+    if (!_current(token)) return null;
+    return memory.beginProgressSession(id);
+  }
+
   Future<void> select(Episode e) async {
     if (_disposed) return;
     final token = ++_generation;
@@ -353,21 +405,14 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     }
     late ProgressSession session;
     try {
-      final previous = _unsaved[e.id];
-      if (previous != null) {
-        await _writeProgress(e.id, previous.seconds, previous.revision);
-        if (!_current(token)) return;
-        if (_unsaved.containsKey(e.id)) {
-          _loading = _autoplay = false;
-          _error = '上次观看进度尚未保存，请重试';
-          notifyListeners();
-          return;
-        }
-      }
-      session = await _library.beginProgressSession(e.id);
+      final started = await _beginProgress(e.id, token);
+      if (started == null) return;
+      session = started;
     } catch (error, stack) {
       assert(() {
-        debugPrint('Unable to begin playback progress session: $error');
+        debugPrint(
+          'Unable to begin playback progress session: ${error.runtimeType}',
+        );
         debugPrintStack(stackTrace: stack);
         return true;
       }());
@@ -519,6 +564,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _disposed = true;
     _generation++;
     unawaited(_save());
+    _temporary?.dispose();
     _release().ignore();
     super.dispose();
   }

@@ -46,7 +46,7 @@ class _BootstrapState extends State<_Bootstrap> {
       debugPrint('Library startup failed (${error.runtimeType}, OS $code)');
       final reason = switch (error) {
         NewerLibraryVersion() => '片库版本较新，请升级应用',
-        PathAccessException() => '无法访问个人片库存储，请检查文件权限',
+        FileSystemException() => libraryFailureMessage(error),
         _ => '个人片库暂时不可用',
       };
       storageNotice = '$reason。本次更改仅在本窗口有效';

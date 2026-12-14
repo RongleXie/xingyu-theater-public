@@ -53,6 +53,8 @@ void main() {
     final blocker = Directory('${file.path}.lock')..createSync();
     final library = await launch(tester);
     expect(find.textContaining('仅在本窗口有效'), findsOneWidget);
+    expect(find.textContaining('打开片库锁文件失败'), findsOneWidget);
+    expect(find.textContaining(profile.path), findsNothing);
     expect(library.favorites, {'roof'});
     blocker.deleteSync();
     await library.setFavorite('tide', true);
@@ -79,6 +81,8 @@ void main() {
     final blocker = File(file.parent.path)..createSync(recursive: true);
     final library = await launch(tester);
     expect(find.textContaining('仅在本窗口有效'), findsOneWidget);
+    expect(find.textContaining('创建片库目录失败'), findsOneWidget);
+    expect(find.textContaining(profile.path), findsNothing);
     await library.saveProgress('lantern-1', 4);
     expect(library.progress['lantern-1'], 4);
     expect(blocker.lengthSync(), 0);

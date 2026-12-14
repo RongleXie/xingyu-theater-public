@@ -44,7 +44,9 @@ extension _LoungeRemote on _LoungeState {
     ],
   };
   Future<void> command(String action, String? id, int generation) async {
-    if (!mounted || generation != player.generation) return;
+    if (!mounted || _exitRequest != null || generation != player.generation) {
+      return;
+    }
     switch (action) {
       case 'select':
         final current = preview;

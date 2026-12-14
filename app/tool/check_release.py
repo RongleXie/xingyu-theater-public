@@ -47,7 +47,7 @@ def post(window, process, message, key=0, flags=0):
         raise RuntimeError('Cannot send input to the release window')
 
 
-def check(process, profile):
+def check(process, profile, previous_owner=0, resume=0):
     library = profile / 'studio.xingyu' / '星屿剧场' / 'library.json'
     for _ in range(120):
         for parent in windows(process):
@@ -62,6 +62,7 @@ def check(process, profile):
         raise RuntimeError('Release did not create a Flutter view')
     time.sleep(6)
     for _ in range(2):
+        selected_at = time.monotonic()
         scan = user.MapVirtualKeyW(13, 0) << 16
         post(views[0], process, 0x100, 13, scan | 1)
         time.sleep(.15)
@@ -72,38 +73,74 @@ def check(process, profile):
         if process.poll() is not None:
             raise RuntimeError('Release exited during playback')
         if library.exists():
-            seconds = json.loads(library.read_text(encoding='utf-8'))['progress'].get('lantern-1', 0)
-            if seconds and (not readings or seconds > readings[-1]):
+            saved = json.loads(library.read_text(encoding='utf-8'))
+            owner = saved.get('progressSessionOwners', {}).get('lantern-1', 0)
+            if owner <= previous_owner:
+                time.sleep(.25)
+                continue
+            seconds = saved['progress'].get('lantern-1', 0)
+            if seconds < resume:
+                raise RuntimeError(f'Release progress regressed from {resume} to {seconds}')
+            if seconds > resume and (not readings or seconds > readings[-1]):
                 readings.append(seconds)
                 print('Release playback checkpoint', seconds, flush=True)
+                if previous_owner:
+                    # A player restarted at zero cannot reach this checkpoint
+                    # in the elapsed time at the fixture's normal playback rate.
+                    if seconds - resume < 5 or seconds <= time.monotonic() - selected_at + 1:
+                        raise RuntimeError(f'Cannot verify resume from {resume} to {seconds}')
+                    return owner, seconds
                 if len(readings) >= 2:
-                    return
-        time.sleep(.35)
-    raise RuntimeError(f'Release clock did not advance twice: {readings}')
+                    # Request a normal close between five-second saves.
+                    time.sleep(1.8)
+                    return owner, seconds
+        time.sleep(.25)
+    raise RuntimeError(f'Release clock failed to advance from {resume}: {readings}')
+
+
+def play_and_close(exe, profile, previous_owner=0, resume=0):
+    app = subprocess.Popen([str(exe)], cwd=exe.parent, env=dict(os.environ, APPDATA=str(profile)))
+    try:
+        owner, checkpoint = check(app, profile, previous_owner, resume)
+    finally:
+        try:
+            for handle in windows(app):
+                post(handle, app, 0x10)
+            app.wait(timeout=10)
+        finally:
+            if app.poll() is None:
+                app.terminate()
+                app.wait(timeout=5)
+    if app.returncode:
+        raise SystemExit(app.returncode)
+    library = profile / 'studio.xingyu' / '星屿剧场' / 'library.json'
+    saved = json.loads(library.read_text(encoding='utf-8'))
+    if saved['version'] != 2 or saved['progressSessionOwners']['lantern-1'] != owner:
+        raise RuntimeError('Lost playback session on exit')
+    final = saved['progress']['lantern-1']
+    if previous_owner:
+        if final < checkpoint:
+            raise RuntimeError('Lost resumed progress on exit')
+        print('Release resumed across processes', resume, 'to', final, flush=True)
+    else:
+        if not 1 <= final - checkpoint <= 3:
+            raise RuntimeError(f'Expected close between checkpoints, got {checkpoint} to {final}')
+        print('Release saved on close', checkpoint, 'to', final, flush=True)
+    return saved
 
 
 def exercise(exe, legacy=None):
     with tempfile.TemporaryDirectory(prefix='xingyu-release-') as folder:
-        library = Path(folder) / 'studio.xingyu' / '星屿剧场' / 'library.json'
+        profile = Path(folder)
+        library = profile / 'studio.xingyu' / '星屿剧场' / 'library.json'
         if legacy is not None:
             library.parent.mkdir(parents=True)
             library.write_text(json.dumps(legacy), encoding='utf-8')
-        app = subprocess.Popen([str(exe)], cwd=exe.parent, env=dict(os.environ, APPDATA=folder))
-        try:
-            check(app, Path(folder))
-        finally:
-            for handle in windows(app):
-                post(handle, app, 0x10)
-            try:
-                app.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                app.terminate()
-                app.wait(timeout=5)
-                raise
-        if app.returncode:
-            raise SystemExit(app.returncode)
+        first = play_and_close(exe, profile)
+        # Only one more checkpoint is needed for the 24-second fixture.
+        saved = play_and_close(exe, profile, first['progressSessionOwners']['lantern-1'],
+                               first['progress']['lantern-1'])
         if legacy is not None:
-            saved = json.loads(library.read_text(encoding='utf-8'))
             if saved['version'] != 2 or saved['progress'].get('tide-1') != 7:
                 raise RuntimeError('Legacy progress lost during upgrade')
             for key in ('favorites', 'following', 'history', 'reserved'):

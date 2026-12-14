@@ -252,6 +252,58 @@ class NewerLibraryVersion extends FormatException {
   const NewerLibraryVersion() : super('片库版本较新，请升级应用后再试');
 }
 
+enum _LibraryOperation {
+  directory('创建片库目录'),
+  open('打开片库锁文件'),
+  lock('获取片库锁'),
+  close('关闭片库锁文件'),
+  read('读取个人片库'),
+  write('写入片库临时文件'),
+  replace('替换个人片库'),
+  quarantine('备份损坏片库');
+
+  const _LibraryOperation(this.label);
+  final String label;
+
+  Future<T> run<T>(Future<T> Function() operation) async {
+    try {
+      return await operation();
+    } on FileSystemException catch (error) {
+      throw _LibraryFailure(this, error);
+    }
+  }
+}
+
+class _LibraryFailure extends FileSystemException {
+  _LibraryFailure(this.operation, FileSystemException error)
+    : super(operation.label, error.path, error.osError);
+
+  final _LibraryOperation operation;
+}
+
+bool _isContention(FileSystemException error) {
+  final code = error.osError?.errorCode;
+  if (Platform.isWindows) return code == 32 || code == 33;
+  // POSIX record locks may report EACCES or EAGAIN on contention.
+  return error is _LibraryFailure &&
+      error.operation == _LibraryOperation.lock &&
+      (code == 13 || code == (Platform.isMacOS || Platform.isIOS ? 35 : 11));
+}
+
+/// Paths and the OS message can contain private data. Only show known labels.
+String libraryFailureMessage(FileSystemException error) {
+  final stage = error is _LibraryFailure ? error.operation.label : '访问个人片库';
+  final code = error.osError?.errorCode;
+  final denied = Platform.isWindows ? code == 5 : code == 13 || code == 1;
+  final reason = _isContention(error)
+      ? '，文件被占用'
+      : denied
+      ? '，访问被拒绝'
+      : '';
+  final detail = code == null || code < 0 ? '' : '（系统错误 $code）';
+  return '$stage失败$reason$detail';
+}
+
 @immutable
 class ProgressSession {
   const ProgressSession({required this.revision, required this.seconds});
@@ -365,33 +417,42 @@ class Library extends ChangeNotifier {
     });
   }
 
-  Future<T> _withFileLock<T>(
-    Future<T> Function() action, {
-    bool startup = false,
-  }) async {
+  /// Wait for already queued work. Its callers handle individual save errors.
+  Future<void> flush() =>
+      _queues[_session ?? _absolutePath] ?? Future<void>.value();
+
+  Future<RandomAccessFile> _acquireLock() async {
+    final file = File('$_absolutePath.lock');
+    // A timeout on a blocking OS lock would leave a pending acquisition.
+    // Only retry acquisition, never replay the protected mutation.
+    for (var attempt = 0; ; attempt++) {
+      RandomAccessFile? handle;
+      try {
+        final lock = await _LibraryOperation.open.run(
+          () => file.open(mode: FileMode.append),
+        );
+        handle = lock;
+        await _LibraryOperation.lock.run(() => lock.lock(FileLock.exclusive));
+        return lock;
+      } on _LibraryFailure catch (error) {
+        if (handle != null) await _LibraryOperation.close.run(handle.close);
+        if (attempt >= 20 || !_isContention(error)) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+  }
+
+  Future<T> _withFileLock<T>(Future<T> Function() action) async {
     if (_session != null) return action();
     final file = File(_absolutePath);
-    await file.parent.create(recursive: true);
-    final lock = await File('$_absolutePath.lock').open(mode: FileMode.append);
+    await _LibraryOperation.directory.run(
+      () => file.parent.create(recursive: true),
+    );
+    final lock = await _acquireLock();
     try {
-      if (startup) {
-        // Timing out a blocking lock would leave a pending OS operation.
-        // Retry briefly so concurrent launches can finish their short reads.
-        for (var attempt = 0; ; attempt++) {
-          try {
-            await lock.lock(FileLock.exclusive);
-            break;
-          } on FileSystemException {
-            if (attempt >= 20) rethrow;
-            await Future<void>.delayed(const Duration(milliseconds: 100));
-          }
-        }
-      } else {
-        await lock.lock(FileLock.blockingExclusive);
-      }
       return await action();
     } finally {
-      await lock.close();
+      await _LibraryOperation.close.run(lock.close);
     }
   }
 
@@ -403,6 +464,8 @@ class Library extends ChangeNotifier {
       bytes = await file.readAsBytes();
     } on PathNotFoundException {
       return _LibrarySnapshot.empty();
+    } on FileSystemException catch (error) {
+      throw _LibraryFailure(_LibraryOperation.read, error);
     }
     final data = _object(jsonDecode(utf8.decode(bytes)));
     final version = data.containsKey('version') ? data['version'] : 0;
@@ -477,8 +540,10 @@ class Library extends ChangeNotifier {
   Future<void> _writeSnapshot(_LibrarySnapshot snapshot) async {
     if (_session != null) return;
     final temp = File('$_absolutePath.tmp');
-    await temp.writeAsString(jsonEncode(snapshot.toJson()), flush: true);
-    await temp.rename(_absolutePath);
+    await _LibraryOperation.write.run(
+      () => temp.writeAsString(jsonEncode(snapshot.toJson()), flush: true),
+    );
+    await _LibraryOperation.replace.run(() => temp.rename(_absolutePath));
   }
 
   Future<void> load() => _enqueue(
@@ -503,11 +568,13 @@ class Library extends ChangeNotifier {
             FileSystemEntityType.notFound) {
           backup = '$base-${++suffix}';
         }
-        await File(_absolutePath).rename(backup);
+        await _LibraryOperation.quarantine.run(
+          () => File(_absolutePath).rename(backup),
+        );
         snapshot = _LibrarySnapshot.empty();
       }
       _publishSnapshot(snapshot);
-    }, startup: true),
+    }),
   );
 
   Future<void> _save({

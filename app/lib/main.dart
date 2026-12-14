@@ -94,7 +94,7 @@ class Lounge extends StatefulWidget {
   State<Lounge> createState() => _LoungeState();
 }
 
-class _LoungeState extends State<Lounge> {
+class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   late Catalog catalog = widget.catalog;
   Library get library => widget.library;
   late final Playback player =
@@ -138,6 +138,7 @@ class _LoungeState extends State<Lounge> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final preferences = library.preferences;
     columns = preferences.columns;
     posterGap = preferences.gap;
@@ -161,10 +162,11 @@ class _LoungeState extends State<Lounge> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(error.message)));
       }
-    } on FileSystemException {
+    } on FileSystemException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('无法保存，请检查存储空间')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(libraryFailureMessage(error))));
       }
     }
   }
@@ -244,6 +246,7 @@ class _LoungeState extends State<Lounge> {
   List<InternetAddress>? interfaces;
   String? pairingError;
   Future<void> watch(Drama d, Episode e, {bool isPreview = false}) async {
+    if (_exitRequest != null) return;
     if (!watching) detailFocus = FocusManager.instance.primaryFocus;
     setState(() {
       preview = isPreview ? d : null;
@@ -311,8 +314,30 @@ class _LoungeState extends State<Lounge> {
     if (tab != 0) navigate(0);
   }
 
+  Future<ui.AppExitResponse>? _exitRequest;
+
+  @override
+  Future<ui.AppExitResponse> didRequestAppExit() =>
+      _exitRequest ??= _prepareExit();
+
+  Future<ui.AppExitResponse> _prepareExit() async {
+    // close() clears episode synchronously. Retire the playback view first.
+    hideTimer?.cancel();
+    setState(() => watching = false);
+    try {
+      await Future.wait([player.close(), library.flush()])
+          .timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      debugPrint('Timed out waiting for playback and library shutdown');
+    } on Exception catch (error) {
+      debugPrint('Unable to finish shutdown (${error.runtimeType})');
+    }
+    return ui.AppExitResponse.exit;
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     tick?.cancel();
     unawaited(remote.stop());
     hideTimer?.cancel();
@@ -326,7 +351,11 @@ class _LoungeState extends State<Lounge> {
   }
 
   @override
-  Widget build(BuildContext context) => Listener(
+  Widget build(BuildContext context) => _exitRequest != null
+      ? const Scaffold(body: Center(child: Text('正在退出…')))
+      : loungeView();
+
+  Widget loungeView() => Listener(
     onPointerDown: (_) => setInputMode(false),
     child: Focus(
       canRequestFocus: false,
@@ -401,25 +430,25 @@ class _LoungeState extends State<Lounge> {
                         child: ListenableBuilder(
                           listenable: player,
                           builder: (context, _) {
-                            final message = player.saveError;
-                            if (message == null) return const SizedBox.shrink();
+                            final failure = player.saveError;
+                            final notice = player.temporaryNotice;
+                            if (failure == null && notice == null) {
+                              return const SizedBox.shrink();
+                            }
+                            final retry =
+                                failure != null && player.canRetrySave;
+                            final message = [?notice, ?failure].join('\n');
                             return Material(
                               color: const Color(0xff582d21),
                               borderRadius: BorderRadius.circular(14),
                               child: TextButton.icon(
                                 icon: Icon(
-                                  player.canRetrySave
-                                      ? Icons.refresh
-                                      : Icons.info_outline,
+                                  retry ? Icons.refresh : Icons.info_outline,
                                 ),
                                 label: Text(
-                                  player.canRetrySave
-                                      ? '$message · 重试保存'
-                                      : message,
+                                  retry ? '$message · 重试保存' : message,
                                 ),
-                                onPressed: player.canRetrySave
-                                    ? player.retrySaves
-                                    : null,
+                                onPressed: retry ? player.retrySaves : null,
                               ),
                             );
                           },
