@@ -84,7 +84,9 @@ void main() {
     await t.pump();
     await tap(find.text('返回发现'));
     await tap(find.byKey(const ValueKey('hongguoOpen')));
+    await tap(find.byKey(const ValueKey('hgAllRanks')));
     await tap(find.byKey(const ValueKey('hgCard-0')));
+    await waitFor(find.byKey(const ValueKey('hgOfficial')));
     await tap(find.byKey(const ValueKey('hgPreview')));
     await waitFor(find.textContaining('红果首集试看'));
     await waitFor(ticking);
@@ -93,6 +95,10 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     await waitFor(find.byKey(const ValueKey('hgPreview')));
+    await tap(find.text('返回榜单'));
+    await waitFor(find.byKey(const ValueKey('hgCard-0')));
+    expect(find.text('搜索八个榜单的剧名'), findsOneWidget);
+    debugPrint('Live: Hongguo combined rankings restored after preview');
     await t.pumpWidget(const SizedBox.shrink());
     await persisted.load();
     expect(

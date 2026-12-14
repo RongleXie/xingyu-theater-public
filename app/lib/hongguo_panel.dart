@@ -21,24 +21,24 @@ class HongguoPanel extends StatefulWidget {
 }
 
 class HongguoPanelState extends State<HongguoPanel> {
-  static const _ranks = {
-    'hot-real-drama': '真人剧',
-    'hot-drama': '综合',
-    'hot-comic-drama': '漫剧',
-    'hot-ai-drama': 'AI 剧',
-  };
+  static const _batch = 24;
   static const _gold = Color(0xffffd4ac);
   static const _heading = TextStyle(fontSize: 28, fontWeight: FontWeight.bold);
   final _search = TextEditingController();
-  String _slug = _ranks.keys.first;
+  final _directFocus = FocusNode();
+  int _limit = _batch;
+  String _slug = hongguoRanks.keys.first;
+  Future<HongguoRanks>? _all;
   late Future<List<HongguoCard>> _ranking = widget.source.rank(_slug);
   Future<Drama>? _detail;
-  late HongguoCard _selected;
+  late String _selectedId;
+  Uri? _selectedPoster;
   FocusNode? _cardFocus;
 
   @override
   void dispose() {
     _search.dispose();
+    _directFocus.dispose();
     super.dispose();
   }
 
@@ -53,19 +53,84 @@ class HongguoPanelState extends State<HongguoPanel> {
     return true;
   }
 
-  void _load(String slug) {
-    if (slug != _slug) _search.clear();
+  void _load(String? slug, {HongguoRanks? retry}) {
     setState(() {
-      _slug = slug;
-      _ranking = widget.source.rank(slug);
+      if (retry == null) _limit = _batch;
+      if (slug == null) {
+        _all = loadHongguoRanks(widget.source, retry: retry);
+      } else {
+        _slug = slug;
+        _all = null;
+        _ranking = widget.source.rank(slug);
+      }
     });
   }
 
-  void _open(HongguoCard card) {
-    if (_detail == null) _cardFocus = FocusManager.instance.primaryFocus;
+  Future<void> _direct() async {
+    var input = '';
+    String? error;
+    final id = await showDialog<String>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (_, update) {
+          void submit() {
+            final id = parseHongguoId(input);
+            if (id == null) {
+              update(() => error = '请输入数字剧号或红果官网详情链接');
+              return;
+            }
+            Navigator.pop(dialog, id);
+          }
+
+          return AlertDialog(
+            scrollable: true,
+            title: const Text('按剧号或链接查剧'),
+            content: SizedBox(
+              width: 460,
+              child: TextField(
+                key: const ValueKey('hgDirectInput'),
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                onChanged: (text) {
+                  input = text;
+                  if (error != null) update(() => error = null);
+                },
+                onSubmitted: (_) => submit(),
+                decoration: InputDecoration(
+                  hintText: '输入剧号或粘贴官网详情链接',
+                  errorText: error,
+                  errorMaxLines: 2,
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                key: const ValueKey('hgDirectSubmit'),
+                onPressed: submit,
+                child: const Text('查看详情'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (mounted && id != null) {
+      _open(id, focus: _directFocus);
+    }
+  }
+
+  void _open(String id, {FocusNode? focus, Uri? poster}) {
+    if (_detail == null) {
+      _cardFocus = focus ?? FocusManager.instance.primaryFocus;
+    }
     setState(() {
-      _selected = card;
-      _detail = widget.source.detail(card.id);
+      _selectedId = id;
+      _selectedPoster = poster;
+      _detail = widget.source.detail(id);
     });
   }
 
@@ -119,42 +184,57 @@ class HongguoPanelState extends State<HongguoPanel> {
                 ),
                 const Spacer(),
                 TextButton.icon(
-                  onPressed: () => _load(_slug),
+                  onPressed: () => _load(_all == null ? _slug : null),
                   icon: const Icon(Icons.refresh),
                   label: const Text('刷新'),
                 ),
               ],
             ),
-            const Text('红果短剧', style: _heading),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              children: [
+                const Text('红果短剧', style: _heading),
+                TextButton.icon(
+                  key: const ValueKey('hgDirect'),
+                  focusNode: _directFocus,
+                  onPressed: _direct,
+                  icon: const Icon(Icons.link),
+                  label: const Text('剧号 / 链接'),
+                ),
+              ],
+            ),
             const SizedBox(height: 14),
             Wrap(
               spacing: 8,
               runSpacing: 6,
               children: [
-                for (final rank in _ranks.entries)
+                for (final rank in hongguoRanks.entries)
                   TextButton(
-                    autofocus: rank.key == _ranks.keys.first,
-                    style: TextButton.styleFrom(
-                      backgroundColor: rank.key == _slug
-                          ? _gold
-                          : Colors.white10,
-                      foregroundColor: rank.key == _slug
-                          ? Colors.black
-                          : Colors.white,
-                    ),
+                    autofocus: rank.key == hongguoRanks.keys.first,
+                    style: _chip(_all == null && rank.key == _slug),
                     onPressed: () => _load(rank.key),
-                    child: Text('${rank.value}热播榜'),
+                    child: Text(rank.value),
                   ),
+                TextButton.icon(
+                  key: const ValueKey('hgAllRanks'),
+                  style: _chip(_all != null),
+                  icon: const Icon(Icons.manage_search),
+                  label: const Text('八榜搜索'),
+                  onPressed: () => _load(null),
+                ),
               ],
             ),
             const SizedBox(height: 12),
             TextField(
+              key: const ValueKey('hgSearch'),
               controller: _search,
               textInputAction: TextInputAction.search,
               inputFormatters: [LengthLimitingTextInputFormatter(100)],
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(() => _limit = _batch),
               decoration: InputDecoration(
-                hintText: '搜索当前榜单的剧名',
+                hintText: _all == null ? '搜索当前榜单的剧名' : '搜索八个榜单的剧名',
                 filled: true,
                 fillColor: Colors.white10,
                 border: OutlineInputBorder(
@@ -165,40 +245,64 @@ class HongguoPanelState extends State<HongguoPanel> {
                 suffixIcon: IconButton(
                   tooltip: '清空',
                   icon: const Icon(Icons.clear),
-                  onPressed: () => setState(_search.clear),
+                  onPressed: () => setState(() {
+                    _search.clear();
+                    _limit = _batch;
+                  }),
                 ),
               ),
             ),
             const SizedBox(height: 20),
-            FutureBuilder(
-              future: _ranking,
-              builder: (_, state) {
-                if (state.connectionState != ConnectionState.done) {
-                  return const LinearProgressIndicator();
-                }
-                if (state.hasError) return _error('榜单加载失败', () => _load(_slug));
-                final cards = state.requireData;
-                if (cards.isEmpty) return const Text('本榜暂无剧目');
-                final query = _search.text.trim().toLowerCase();
-                final matches = cards.indexed.where(
-                  (e) => e.$2.title.toLowerCase().contains(query),
-                );
-                if (matches.isEmpty) return const Text('当前榜单没有匹配的剧目');
-                return LayoutBuilder(
-                  builder: (_, box) {
-                    final columns = (box.maxWidth / 160).floor().clamp(1, 6);
-                    final width = (box.maxWidth + 16) / columns - 16.1;
-                    return Wrap(
-                      spacing: 16,
-                      runSpacing: 20,
-                      children: [
-                        for (final (i, card) in matches) _card(card, i, width),
-                      ],
-                    );
-                  },
-                );
-              },
-            ),
+            if (_all != null)
+              FutureBuilder(
+                future: _all,
+                builder: (_, state) {
+                  final data = state.data;
+                  final loading = state.connectionState != ConnectionState.done;
+                  if (state.hasError) {
+                    return _error('榜单加载失败', () => _load(null));
+                  }
+                  if (data == null) return const LinearProgressIndicator();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (loading) const LinearProgressIndicator(),
+                      if (data.failed.isNotEmpty)
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          children: [
+                            Text(
+                              '未加载 · ${data.failed.map((key) => hongguoRanks[key]).join('、')}',
+                            ),
+                            TextButton.icon(
+                              icon: const Icon(Icons.refresh),
+                              onPressed: loading
+                                  ? null
+                                  : () => _load(null, retry: data),
+                              label: const Text('重试'),
+                            ),
+                          ],
+                        ),
+                      if (data.failed.length != hongguoRanks.length)
+                        _results(data.cards),
+                    ],
+                  );
+                },
+              )
+            else
+              FutureBuilder(
+                future: _ranking,
+                builder: (_, state) {
+                  if (state.connectionState != ConnectionState.done) {
+                    return const LinearProgressIndicator();
+                  }
+                  if (state.hasError) {
+                    return _error('榜单加载失败', () => _load(_slug));
+                  }
+                  return _results(state.requireData);
+                },
+              ),
           ]),
         ),
       ),
@@ -219,15 +323,77 @@ class HongguoPanelState extends State<HongguoPanel> {
               if (state.connectionState != ConnectionState.done) {
                 return const LinearProgressIndicator();
               }
-              if (state.hasError) {
-                return _error('剧集加载失败', () => _open(_selected));
+              if (state.error case HongguoNoEpisodes info) {
+                return _show(info.title, info.summary, info.posterUrl);
               }
-              return _show(state.requireData);
+              if (state.hasError) {
+                return Column(
+                  children: [
+                    _error(
+                      '剧集加载失败',
+                      () => _open(_selectedId, poster: _selectedPoster),
+                    ),
+                    _officialButton(),
+                  ],
+                );
+              }
+              final show = state.requireData;
+              return _show(
+                show.title,
+                show.summary,
+                show.posterUrl,
+                show: show,
+              );
             },
           ),
         ]),
     ],
   );
+
+  ButtonStyle _chip(bool selected) => TextButton.styleFrom(
+    backgroundColor: selected ? _gold : Colors.white10,
+    foregroundColor: selected ? Colors.black : Colors.white,
+  );
+
+  Widget _results(List<HongguoCard> cards) {
+    if (cards.isEmpty) return const Text('暂无剧目');
+    final query = _search.text.trim().toLowerCase();
+    final matches = cards.indexed
+        .where((e) => e.$2.title.toLowerCase().contains(query))
+        .toList();
+    if (matches.isEmpty) {
+      return Text(_all == null ? '当前榜单没有匹配的剧目' : '已加载的榜单没有匹配的剧目');
+    }
+    return LayoutBuilder(
+      builder: (_, box) {
+        final columns = (box.maxWidth / 160).floor().clamp(1, 6);
+        final width = (box.maxWidth + 16) / columns - 16.1;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_all != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text('共 ${matches.length} 部 · 已按剧号去重'),
+              ),
+            Wrap(
+              spacing: 16,
+              runSpacing: 20,
+              children: [
+                for (final (i, card) in matches.take(_limit))
+                  _card(card, i, width),
+              ],
+            ),
+            if (matches.length > _limit)
+              TextButton(
+                onPressed: () => setState(() => _limit += _batch),
+                child: const Text('加载更多'),
+              ),
+          ],
+        );
+      },
+    );
+  }
 
   Widget _page(List<Widget> children) => FocusScope(
     autofocus: true,
@@ -283,7 +449,7 @@ class HongguoPanelState extends State<HongguoPanel> {
         padding: const EdgeInsets.all(4),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),
-      onPressed: () => _open(card),
+      onPressed: () => _open(card.id, poster: card.posterUrl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -325,9 +491,17 @@ class HongguoPanelState extends State<HongguoPanel> {
     ),
   );
 
-  Widget _show(Drama show) {
-    final first = show.episodes.first;
-    final preview = first.id.endsWith('-1');
+  Widget _officialButton({bool autofocus = false}) => OutlinedButton.icon(
+    key: const ValueKey('hgOfficial'),
+    autofocus: autofocus,
+    onPressed: () => _official(hongguoDetailUri(_selectedId)),
+    icon: const Icon(Icons.open_in_new, size: 18),
+    label: const Text('红果官网详情'),
+  );
+
+  Widget _show(String title, String summary, Uri? poster, {Drama? show}) {
+    final first = show?.episodes.first;
+    final preview = first?.id == 'hg-$_selectedId-1';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -341,7 +515,7 @@ class HongguoPanelState extends State<HongguoPanel> {
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(14),
-                child: _poster(_selected.posterUrl ?? show.posterUrl),
+                child: _poster(_selectedPoster ?? poster),
               ),
             ),
             const SizedBox(width: 20),
@@ -349,21 +523,31 @@ class HongguoPanelState extends State<HongguoPanel> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(show.title, style: _heading),
+                  Text(title, style: _heading),
                   const SizedBox(height: 8),
-                  Text(show.genre, style: const TextStyle(color: _gold)),
+                  if (show != null)
+                    Text(show.genre, style: const TextStyle(color: _gold)),
                   const SizedBox(height: 14),
-                  if (preview)
-                    FilledButton.icon(
-                      key: const ValueKey('hgPreview'),
-                      autofocus: true,
-                      onPressed: () => widget.onPreview(show, first),
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('预览第 1 集'),
-                    ),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      if (preview && show != null && first != null)
+                        FilledButton.icon(
+                          key: const ValueKey('hgPreview'),
+                          autofocus: true,
+                          onPressed: () => widget.onPreview(show, first),
+                          icon: const Icon(Icons.play_arrow),
+                          label: const Text('预览第 1 集'),
+                        ),
+                      _officialButton(autofocus: !preview),
+                    ],
+                  ),
                   const SizedBox(height: 10),
                   Text(
-                    preview ? '客户端仅播放官网公开的首集预览，完整内容请前往红果。' : '请前往红果官网观看。',
+                    preview
+                        ? '应用内仅支持首集试看。如无法预览，请前往红果官网详情。'
+                        : '暂无首集试看，请前往红果官网详情。',
                     style: const TextStyle(color: Colors.white70),
                   ),
                 ],
@@ -372,28 +556,31 @@ class HongguoPanelState extends State<HongguoPanel> {
           ],
         ),
         const SizedBox(height: 16),
-        Text(show.summary, style: const TextStyle(height: 1.6, fontSize: 16)),
+        Text(summary, style: const TextStyle(height: 1.6, fontSize: 16)),
         const SizedBox(height: 20),
-        const Text(
-          '在红果官网观看',
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          children: [
-            for (final episode in show.episodes)
-              if (episode.sourceUrl case final uri?)
-                TextButton.icon(
-                  key: ValueKey(episode.id),
-                  autofocus: !preview && episode == first,
-                  onPressed: () => _official(uri),
-                  icon: const Icon(Icons.open_in_new, size: 18),
-                  label: Text(episode.title),
-                ),
-          ],
-        ),
+        if (show == null)
+          const Text('官网暂未列出可用分集')
+        else ...[
+          const Text(
+            '在红果官网观看',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              for (final episode in show.episodes)
+                if (episode.sourceUrl case final uri?)
+                  TextButton.icon(
+                    key: ValueKey(episode.id),
+                    onPressed: () => _official(uri),
+                    icon: const Icon(Icons.open_in_new, size: 18),
+                    label: Text(episode.title),
+                  ),
+            ],
+          ),
+        ],
       ],
     );
   }

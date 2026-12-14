@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xingyu/catalog.dart';
@@ -86,6 +87,104 @@ void main() {
 
   final first = find.byKey(const ValueKey('hgCard-0'));
   final preview = find.byKey(const ValueKey('hgPreview'));
+  final direct = find.byKey(const ValueKey('hgDirect'));
+  final input = find.byKey(const ValueKey('hgDirectInput'));
+  final submit = find.byKey(const ValueKey('hgDirectSubmit'));
+  final official = find.byKey(const ValueKey('hgOfficial'));
+  final search = find.byKey(const ValueKey('hgSearch'));
+
+  testWidgets(
+    'search across ranks, keep successes and retry failed rank only',
+    (t) async {
+      await boot(t, const Size(1280, 720));
+      source.ranks.single.complete(cards);
+      await t.pumpAndSettle();
+      await tap(t, find.byKey(const ValueKey('hgAllRanks')));
+      for (var i = 1; i <= hongguoRanks.length; i++) {
+        final slug = source.requests[i];
+        if (slug == 'followed-drama') {
+          source.ranks[i].completeError(const FormatException());
+        } else {
+          source.ranks[i].complete([
+            ...cards,
+            if (slug == 'new-drama')
+              for (var n = 1; n <= 27; n++)
+                HongguoCard(id: '8$n', title: '新剧$n'),
+          ]);
+        }
+        await t.pump();
+      }
+      await t.pumpAndSettle();
+      expect(find.text('星河'), findsOneWidget);
+      expect(find.text('未加载 · 收藏榜'), findsOneWidget);
+      expect(find.text('新剧27'), findsNothing);
+      await tap(t, find.text('加载更多'));
+      expect(find.text('新剧27'), findsOneWidget);
+      await t.enterText(search, '新剧27');
+      await t.pumpAndSettle();
+      expect(find.text('星河'), findsNothing);
+      expect(source.requests.length, 9);
+      await tap(t, find.text('重试'));
+      expect(find.byKey(const ValueKey('hgCard-28')), findsOneWidget);
+      expect(source.requests.last, 'followed-drama');
+      source.ranks.last.complete(cards);
+      await t.pumpAndSettle();
+      expect(source.requests.length, 10);
+      expect(find.text('未加载 · 收藏榜'), findsNothing);
+      expect(find.byKey(const ValueKey('hgCard-28')), findsOneWidget);
+      expect(find.text('星河'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'reject invalid input, show a verified off-list title with no episodes',
+    (t) async {
+      await boot(t, const Size(640, 360));
+      source.ranks.single.complete(cards);
+      await t.pumpAndSettle();
+      await t.enterText(search, '星');
+      await tap(t, direct);
+      await t.pumpAndSettle();
+      await t.enterText(input, 'https://example.org/detail?series_id=789');
+      await tap(t, submit);
+      await t.pumpAndSettle();
+      expect(find.text('请输入数字剧号或红果官网详情链接'), findsOneWidget);
+      expect(source.details, isEmpty);
+      await t.enterText(
+        input,
+        'https://hongguoduanju.com/detail?series_id=789',
+      );
+      await t.pumpAndSettle();
+      await tap(t, submit);
+      await t.pump();
+      expect(source.requests.last, '789');
+      source.details.single.completeError(
+        const HongguoNoEpisodes(title: '榜外剧', summary: '全剧 30 集 · 官网列出 0 集'),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('榜外剧'), findsOneWidget);
+      expect(find.text('全剧 30 集 · 官网列出 0 集'), findsOneWidget);
+      expect(find.text('官网暂未列出可用分集'), findsOneWidget);
+      expect(official, findsOneWidget);
+      expect(preview, findsNothing);
+      expect(key.currentState!.goBack(), isTrue);
+      await t.pumpAndSettle();
+      expect(first, findsOneWidget);
+      expect(find.text('长夜'), findsNothing);
+      expect(t.widget<TextButton>(direct).focusNode!.hasFocus, isTrue);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      await t.enterText(input, '123');
+      await t.testTextInput.receiveAction(TextInputAction.search);
+      await t.pump();
+      expect(source.requests.last, '123');
+      source.details.last.complete(show());
+      await t.pumpAndSettle();
+      expect(preview, findsOneWidget);
+      expect(official, findsOneWidget);
+      expect(previews, isEmpty);
+    },
+  );
 
   testWidgets(
     'rank filtering, detail retry and preview preserve the query on back',

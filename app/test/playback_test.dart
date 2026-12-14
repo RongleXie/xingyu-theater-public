@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
 
 import 'package:xingyu/catalog.dart';
+import 'package:xingyu/hongguo.dart';
 import 'package:xingyu/online.dart';
 import 'package:xingyu/playback.dart';
 import 'package:xingyu/main.dart';
@@ -138,6 +139,40 @@ void main() {
   });
 
   group('network playback', () {
+    test(
+      'missing Hongguo preview directs viewers back without opening media',
+      () async {
+        playback.dispose();
+        var requests = 0;
+        var decoders = 0;
+        playback = Playback(
+          library,
+          catalog,
+          hongguo: HongguoSource(
+            fetch: (_) async {
+              requests++;
+              return '<html></html>';
+            },
+          ),
+          networkFactory: (_) {
+            decoders++;
+            return queue.removeAt(0);
+          },
+        );
+        final preview = Episode.online(
+          id: 'hg-123-1',
+          title: '第1集',
+          remoteId: '123',
+          sourceUrl: Uri.https('hongguoduanju.com', '/player/123'),
+        );
+        await playback.select(preview);
+        expect(playback.error, contains('返回详情前往红果官网'));
+        expect(requests, 1);
+        expect(decoders, 0);
+        expect(library.progress, isEmpty);
+      },
+    );
+
     final first = Episode.online(id: 'online-1', title: 'One', remoteId: 'one');
     final second = Episode.online(
       id: 'online-2',

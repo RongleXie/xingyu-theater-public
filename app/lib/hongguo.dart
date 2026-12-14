@@ -4,10 +4,92 @@ import 'dart:typed_data';
 
 import 'catalog.dart';
 
+/// This order also determines which card wins when multiple lists overlap.
+const hongguoRanks = {
+  'hot-real-drama': '真人剧热播榜',
+  'hot-drama': '综合热播榜',
+  'hot-comic-drama': '漫剧热播榜',
+  'hot-ai-drama': 'AI 剧热播榜',
+  'new-drama': '新剧榜',
+  'hot-search-drama': '热搜榜',
+  'must-watch-drama': '必看榜',
+  'followed-drama': '收藏榜',
+};
+
+String? parseHongguoId(String input) {
+  final text = input.trim();
+  if (HongguoSource._id.hasMatch(text)) return text;
+  return HongguoSource._detailUrl.firstMatch(text)?[1];
+}
+
+Uri hongguoDetailUri(String id) {
+  if (!HongguoSource._id.hasMatch(id)) throw const FormatException('无效的红果剧目');
+  return Uri.parse('${HongguoSource._origin}/detail?series_id=$id');
+}
+
 class HongguoCard {
   const HongguoCard({required this.id, required this.title, this.posterUrl});
   final String id;
   final String title;
+  final Uri? posterUrl;
+}
+
+class HongguoRanks {
+  HongguoRanks._(this.bySlug, this.cards, this.failed);
+
+  final Map<String, List<HongguoCard>> bySlug;
+  final List<HongguoCard> cards;
+  final List<String> failed;
+}
+
+/// Keep successful (including empty) lists on retry. Merge in display order
+/// only after the workers finish so request latency cannot reorder titles.
+Future<HongguoRanks> loadHongguoRanks(
+  HongguoSource source, {
+  HongguoRanks? retry,
+}) async {
+  final lists = <String, List<HongguoCard>>{...?retry?.bySlug};
+  final pending = (retry?.failed ?? hongguoRanks.keys).iterator;
+  Future<void> worker() async {
+    while (pending.moveNext()) {
+      final slug = pending.current;
+      try {
+        lists[slug] = List.unmodifiable(await source.rank(slug));
+      } on Exception {
+        // Missing keys are reported separately from successfully empty lists.
+      }
+    }
+  }
+
+  await Future.wait([for (var i = 0; i < 3; i++) worker()]);
+  final cards = <String, HongguoCard>{};
+  final failed = <String>[];
+  for (final slug in hongguoRanks.keys) {
+    final list = lists[slug];
+    if (list == null) {
+      failed.add(slug);
+      continue;
+    }
+    for (final card in list) {
+      cards.putIfAbsent(card.id, () => card);
+    }
+  }
+  return HongguoRanks._(
+    Map.unmodifiable(lists),
+    List.unmodifiable(cards.values),
+    List.unmodifiable(failed),
+  );
+}
+
+/// A verified series page can have metadata without any playable entries.
+class HongguoNoEpisodes implements Exception {
+  const HongguoNoEpisodes({
+    required this.title,
+    required this.summary,
+    this.posterUrl,
+  });
+  final String title;
+  final String summary;
   final Uri? posterUrl;
 }
 
@@ -19,12 +101,6 @@ class HongguoSource {
     : _fetch = fetch ?? _get;
   final Future<String> Function(Uri) _fetch;
   static const _origin = 'https://hongguoduanju.com';
-  static const _slugs = {
-    'hot-real-drama',
-    'hot-drama',
-    'hot-ai-drama',
-    'hot-comic-drama',
-  };
   static final _id = RegExp(r'^[1-9][0-9]{0,19}$');
   static final _detailUrl = RegExp(
     r'^https://hongguoduanju\.com/detail\?series_id=([1-9][0-9]{0,19})$',
@@ -101,7 +177,7 @@ class HongguoSource {
   }
 
   Future<List<HongguoCard>> rank(String slug) async {
-    if (!_slugs.contains(slug)) throw const FormatException('无效的红果榜单');
+    if (!hongguoRanks.containsKey(slug)) throw const FormatException('无效的红果榜单');
     final address = '$_origin/rank/$slug';
     for (final node in _nodes(await _fetch(Uri.parse(address)))) {
       final entries = node['itemListElement'];
@@ -136,19 +212,19 @@ class HongguoSource {
   }
 
   Future<Drama> detail(String seriesId) async {
-    if (!_id.hasMatch(seriesId)) throw const FormatException('无效的红果剧目');
-    final address = '$_origin/detail?series_id=$seriesId';
-    for (final node in _nodes(await _fetch(Uri.parse(address)))) {
-      if (node['url'] != address ||
+    final address = hongguoDetailUri(seriesId);
+    HongguoNoEpisodes? empty;
+    for (final node in _nodes(await _fetch(address))) {
+      if (node['url'] != address.toString() ||
           !const {'TVSeries', 'TVSeason'}.contains(node['@type'])) {
         continue;
       }
       final title = node['name'], items = node['episode'];
-      if (title is! String || title.trim().isEmpty || items is! List) continue;
+      if (title is! String || title.trim().isEmpty) continue;
       final total = int.tryParse('${node['numberOfEpisodes']}');
       final entries = <int, Episode>{};
       final seen = <String>{};
-      for (final item in items) {
+      for (final item in items is List ? items : const []) {
         if (item case {
           '@type': 'TVEpisode',
           'episodeNumber': int n,
@@ -176,9 +252,23 @@ class HongguoSource {
           );
         }
       }
-      if (entries.isEmpty) break;
-      final numbers = entries.keys.toList()..sort();
       final description = node['description'], genres = node['genre'];
+      final posterUrl = _image(node['image']);
+      final summary = [
+        if (total != null && total > 0) '全剧 $total 集',
+        '官网列出 ${entries.length} 集',
+        if (description is String && description.trim().isNotEmpty)
+          description.trim(),
+      ].join(' · ');
+      if (entries.isEmpty) {
+        empty ??= HongguoNoEpisodes(
+          title: title.trim(),
+          summary: summary,
+          posterUrl: posterUrl,
+        );
+        continue;
+      }
+      final numbers = entries.keys.toList()..sort();
       final genre = genres is List
           ? genres
                 .whereType<String>()
@@ -190,17 +280,12 @@ class HongguoSource {
         title: title,
         genre: genre ?? '红果短剧',
         pinyin: 'hong guo',
-        posterUrl: _image(node['image']),
-        summary: [
-          if (total != null) '全剧 $total 集',
-          '官网列出 ${entries.length} 集',
-          if (description is String && description.trim().isNotEmpty)
-            description.trim(),
-        ].join(' · '),
+        posterUrl: posterUrl,
+        summary: summary,
         episodes: [for (final number in numbers) entries[number]!],
       );
     }
-    throw const FormatException('红果暂无可用分集');
+    throw empty ?? const FormatException('无法读取红果剧目详情');
   }
 
   Future<Uri> resolve(Episode episode) async {

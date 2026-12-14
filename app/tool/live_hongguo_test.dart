@@ -8,15 +8,22 @@ import 'package:xingyu/hongguo.dart';
 void main() {
   test('Hongguo public ranks, listed episodes and MP4 preview', () async {
     const source = HongguoSource();
-    final cards = await source.rank('hot-real-drama');
+    final ranks = await loadHongguoRanks(source);
+    expect(ranks.failed, isEmpty);
+    expect(ranks.bySlug, hasLength(8));
+    final cards = ranks.cards;
     expect(cards, isNotEmpty);
-    debugPrint('hot-real-drama · ${cards.length}');
-    for (final slug in ['hot-drama', 'hot-ai-drama', 'hot-comic-drama']) {
-      final list = await source.rank(slug);
+    final ids = <String>{};
+    for (final slug in hongguoRanks.keys) {
+      final list = ranks.bySlug[slug]!;
       expect(list, isNotEmpty);
+      ids.addAll(list.map((card) => card.id));
       debugPrint('$slug · ${list.length}');
     }
-    final drama = await source.detail(cards.first.id);
+    expect(cards.map((card) => card.id), orderedEquals(ids));
+    debugPrint('Eight ranks · ${cards.length} distinct series');
+    final input = hongguoDetailUri(cards.first.id).toString();
+    final drama = await source.detail(parseHongguoId(input)!);
     expect(drama.title, cards.first.title);
     final url = await source.resolve(drama.episodes.first);
     expect(url.host, 'hongguoduanju.com');

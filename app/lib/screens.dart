@@ -365,7 +365,7 @@ extension _Screens on _LoungeState {
                                     ? null
                                     : player.next,
                               ),
-                              link('选集', back),
+                              link(preview == null ? '选集' : '返回详情', back),
                               speedControl(),
                               link('手机遥控', pairing),
                             ],

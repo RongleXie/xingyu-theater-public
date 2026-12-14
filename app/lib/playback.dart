@@ -341,7 +341,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         _fail(token, '获取播放地址超时，请检查网络后重试');
         return;
       } catch (_) {
-        _fail(token, '在线片源暂不可用，请重试或刷新片库');
+        _fail(
+          token,
+          e.id.startsWith('hg-')
+              ? '首集试看暂不可用，请重试或返回详情前往红果官网'
+              : '在线片源暂不可用，请重试或刷新片库',
+        );
         return;
       }
       if (!_current(token)) return;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -43,6 +44,148 @@ Map<String, Object> _video() => {
 };
 
 void main() {
+  test('only accepts a series ID or canonical official detail link', () {
+    const id = '7714345386122431512';
+    expect(parseHongguoId(' $id '), id);
+    expect(parseHongguoId(' $_detail '), '123');
+    expect(hongguoDetailUri('123').toString(), _detail);
+    expect(parseHongguoId(hongguoDetailUri(id).toString()), id);
+    for (final bad in [
+      '',
+      '0',
+      '001',
+      '-1',
+      '123456789012345678901',
+      '12 3',
+      'http://hongguoduanju.com/detail?series_id=123',
+      'https://hongguoduanju.com.example.org/detail?series_id=123',
+      'https://hongguoduanju.com@example.org/detail?series_id=123',
+      '$_detail&series_id=456',
+      '$_detail#watch',
+      _first,
+    ]) {
+      expect(parseHongguoId(bad), isNull, reason: bad);
+      expect(() => hongguoDetailUri(bad), throwsFormatException);
+    }
+  });
+
+  test(
+    'eight ranks merge in order and only missing lists are retried',
+    () async {
+      final slugs = hongguoRanks.keys.toList();
+      expect(slugs, hasLength(8));
+      final calls = <String>[];
+      final first = Completer<void>();
+      var active = 0, maxActive = 0;
+      final source = HongguoSource(
+        fetch: (uri) async {
+          final slug = uri.pathSegments.last;
+          final index = slugs.indexOf(slug);
+          calls.add(slug);
+          active++;
+          if (active > maxActive) maxActive = active;
+          if (index == 0) await first.future;
+          await Future<void>.delayed(Duration.zero);
+          if (index == 7) first.complete();
+          active--;
+          if (index == 1 && calls.length <= 8) throw TimeoutException('late');
+          return _html({
+            '@type': 'ItemList',
+            'url': uri.toString(),
+            'itemListElement': [
+              if (index != 3) ...[
+                {'@type': 'ListItem', 'url': _detail, 'name': slug},
+                {'@type': 'ListItem', 'url': '$_detail$index', 'name': '同名'},
+              ],
+            ],
+          });
+        },
+      );
+      final result = await loadHongguoRanks(source);
+      expect(maxActive, 3);
+      expect(calls, slugs);
+      expect(result.failed, [slugs[1]]);
+      expect(result.bySlug[slugs[3]], isEmpty);
+      expect(result.cards.first.title, slugs.first);
+      expect(result.cards.map((c) => c.id), [
+        '123',
+        '1230',
+        '1232',
+        '1234',
+        '1235',
+        '1236',
+        '1237',
+      ]);
+      final fixed = await loadHongguoRanks(source, retry: result);
+      expect(calls, [...slugs, slugs[1]]);
+      expect(fixed.failed, isEmpty);
+      expect(fixed.cards.map((c) => c.id), [
+        '123',
+        '1230',
+        '1231',
+        '1232',
+        '1234',
+        '1235',
+        '1236',
+        '1237',
+      ]);
+      expect(result.failed, [slugs[1]]);
+    },
+  );
+
+  test('all ranks failing is distinct from an empty catalogue', () async {
+    final result = await loadHongguoRanks(
+      HongguoSource(fetch: (_) async => ''),
+    );
+    expect(result.cards, isEmpty);
+    expect(result.failed, hongguoRanks.keys.toList());
+  });
+
+  test(
+    'verified metadata survives missing, empty or invalid episode links',
+    () async {
+      for (final node in [
+        _series()..remove('episode'),
+        {..._series(), 'episode': []},
+        {
+          ..._series(),
+          'episode': [_entry(1, '$_base/player/456')],
+        },
+      ]) {
+        final source = HongguoSource(
+          fetch: (_) async => _html({
+            ...node,
+            'description': '故事梗概',
+            'image': 'https://p3-novel.byteimg.com/novel-pic/cover.image',
+          }),
+        );
+        await expectLater(
+          source.detail('123'),
+          throwsA(
+            isA<HongguoNoEpisodes>()
+                .having((e) => e.title, 'title', '示例')
+                .having(
+                  (e) => e.summary,
+                  'summary',
+                  '全剧 79 集 · 官网列出 0 集 · 故事梗概',
+                )
+                .having(
+                  (e) => e.posterUrl?.host,
+                  'poster',
+                  'p3-novel.byteimg.com',
+                ),
+          ),
+        );
+        await expectLater(source.detail('456'), throwsFormatException);
+      }
+      final later = HongguoSource(
+        fetch: (_) async =>
+            _html(_series()..remove('episode')) + _html(_series()),
+      );
+      expect((await later.detail('123')).episodes, hasLength(2));
+    },
+  );
+
   test(
     'rank retains order, deduplicates, filters foreign links and images',
     () async {
