@@ -15,6 +15,19 @@ extension _LoungeRemote on _LoungeState {
         entry.key: entry.value.map((d) => d.id).toList(),
     },
     'items': [
+      if (preview case final d?)
+        {
+          'id': d.id,
+          'title': d.title,
+          'summary': '红果官网公开试看',
+          'genre': d.genre,
+          'pinyin': d.pinyin,
+          'favorite': false,
+          'reserved': false,
+          'episodes': [
+            {'id': d.episodes.first.id, 'title': '首集试看'},
+          ],
+        },
       for (final d in catalog.items)
         {
           'id': d.id,
@@ -34,6 +47,11 @@ extension _LoungeRemote on _LoungeState {
     if (!mounted || generation != player.generation) return;
     switch (action) {
       case 'select':
+        final current = preview;
+        if (current != null && current.episodes.first.id == id) {
+          await watch(current, current.episodes.first, isPreview: true);
+          return;
+        }
         final d = catalog.items.firstWhere(
           (d) => d.episodes.any((e) => e.id == id),
         );

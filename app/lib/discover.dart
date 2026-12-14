@@ -18,17 +18,32 @@ Widget _photo(
   Drama d, {
   int width = 420,
   Alignment alignment = Alignment.center,
-}) => Image.asset(
-  'assets/posters/${d.id}.jpg',
-  fit: BoxFit.cover,
-  alignment: alignment,
-  cacheWidth: width,
-  excludeFromSemantics: true,
-  errorBuilder: (_, _, _) => const ColoredBox(
+}) {
+  const fallback = ColoredBox(
     color: panel,
     child: Center(child: Icon(Icons.movie_outlined)),
-  ),
-);
+  );
+  if (d.isOnline) {
+    final url = d.posterUrl;
+    if (url == null) return fallback;
+    return Image.network(
+      url.toString(),
+      fit: BoxFit.cover,
+      alignment: alignment,
+      cacheWidth: width,
+      excludeFromSemantics: true,
+      errorBuilder: (_, _, _) => fallback,
+    );
+  }
+  return Image.asset(
+    'assets/posters/${d.id}.jpg',
+    fit: BoxFit.cover,
+    alignment: alignment,
+    cacheWidth: width,
+    excludeFromSemantics: true,
+    errorBuilder: (_, _, _) => fallback,
+  );
+}
 
 BoxDecoration _glass(double r) => BoxDecoration(
   borderRadius: BorderRadius.circular(r),
@@ -565,6 +580,15 @@ extension _Discover on _LoungeState {
   }
 
   Widget browse() {
+    if (tab == _hongguoTab) {
+      return HongguoPanel(
+        key: hongguoPanel,
+        source: widget.hongguo,
+        onBack: () => navigate(0),
+        onPreview: (d, e) => unawaited(watch(d, e, isPreview: true)),
+      );
+    }
+    if (tab == _onlineTab) return onlinePanel();
     final genres = ['全部', ...catalog.items.map((d) => d.genre).toSet()];
     final features = [...catalog.items];
     final lantern = features.indexWhere((d) => d.id == 'lantern');
@@ -685,26 +709,58 @@ extension _Discover on _LoungeState {
                                   top: 19 * s,
                                   bottom: 11 * s,
                                 ),
-                                child: Text(
-                                  switch (tab) {
-                                    0 => '热门剧',
-                                    1 => '我的追剧',
-                                    3 => [
-                                      '下一季预告 · 离线示例',
-                                      '已上线剧目',
-                                      '已预约的剧',
-                                    ][calendarFilter],
-                                    5 => ranks[board],
-                                    7 => '我的收藏',
-                                    8 => '搜索结果',
-                                    _ => _tabs[tab],
-                                  },
-                                  style: TextStyle(
-                                    fontSize: 27 * s,
-                                    color: Colors.white,
-                                    height: 1.35,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      switch (tab) {
+                                        0 => '热门剧',
+                                        1 => '我的追剧',
+                                        3 => [
+                                          '下一季预告 · 离线示例',
+                                          '已上线剧目',
+                                          '已预约的剧',
+                                        ][calendarFilter],
+                                        5 => ranks[board],
+                                        7 => '我的收藏',
+                                        8 => '搜索结果',
+                                        _ => _tabs[tab],
+                                      },
+                                      style: TextStyle(
+                                        fontSize: 27 * s,
+                                        color: Colors.white,
+                                        height: 1.35,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    if (tab == 0) ...[
+                                      SizedBox(width: 20 * s),
+                                      SizedBox(
+                                        width: 142 * s,
+                                        height: 34 * s,
+                                        child: pill(
+                                          s,
+                                          '红果短剧',
+                                          () => navigate(_hongguoTab),
+                                          icon: Icons.live_tv,
+                                          large: true,
+                                          key: const ValueKey('hongguoOpen'),
+                                        ),
+                                      ),
+                                      SizedBox(width: 20 * s),
+                                      SizedBox(
+                                        width: 142 * s,
+                                        height: 34 * s,
+                                        child: pill(
+                                          s,
+                                          '在线片库',
+                                          openOnline,
+                                          icon: Icons.public,
+                                          large: true,
+                                          key: const ValueKey('onlineOpen'),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
                               if (tab == 9) ...[

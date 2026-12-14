@@ -26,9 +26,13 @@ extension _Screens on _LoungeState {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (icon != null) ...[Icon(icon, size: 18), const SizedBox(width: 6)],
-        Text(
-          label,
-          style: TextStyle(color: selected ? accent : null, fontSize: 16),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: selected ? accent : null, fontSize: 16),
+          ),
         ),
       ],
     ),
@@ -48,12 +52,24 @@ extension _Screens on _LoungeState {
           _EpisodeGrid(
             key: ValueKey(d.id),
             scale: s,
+            online: d.isOnline,
             count: d.episodes.length,
             initial: d.episodes.indexOf(next),
             header: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                link('返回片库', back, icon: Icons.arrow_back),
+                Wrap(
+                  spacing: 12,
+                  children: [
+                    link('返回片库', back, icon: Icons.arrow_back),
+                    if (d.isOnline)
+                      link(
+                        '来源与许可',
+                        () => showCredits(d),
+                        icon: Icons.info_outline,
+                      ),
+                  ],
+                ),
                 SizedBox(height: 18 * s),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -86,6 +102,13 @@ extension _Screens on _LoungeState {
                               fontSize: 17 * s,
                             ),
                           ),
+                          if (d.isOnline) ...[
+                            SizedBox(height: 8 * s),
+                            const Text(
+                              _attribution,
+                              style: TextStyle(color: Color(0xffffdcb5)),
+                            ),
+                          ],
                           SizedBox(height: 20 * s),
                           Text(
                             d.summary,
@@ -225,7 +248,7 @@ extension _Screens on _LoungeState {
     ),
   );
   Widget screen() {
-    final d = detail!;
+    final d = preview ?? detail!;
     final e = player.episode!;
     final togglePlay = player.playing ? player.pause : player.play;
     final show = controlsVisible || !player.playing;
@@ -261,7 +284,9 @@ extension _Screens on _LoungeState {
                     ),
                     alignment: Alignment.topLeft,
                     child: link(
-                      '${d.title}   /   ${e.title}',
+                      preview == null
+                          ? '${d.title}   /   ${e.title}'
+                          : '${d.title}   /   红果首集试看',
                       back,
                       icon: Icons.arrow_back,
                     ),
@@ -336,7 +361,9 @@ extension _Screens on _LoungeState {
                               ),
                               link(
                                 '下一集',
-                                e == d.episodes.last ? null : player.next,
+                                preview != null || e == d.episodes.last
+                                    ? null
+                                    : player.next,
                               ),
                               link('选集', back),
                               speedControl(),

@@ -8,11 +8,13 @@ class _EpisodeGrid extends StatefulWidget {
     required this.count,
     required this.initial,
     required this.scale,
+    this.online = false,
     required this.itemBuilder,
   });
   final Widget header;
   final int count, initial;
   final double scale;
+  final bool online;
   final Widget Function(int, FocusNode) itemBuilder;
   @override
   State<_EpisodeGrid> createState() => _EpisodeGridState();
@@ -114,9 +116,11 @@ class _EpisodeGridState extends State<_EpisodeGrid> {
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.only(top: 18 * s),
-                    child: const Text(
-                      '离线演示  ·  各剧共用三段原创风景样片',
-                      style: TextStyle(color: Colors.white54),
+                    child: Text(
+                      widget.online
+                          ? '在线短片  ·  Blender Open Movies  ·  CC BY'
+                          : '离线演示  ·  各剧共用三段原创风景样片',
+                      style: const TextStyle(color: Colors.white54),
                     ),
                   ),
                 ),

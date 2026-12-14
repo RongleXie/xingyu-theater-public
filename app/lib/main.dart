@@ -9,11 +9,14 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'catalog.dart';
-
+import 'hongguo.dart';
+import 'hongguo_panel.dart';
+import 'online.dart';
 import 'playback.dart';
 import 'remote.dart';
 part 'bootstrap.dart';
 part 'lounge_remote.dart';
+part 'online_panel.dart';
 part 'search_panel.dart';
 part 'screens.dart';
 part 'episode_grid.dart';
@@ -76,19 +79,32 @@ class Lounge extends StatefulWidget {
     required this.library,
     required this.html,
     this.player,
+    this.source = const BlenderSource(),
+    this.hongguo = const HongguoSource(),
   });
   final Catalog catalog;
   final Library library;
   final String html;
   final Playback? player;
+  final OnlineSource source;
+  final HongguoSource hongguo;
   @override
   State<Lounge> createState() => _LoungeState();
 }
 
 class _LoungeState extends State<Lounge> {
-  Catalog get catalog => widget.catalog;
+  late Catalog catalog = widget.catalog;
   Library get library => widget.library;
-  late final Playback player = widget.player ?? Playback(library, catalog);
+  late final Playback player =
+      widget.player ??
+      Playback(
+        library,
+        catalog,
+        source: widget.source,
+        hongguo: widget.hongguo,
+      );
+  final hongguoPanel = GlobalKey<HongguoPanelState>();
+  Drama? preview;
   late final RemoteServer remote = RemoteServer(
     snapshot: snapshot,
     command: command,
@@ -96,6 +112,7 @@ class _LoungeState extends State<Lounge> {
     posters: () async {
       final images = <String, String>{};
       for (final d in catalog.items) {
+        if (d.isOnline) continue;
         final bytes = await rootBundle.load('assets/posters/${d.id}.jpg');
         images[d.id] = base64Encode(
           bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
@@ -105,6 +122,9 @@ class _LoungeState extends State<Lounge> {
     },
   );
   final search = TextEditingController();
+  final onlineSearch = TextEditingController();
+  bool onlineLoading = false, onlineFailed = false;
+  int catalogRequest = 0;
   final scroll = ScrollController();
   int tab = 0, board = 0, feature = 1, category = 0;
   int columns = 6;
@@ -221,10 +241,11 @@ class _LoungeState extends State<Lounge> {
   Timer? tick;
   List<InternetAddress>? interfaces;
   String? pairingError;
-  Future<void> watch(Drama d, Episode e) async {
+  Future<void> watch(Drama d, Episode e, {bool isPreview = false}) async {
     if (!watching) detailFocus = FocusManager.instance.primaryFocus;
     setState(() {
-      detail = d;
+      preview = isPreview ? d : null;
+      detail = isPreview ? null : d;
       watching = true;
       showRemote = false;
     });
@@ -252,6 +273,11 @@ class _LoungeState extends State<Lounge> {
   void navigate(int i) {
     if (scroll.hasClients) scroll.jumpTo(0);
     setState(() {
+      if (tab == _onlineTab && i != _onlineTab) {
+        catalogRequest++;
+        onlineLoading = false;
+        onlineSearch.clear();
+      }
       tab = i;
       detail = null;
     });
@@ -266,7 +292,10 @@ class _LoungeState extends State<Lounge> {
     }
     if (watching) {
       hideTimer?.cancel();
-      setState(() => watching = false);
+      setState(() {
+        watching = false;
+        preview = null;
+      });
       unawaited(player.close());
       restore(detailFocus);
       return;
@@ -276,6 +305,7 @@ class _LoungeState extends State<Lounge> {
       restore(browseFocus);
       return;
     }
+    if (hongguoPanel.currentState?.goBack() ?? false) return;
     if (tab != 0) navigate(0);
   }
 
@@ -289,6 +319,7 @@ class _LoungeState extends State<Lounge> {
     library.dispose();
     scroll.dispose();
     search.dispose();
+    onlineSearch.dispose();
     super.dispose();
   }
 

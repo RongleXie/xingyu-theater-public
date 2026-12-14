@@ -29,11 +29,36 @@ String _id(Object? value) {
 
 @immutable
 class Episode {
-  const Episode._(this.id, this.title, this.asset);
+  const Episode._(
+    this.id,
+    this.title,
+    this.asset, [
+    this.remoteId,
+    this.originalTitle,
+    this.sourceUrl,
+  ]);
+
+  factory Episode.online({
+    required String id,
+    required String title,
+    required String remoteId,
+    String? originalTitle,
+    Uri? sourceUrl,
+  }) => Episode._(
+    _id(id),
+    _text(title),
+    '',
+    _text(remoteId),
+    _text(originalTitle ?? title),
+    sourceUrl,
+  );
 
   final String id;
   final String title;
   final String asset;
+  final String? remoteId;
+  final String? originalTitle;
+  final Uri? sourceUrl;
 
   factory Episode._parse(_Json data) {
     final asset = _text(data['asset']);
@@ -52,14 +77,40 @@ class Drama {
     this.summary,
     this.genre,
     this._pinyin,
-    List<Episode> episodes,
-  ) : episodes = List.unmodifiable(episodes);
+    List<Episode> episodes, [
+    this.posterUrl,
+  ]) : episodes = List.unmodifiable(episodes);
+
+  factory Drama.online({
+    required String id,
+    required String title,
+    required String summary,
+    required String genre,
+    required String pinyin,
+    required List<Episode> episodes,
+    Uri? posterUrl,
+  }) {
+    if (episodes.isEmpty || episodes.any((e) => e.remoteId == null)) {
+      throw const FormatException('在线合集需要在线剧集');
+    }
+    return Drama._(
+      _id(id),
+      _text(title),
+      _text(summary),
+      _text(genre),
+      _text(pinyin).toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
+      episodes,
+      posterUrl,
+    );
+  }
 
   final String id;
   final String title;
   final String summary;
   final String genre;
   final List<Episode> episodes;
+  final Uri? posterUrl;
+  bool get isOnline => episodes.first.remoteId != null;
   final String _pinyin;
 
   factory Drama._parse(_Json data) {
@@ -83,11 +134,20 @@ class Drama {
 
   String get pinyin => _pinyin;
   bool _matches(String query) =>
-      title.toLowerCase().contains(query) ||
-      genre.contains(query) ||
+      _normalize(title).contains(query) ||
+      _normalize(genre).contains(query) ||
+      (isOnline &&
+          episodes.any(
+            (e) =>
+                _normalize(e.title).contains(query) ||
+                _normalize(e.originalTitle!).contains(query),
+          )) ||
       _pinyin.replaceAll(' ', '').contains(query) ||
       _pinyin.split(' ').map((word) => word[0]).join().contains(query);
 }
+
+String _normalize(String s) =>
+    s.toLowerCase().replaceAll(RegExp(r"[\s'’]+"), '');
 
 @immutable
 class Catalog {
@@ -130,8 +190,30 @@ class Catalog {
     return Catalog._(byId, boards);
   }
 
+  /// Replace the previous online snapshot, retaining offline order and rankings.
+  Catalog mergeOnline(List<Drama> online) {
+    final shows = {
+      for (final d in items)
+        if (!d.isOnline) d.id: d,
+    };
+    final ids = {
+      for (final d in shows.values)
+        for (final e in d.episodes) e.id,
+    };
+    for (final d in online) {
+      if (!d.isOnline || shows.containsKey(d.id)) {
+        throw const FormatException('在线合集无效或标识重复');
+      }
+      for (final e in d.episodes) {
+        if (!ids.add(e.id)) throw const FormatException('剧集标识重复');
+      }
+      shows[d.id] = d;
+    }
+    return Catalog._(shows, boards);
+  }
+
   List<Drama> search(String q) {
-    final query = q.toLowerCase().replaceAll(RegExp(r"[\s'’]+"), '');
+    final query = _normalize(q);
     if (query.isEmpty) return items;
     return items.where((show) => show._matches(query)).toList(growable: false);
   }

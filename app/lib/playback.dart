@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
 import 'catalog.dart';
+import 'hongguo.dart';
+import 'online.dart';
 
 /// The native player boundary is also the injection point for deterministic tests.
 abstract interface class PlaybackBackend {
@@ -26,6 +28,11 @@ PlaybackBackend videoBackendForTesting(VideoPlayerController controller) =>
 
 class _VideoBackend implements PlaybackBackend {
   _VideoBackend(Episode episode) : _controller = _open(episode.asset);
+  _VideoBackend.network(Uri url)
+    : _controller = VideoPlayerController.networkUrl(
+        url,
+        videoPlayerOptions: _options,
+      );
   _VideoBackend.withController(this._controller);
 
   final VideoPlayerController _controller;
@@ -33,10 +40,10 @@ class _VideoBackend implements PlaybackBackend {
   // second call can succeed without actually retrying a failed native release.
   late final Future<void> _disposal = _controller.dispose();
 
+  // Playback owns app lifecycle pauses for both local and online media.
+  static final _options = VideoPlayerOptions(allowBackgroundPlayback: true);
+
   static VideoPlayerController _open(String asset) {
-    // Playback owns app lifecycle pauses. Prevent the plugin from independently
-    // resuming a clip after a phone or TV pause while the app was hidden.
-    final options = VideoPlayerOptions(allowBackgroundPlayback: true);
     if (Platform.isWindows) {
       // video_player_win is registered by Flutter's generated plugin registrant.
       final root = File(Platform.resolvedExecutable).parent.path;
@@ -45,9 +52,9 @@ class _VideoBackend implements PlaybackBackend {
         debugPrint('Native player input: $asset (${file.lengthSync()} bytes)');
         return true;
       }());
-      return VideoPlayerController.file(file, videoPlayerOptions: options);
+      return VideoPlayerController.file(file, videoPlayerOptions: _options);
     }
-    return VideoPlayerController.asset(asset, videoPlayerOptions: options);
+    return VideoPlayerController.asset(asset, videoPlayerOptions: _options);
   }
 
   @override
@@ -91,13 +98,25 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     this._library,
     this._catalog, {
     PlaybackBackend Function(Episode)? factory,
-  }) : _factory = factory ?? _VideoBackend.new {
+    OnlineSource? source,
+    HongguoSource? hongguo,
+    PlaybackBackend Function(Uri)? networkFactory,
+  }) : _factory = factory ?? _VideoBackend.new,
+       _source = source ?? const BlenderSource(),
+       _hongguo = hongguo ?? const HongguoSource(),
+       _networkFactory = networkFactory ?? _VideoBackend.network {
     WidgetsBinding.instance.addObserver(this);
   }
 
   final Library _library;
-  final Catalog _catalog;
+  Catalog _catalog;
+  final OnlineSource _source;
+  final HongguoSource _hongguo;
   final PlaybackBackend Function(Episode) _factory;
+  final PlaybackBackend Function(Uri) _networkFactory;
+
+  void updateCatalog(Catalog catalog) => _catalog = catalog;
+
   static const _deadline = Duration(seconds: 15);
   PlaybackBackend? _backend;
   Episode? _episode;
@@ -276,9 +295,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         });
   }
 
-  void _fail(int token) {
+  void _fail(int token, [String message = '片源无法播放，请重试或更换剧集']) {
     if (!_current(token) || _error != null) return;
-    _error = '片源无法播放，请重试或更换剧集';
+    _error = message;
     _loading = false;
     _autoplay = false;
     _release().ignore();
@@ -308,6 +327,24 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
           : '上一集未能释放，请稍后重试或重启应用';
       notifyListeners();
       return;
+    }
+    // Resolve afresh on every selection (including retry). A failed or stale
+    // lookup must never take over another window's progress or start a decoder.
+    Uri? url;
+    if (e.remoteId != null) {
+      try {
+        final resolving = e.id.startsWith('hg-')
+            ? _hongguo.resolve(e)
+            : _source.resolve(e);
+        url = await resolving.timeout(_deadline);
+      } on TimeoutException {
+        _fail(token, '获取播放地址超时，请检查网络后重试');
+        return;
+      } catch (_) {
+        _fail(token, '在线片源暂不可用，请重试或刷新片库');
+        return;
+      }
+      if (!_current(token)) return;
     }
     late ProgressSession session;
     try {
@@ -340,7 +377,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _sessionRevision = session.revision;
     if (_unsaved.isEmpty) _saveError = null;
     try {
-      final backend = _factory(e);
+      final backend = url == null ? _factory(e) : _networkFactory(url);
       _backend = backend;
       backend.addListener(_onEvent);
       await backend.initialize().timeout(_deadline);

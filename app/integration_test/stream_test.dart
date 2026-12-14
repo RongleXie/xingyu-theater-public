@@ -1,0 +1,113 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:xingyu/catalog.dart';
+import 'package:xingyu/main.dart';
+
+// Deliberately separate from the offline suite. Both the catalog and the
+// native video backend must communicate with the production content source.
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('live collection, network seek, next and resume', (t) async {
+    final dir = await Directory.systemTemp.createTemp('xingyu-stream-');
+    final file = File.fromUri(dir.uri.resolve('library.json'));
+    final persisted = Library(file);
+    addTearDown(() async {
+      try {
+        await persisted.load();
+      } finally {
+        persisted.dispose();
+        if (await dir.exists()) await dir.delete(recursive: true);
+      }
+    });
+
+    Future<void> waitFor(Finder target) async {
+      for (var i = 0; i < 220 && target.evaluate().isEmpty; i++) {
+        await t.pump(const Duration(milliseconds: 200));
+      }
+      expect(
+        target,
+        findsWidgets,
+        reason: t
+            .widgetList<Text>(find.byType(Text))
+            .map((w) => w.data)
+            .join(' / '),
+      );
+    }
+
+    Future<void> tap(Finder target) async {
+      await waitFor(target);
+      await t.ensureVisible(target.first);
+      await t.pump();
+      await t.tap(target.first);
+      await t.pump();
+    }
+
+    const first = 'blender-23f3ef79-15dc-44c5-aa45-cf92e78a4509';
+    const second = 'blender-7b2eff2a-35f2-4403-9d88-d0dd6e4b5ba1';
+    final ticking = find.textContaining(RegExp(r'^0:0[1-4]$'));
+    final advanced = find.textContaining(RegExp(r'^0:(0[6-9]|1[0-2])$'));
+    await t.pumpWidget(Theater(libraryFile: file));
+    await tap(find.byKey(const ValueKey('onlineOpen')));
+    await tap(find.byKey(const ValueKey('blender-friends')));
+    await waitFor(find.byKey(const ValueKey(second)));
+    await tap(find.byKey(const ValueKey(first)));
+    await waitFor(ticking);
+    await tap(find.text('暂停'));
+    await waitFor(find.text('播放'));
+    await tap(find.text('进 5 秒'));
+    await waitFor(advanced);
+    debugPrint('Live: Caminandes 3 advanced, paused and sought');
+    await tap(find.text('下一集'));
+    await waitFor(find.textContaining('The Daily Dweebs'));
+    await waitFor(ticking);
+    await tap(find.text('暂停'));
+    await waitFor(find.text('播放'));
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    await waitFor(find.byKey(const ValueKey(first)));
+    await persisted.load();
+    expect(persisted.progress[first], inInclusiveRange(6, 12));
+    expect(persisted.progress[second], greaterThan(0));
+    await tap(find.byKey(const ValueKey(first)));
+    await waitFor(find.text('暂停'));
+    await waitFor(advanced);
+    await tap(find.text('暂停'));
+    await waitFor(find.text('播放'));
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    await waitFor(find.byKey(const ValueKey(first)));
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    await tap(find.text('返回发现'));
+    await tap(find.byKey(const ValueKey('hongguoOpen')));
+    await tap(find.byKey(const ValueKey('hgCard-0')));
+    await tap(find.byKey(const ValueKey('hgPreview')));
+    await waitFor(find.textContaining('红果首集试看'));
+    await waitFor(ticking);
+    await tap(find.text('暂停'));
+    await waitFor(find.text('播放'));
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    await waitFor(find.byKey(const ValueKey('hgPreview')));
+    await t.pumpWidget(const SizedBox.shrink());
+    await persisted.load();
+    expect(
+      persisted.progress.entries.any(
+        (e) => e.key.startsWith('hg-') && e.value > 0,
+      ),
+      isTrue,
+    );
+    debugPrint(
+      'Live: Hongguo official preview advanced and returned to details',
+    );
+    expect(persisted.progress[first], greaterThanOrEqualTo(6));
+    expect(await file.readAsString(), isNot(contains('https://')));
+    debugPrint(
+      'Live: two native streams and resume verified ${persisted.progress}',
+    );
+  });
+}

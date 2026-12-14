@@ -1,0 +1,237 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'catalog.dart';
+
+class HongguoCard {
+  const HongguoCard({required this.id, required this.title, this.posterUrl});
+  final String id;
+  final String title;
+  final Uri? posterUrl;
+}
+
+typedef _Json = Map<String, dynamic>;
+
+/// Read only structured data published on Hongguo's public pages.
+class HongguoSource {
+  const HongguoSource({Future<String> Function(Uri)? fetch})
+    : _fetch = fetch ?? _get;
+  final Future<String> Function(Uri) _fetch;
+  static const _origin = 'https://hongguoduanju.com';
+  static const _slugs = {
+    'hot-real-drama',
+    'hot-drama',
+    'hot-ai-drama',
+    'hot-comic-drama',
+  };
+  static final _id = RegExp(r'^[1-9][0-9]{0,19}$');
+  static final _detailUrl = RegExp(
+    r'^https://hongguoduanju\.com/detail\?series_id=([1-9][0-9]{0,19})$',
+  );
+  static final _link = RegExp(
+    r'^https://hongguoduanju\.com/player/([1-9][0-9]{0,19})/(v1_[a-zA-Z0-9_-]{1,128})$',
+  );
+  static final _script = RegExp(
+    r'''<script\b[^>]*\stype\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script\s*>''',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  static final _imageHost = RegExp(
+    r'^p[0-9]+-(?:novel\.byteimg\.com|reading-sign\.fqnovelpic\.com)$',
+  );
+
+  static Uri? _image(Object? value) {
+    if (value is! String) return null;
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasPort ||
+        !_imageHost.hasMatch(uri.host) ||
+        !uri.path.startsWith('/novel-pic/')) {
+      return null;
+    }
+    return uri;
+  }
+
+  static Future<String> _get(Uri uri) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    Future<String> read() async {
+      final request = await client.getUrl(uri);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.acceptHeader, 'text/html');
+      final response = await request.close();
+      if (response.statusCode != HttpStatus.ok ||
+          response.headers.contentType?.mimeType != 'text/html') {
+        throw HttpException('红果页面不可用（HTTP ${response.statusCode}）');
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response) {
+        if (bytes.length + chunk.length > 2 * 1024 * 1024) {
+          throw const FormatException('红果页面过大');
+        }
+        bytes.add(chunk);
+      }
+      return utf8.decode(bytes.takeBytes());
+    }
+
+    try {
+      return await read().timeout(const Duration(seconds: 12));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Iterable<_Json> _nodes(String html) sync* {
+    for (final tag in _script.allMatches(html)) {
+      try {
+        final data = jsonDecode(tag[1]!);
+        if (data is! _Json) continue;
+        final graph = data['@graph'];
+        if (graph is List) {
+          yield* graph.whereType<_Json>();
+        } else {
+          yield data;
+        }
+      } on FormatException {
+        continue;
+      }
+    }
+  }
+
+  Future<List<HongguoCard>> rank(String slug) async {
+    if (!_slugs.contains(slug)) throw const FormatException('无效的红果榜单');
+    final address = '$_origin/rank/$slug';
+    for (final node in _nodes(await _fetch(Uri.parse(address)))) {
+      final entries = node['itemListElement'];
+      if (node['@type'] != 'ItemList' ||
+          node['url'] != address ||
+          entries is! List) {
+        continue;
+      }
+      final seen = <String>{};
+      final cards = <HongguoCard>[];
+      for (final item in entries) {
+        if (item case {
+          '@type': 'ListItem',
+          'name': String title,
+          'url': String url,
+        }) {
+          final id = _detailUrl.firstMatch(url)?[1];
+          if (id == null || title.trim().isEmpty || !seen.add(id)) continue;
+          cards.add(
+            HongguoCard(
+              id: id,
+              title: title.trim(),
+              posterUrl: _image(item['image']),
+            ),
+          );
+        }
+      }
+      if (entries.isNotEmpty && cards.isEmpty) break;
+      return List.unmodifiable(cards);
+    }
+    throw const FormatException('无法读取红果榜单');
+  }
+
+  Future<Drama> detail(String seriesId) async {
+    if (!_id.hasMatch(seriesId)) throw const FormatException('无效的红果剧目');
+    final address = '$_origin/detail?series_id=$seriesId';
+    for (final node in _nodes(await _fetch(Uri.parse(address)))) {
+      if (node['url'] != address ||
+          !const {'TVSeries', 'TVSeason'}.contains(node['@type'])) {
+        continue;
+      }
+      final title = node['name'], items = node['episode'];
+      if (title is! String || title.trim().isEmpty || items is! List) continue;
+      final total = int.tryParse('${node['numberOfEpisodes']}');
+      final entries = <int, Episode>{};
+      final seen = <String>{};
+      for (final item in items) {
+        if (item case {
+          '@type': 'TVEpisode',
+          'episodeNumber': int n,
+          'url': String url,
+          'name': String name,
+        }) {
+          if (n < 1 ||
+              (total != null && n > total) ||
+              entries.containsKey(n) ||
+              name.trim().isEmpty) {
+            continue;
+          }
+          if (n == 1
+              ? url != '$_origin/player/$seriesId'
+              : _link.firstMatch(url)?[1] != seriesId) {
+            continue;
+          }
+          if (!seen.add(url)) continue;
+          entries[n] = Episode.online(
+            id: 'hg-$seriesId-$n',
+            title: '第$n集',
+            remoteId: seriesId,
+            originalTitle: name,
+            sourceUrl: Uri.parse(url),
+          );
+        }
+      }
+      if (entries.isEmpty) break;
+      final numbers = entries.keys.toList()..sort();
+      final description = node['description'], genres = node['genre'];
+      final genre = genres is List
+          ? genres
+                .whereType<String>()
+                .where((g) => g.trim().isNotEmpty)
+                .firstOrNull
+          : null;
+      return Drama.online(
+        id: 'hg-$seriesId',
+        title: title,
+        genre: genre ?? '红果短剧',
+        pinyin: 'hong guo',
+        posterUrl: _image(node['image']),
+        summary: [
+          if (total != null) '全剧 $total 集',
+          '官网列出 ${entries.length} 集',
+          if (description is String && description.trim().isNotEmpty)
+            description.trim(),
+        ].join(' · '),
+        episodes: [for (final number in numbers) entries[number]!],
+      );
+    }
+    throw const FormatException('红果暂无可用分集');
+  }
+
+  Future<Uri> resolve(Episode episode) async {
+    final id = episode.remoteId;
+    if (id == null ||
+        !_id.hasMatch(id) ||
+        episode.id != 'hg-$id-1' ||
+        episode.sourceUrl?.toString() != '$_origin/player/$id') {
+      throw const FormatException('请前往红果官网观看此集');
+    }
+    for (final node in _nodes(await _fetch(episode.sourceUrl!))) {
+      if (node case {
+        '@type': 'VideoObject',
+        'url': String url,
+        'name': String name,
+        'contentUrl': String content,
+        'about': {'@type': 'TVEpisode', '@id': String about},
+      }) {
+        final match = _link.firstMatch(url);
+        if (match == null ||
+            match[1] != id ||
+            about != '$url#episode' ||
+            name != episode.originalTitle ||
+            !name.endsWith('第1集')) {
+          continue;
+        }
+        if (content == '$_origin/video/public/${match[2]}/360p.mp4') {
+          return Uri.parse(content);
+        }
+      }
+    }
+    throw const FormatException('红果未提供首集公开试看地址');
+  }
+}

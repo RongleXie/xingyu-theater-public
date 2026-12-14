@@ -118,7 +118,9 @@ class RemoteServer {
     final response = request.response;
     _active++;
     try {
-      response.deadline = const Duration(seconds: 12);
+      response.deadline = request.uri.path == '/v1/command'
+          ? const Duration(seconds: 55)
+          : const Duration(seconds: 12);
       response.headers
         ..set('Cache-Control', 'no-store')
         ..set('Referrer-Policy', 'no-referrer')

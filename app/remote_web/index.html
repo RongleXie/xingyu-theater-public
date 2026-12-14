@@ -55,7 +55,7 @@ async function send(route, body = {}) {
   const headers = {'Content-Type': 'application/json'};
   if (session) headers.Authorization = 'Bearer ' + session;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 9500);
+  const timeout = setTimeout(() => controller.abort(), route==='command'?58000:9500);
   try {
     const res = await fetch('/v1/' + route, {method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal});
     const data = await res.json();
@@ -154,7 +154,7 @@ function library(items){
   for(const [i,show] of list.entries()){
     const details=create('details','');details.dataset.id=show.id;
     const py=(show.pinyin||'').split(' ');
-    details.dataset.match=[show.title,show.genre,show.summary,py.join(''),py.map(s=>s[0]).join('')].join(' ').toLowerCase();
+    details.dataset.match=[show.title,show.genre,show.summary,py.join(''),py.map(s=>s[0]).join(''),...show.episodes.map(e=>e.title)].join(' ').toLowerCase().replace(/s/g,'');
     details.open=expanded.has(show.id);
     const summary=create('summary','');const info=create('div','');
     const labels=[show.genre,show.episodes.length+' 集',show.favorite&&'已收藏',show.reserved&&'已预约'];

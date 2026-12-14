@@ -6,8 +6,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
 
 import 'package:xingyu/catalog.dart';
+import 'package:xingyu/online.dart';
 import 'package:xingyu/playback.dart';
 import 'package:xingyu/main.dart';
+
+class _Source implements OnlineSource {
+  _Source(this.lookup);
+  final Future<Uri> Function(Episode) lookup;
+  @override
+  Future<Uri> resolve(Episode episode) => lookup(episode);
+  @override
+  Future<List<Drama>> load() => throw UnimplementedError();
+}
 
 class _Player extends ValueNotifier<VideoPlayerValue>
     implements PlaybackBackend {
@@ -109,11 +119,10 @@ void main() {
   late Directory directory;
   late List<Episode> episodes;
   late List<_Player> queue;
+  late Catalog catalog;
 
   setUp(() {
-    final catalog = Catalog.parse(
-      File('assets/catalog.json').readAsStringSync(),
-    );
+    catalog = Catalog.parse(File('assets/catalog.json').readAsStringSync());
     episodes = catalog.items.first.episodes;
     queue = [_Player(), _Player(), _Player()];
     directory = Directory.systemTemp.createTempSync('xingyu-playback-');
@@ -126,6 +135,147 @@ void main() {
     playback.dispose();
     library.dispose();
     await directory.delete(recursive: true);
+  });
+
+  group('network playback', () {
+    final first = Episode.online(id: 'online-1', title: 'One', remoteId: 'one');
+    final second = Episode.online(
+      id: 'online-2',
+      title: 'Two',
+      remoteId: 'two',
+    );
+    final collection = Drama.online(
+      id: 'online',
+      title: '合集',
+      summary: '在线短片',
+      genre: '短片',
+      pinyin: 'he ji',
+      episodes: [first, second],
+    );
+    final file = Uri.https('example.org', '/one.mp4');
+    final nextFile = Uri.https('example.org', '/two.mp4');
+    late List<Uri> opened;
+
+    void useSource(Future<Uri> Function(Episode) lookup) {
+      playback.dispose();
+      opened = [];
+      playback = Playback(
+        library,
+        catalog,
+        factory: (_) => queue.removeAt(0),
+        source: _Source(lookup),
+        networkFactory: (url) {
+          opened.add(url);
+          return queue.removeAt(0);
+        },
+      );
+      playback.updateCatalog(catalog.mergeOnline([collection]));
+    }
+
+    test(
+      'resolved URLs follow the active catalog and persist by episode ID',
+      () async {
+        useSource((e) async => e.id == first.id ? file : nextFile);
+        final old = queue.first;
+        await playback.select(first);
+        await playback.seek(8);
+        await playback.next();
+        expect(old.closed, isTrue);
+        expect(playback.episode, second);
+        expect(playback.position, 0);
+        await playback.select(first);
+        expect(playback.position, 8);
+        expect(opened, [file, nextFile, file]);
+        expect(
+          await File('${directory.path}/library.json').readAsString(),
+          isNot(contains(file.host)),
+        );
+      },
+    );
+
+    test(
+      'retry resolves again after lookup and native decoder failures',
+      () async {
+        var calls = 0;
+        useSource((e) async {
+          if (++calls == 1) throw const SocketException('offline');
+          return calls == 2 ? file : nextFile;
+        });
+        await library.saveProgress(first.id, 9);
+        await playback.select(first);
+        expect(playback.phase, 'failed');
+        expect(opened, isEmpty);
+        expect(library.progress[first.id], 9);
+        final old = queue.first;
+        await playback.play();
+        expect(playback.position, 9);
+        old.value = VideoPlayerValue.erroneous('stream no longer available');
+        expect(playback.phase, 'failed');
+        await playback.play();
+        expect(old.closed, isTrue);
+        expect(opened, [file, nextFile]);
+        expect(playback.phase, 'playing');
+        expect(playback.position, 9);
+      },
+    );
+
+    test(
+      'a late address cannot replace a subsequent offline selection',
+      () async {
+        final pending = Completer<Uri>();
+        final started = Completer<void>();
+        useSource((e) {
+          started.complete();
+          return pending.future;
+        });
+        final selecting = playback.select(first);
+        await started.future;
+        expect(playback.phase, 'loading');
+        await playback.select(episodes.first);
+        pending.complete(file);
+        await selecting;
+        expect(opened, isEmpty);
+        expect(playback.episode, episodes.first);
+        expect(playback.phase, 'playing');
+      },
+    );
+
+    test(
+      'closing during lookup preserves the other window’s session',
+      () async {
+        final pending = Completer<Uri>();
+        final started = Completer<void>();
+        useSource((e) {
+          started.complete();
+          return pending.future;
+        });
+        final owner = await library.beginProgressSession(first.id);
+        final selecting = playback.select(first);
+        await started.future;
+        await playback.close();
+        pending.complete(file);
+        await selecting;
+        expect(opened, isEmpty);
+        expect(playback.phase, 'idle');
+        expect(
+          await library.saveProgressForSession(first.id, 5, owner.revision),
+          isTrue,
+        );
+      },
+    );
+
+    test('lookup timeout fails closed and ignores a late URL', () async {
+      final pending = Completer<Uri>();
+      useSource((e) => pending.future);
+      final selecting = playback.select(first);
+      expect(playback.loading, isTrue);
+      await selecting.timeout(const Duration(seconds: 22));
+      expect(playback.error, contains('超时'));
+      pending.complete(file);
+      await Future<void>.delayed(Duration.zero);
+      expect(opened, isEmpty);
+      expect(playback.phase, 'failed');
+    });
   });
 
   test(

@@ -1,6 +1,11 @@
 name: Build theater
 on:
   workflow_dispatch:
+    inputs:
+      live:
+        description: Test Blender and Hongguo catalogs and native HTTPS playback on Windows
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['app/**', '.github/workflows/build.yml']
@@ -106,3 +111,13 @@ jobs:
           if (Test-Path $env:XINGYU_PLAYER_LOG) { Get-Content $env:XINGYU_PLAYER_LOG }
           Select-String -Path $log -Pattern 'Native player|Native playback|Invalid native|OpenURL|\[video_player_win\]|tests passed' | ForEach-Object { $_.Line }
           if ($result) { Get-Content $log -Tail 100; exit $result }
+      - name: Exercise live catalog and HTTPS playback
+        if: runner.os == 'Windows' && (inputs.live || contains(github.event.head_commit.message, '[live]'))
+        timeout-minutes: 8
+        run: |
+          $env:XINGYU_TEST_NO_DISPLAY = '1'
+          $env:XINGYU_PLAYER_LOG = "$env:RUNNER_TEMP/native-stream.log"
+          flutter test --no-pub -d windows integration_test/stream_test.dart --reporter expanded
+          $result = $LASTEXITCODE
+          if (Test-Path $env:XINGYU_PLAYER_LOG) { Get-Content $env:XINGYU_PLAYER_LOG }
+          exit $result

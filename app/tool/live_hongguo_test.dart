@@ -1,0 +1,45 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xingyu/hongguo.dart';
+
+// Opt in explicitly. No cookie, account or disk storage is used.
+void main() {
+  test('Hongguo public ranks, listed episodes and MP4 preview', () async {
+    const source = HongguoSource();
+    final cards = await source.rank('hot-real-drama');
+    expect(cards, isNotEmpty);
+    debugPrint('hot-real-drama · ${cards.length}');
+    for (final slug in ['hot-drama', 'hot-ai-drama', 'hot-comic-drama']) {
+      final list = await source.rank(slug);
+      expect(list, isNotEmpty);
+      debugPrint('$slug · ${list.length}');
+    }
+    final drama = await source.detail(cards.first.id);
+    expect(drama.title, cards.first.title);
+    final url = await source.resolve(drama.episodes.first);
+    expect(url.host, 'hongguoduanju.com');
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    addTearDown(() => client.close(force: true));
+    final request = await client.getUrl(url);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-4095');
+    final response = await request.close().timeout(const Duration(seconds: 20));
+    expect(response.statusCode, HttpStatus.partialContent);
+    final range = response.headers.value(HttpHeaders.contentRangeHeader);
+    expect(range, startsWith('bytes 0-4095/'));
+    expect(response.headers.contentType?.mimeType, 'video/mp4');
+    final bytes = <int>[];
+    await for (final chunk in response.timeout(const Duration(seconds: 10))) {
+      expect(bytes.length + chunk.length, lessThanOrEqualTo(4096));
+      bytes.addAll(chunk);
+    }
+    expect(bytes, hasLength(4096));
+    expect(String.fromCharCodes(bytes, 4, 8), 'ftyp');
+    debugPrint(
+      '${drama.title} · ${drama.episodes.length} listed · first preview HTTP 206 · $range',
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+}
