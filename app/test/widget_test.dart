@@ -7,10 +7,19 @@ import 'package:xingyu/main.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/playback.dart';
 
+// Real file I/O is covered in playback_test outside the widget fake clock.
+class _WidgetLibrary extends Library {
+  _WidgetLibrary() : super(File('unused.json'));
+  int revision = 0;
+  @override
+  Future<ProgressSession> beginProgressSession(String episodeId) async =>
+      ProgressSession(revision: ++revision, seconds: 0);
+}
+
 void main() {
   final catalog = Catalog.parse(File('assets/catalog.json').readAsStringSync());
   Future<void> boot(WidgetTester t) async {
-    final library = Library(File('unused.json'));
+    final library = _WidgetLibrary();
     final player = Playback(
       library,
       catalog,
@@ -113,6 +122,21 @@ void main() {
       final banner = t.getRect(find.byKey(const ValueKey('spotlight')));
       expect(banner.left, closeTo(60.5 * scale, .1));
       expect(banner.top, closeTo(121 * scale, .1));
+      expect(banner.width, closeTo(1143 * scale, .1));
+      for (final (name, x) in [('play', 87.5), ('detail', 207.5)]) {
+        final button = find.byKey(ValueKey('spotlight-$name'));
+        final bounds = t.getRect(button);
+        expect(bounds.left, closeTo(x * scale, .1));
+        expect(bounds.top, closeTo(288 * scale, .1));
+        expect(bounds.width, closeTo(106 * scale, .1));
+        expect(bounds.height, closeTo(45 * scale, .1));
+        expect(
+          Focus.of(
+            t.element(find.descendant(of: button, matching: find.byType(Text))),
+          ).hasFocus,
+          name == 'detail',
+        );
+      }
       expect(banner.height, closeTo(246 * scale, .1));
       for (final (i, id) in [
         'tide',

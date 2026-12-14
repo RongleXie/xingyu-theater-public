@@ -12,7 +12,11 @@ import 'catalog.dart';
 
 import 'playback.dart';
 import 'remote.dart';
+part 'bootstrap.dart';
+part 'lounge_remote.dart';
+part 'search_panel.dart';
 part 'screens.dart';
+part 'episode_grid.dart';
 part 'discover.dart';
 part 'cover.dart';
 
@@ -62,81 +66,6 @@ class Theater extends StatelessWidget {
           ),
         ),
     home: home ?? _Bootstrap(libraryFile),
-  );
-}
-
-class _Bootstrap extends StatefulWidget {
-  const _Bootstrap(this.libraryFile);
-  final File? libraryFile;
-  @override
-  State<_Bootstrap> createState() => _BootstrapState();
-}
-
-class _BootstrapState extends State<_Bootstrap> {
-  String stage = '读取剧目';
-
-  Future<Directory> supportDirectory() async {
-    if (Platform.isWindows) {
-      final roaming = Platform.environment['APPDATA'];
-      if (roaming != null && roaming.isNotEmpty) {
-        return Directory.fromUri(
-          Directory(roaming).uri.resolve('studio.xingyu/星屿剧场/'),
-        );
-      }
-    }
-    return getApplicationSupportDirectory();
-  }
-
-  Future<(Catalog, Library, String)> load() async {
-    stage = '读取剧目';
-    final catalog = Catalog.parse(
-      await rootBundle.loadString('assets/catalog.json'),
-    );
-    stage = '读取遥控页面';
-    final page = await rootBundle.loadString('remote_web/index.html');
-    stage = '定位存储目录';
-    final dir = widget.libraryFile?.parent ?? await supportDirectory();
-    stage = '读取个人片库';
-    final file =
-        widget.libraryFile ?? File.fromUri(dir.uri.resolve('library.json'));
-    final library = Library(file);
-    try {
-      await library.load();
-    } on NewerLibraryVersion {
-      library.dispose();
-      rethrow;
-    } on FormatException {
-      await file.rename(
-        '${file.path}.invalid-${DateTime.now().millisecondsSinceEpoch}',
-      );
-    }
-    return (catalog, library, page);
-  }
-
-  late Future<(Catalog, Library, String)> init = load();
-  @override
-  Widget build(BuildContext context) => FutureBuilder(
-    future: init,
-    builder: (context, s) {
-      if (s.hasData) {
-        final (c, l, h) = s.requireData;
-        return Lounge(catalog: c, library: l, html: h);
-      }
-      return Scaffold(
-        body: Center(
-          child: s.hasError
-              ? FilledButton(
-                  onPressed: () => setState(() => init = load()),
-                  child: Text(
-                    s.error is NewerLibraryVersion
-                        ? '片库版本较新，请升级应用后再试'
-                        : '$stage失败，点击重试',
-                  ),
-                )
-              : const CircularProgressIndicator(),
-        ),
-      );
-    },
   );
 }
 
@@ -292,52 +221,6 @@ class _LoungeState extends State<Lounge> {
   Timer? tick;
   List<InternetAddress>? interfaces;
   String? pairingError;
-  bool get connected => remote.paired || remote.acceptingPair;
-  Map<String, dynamic> snapshot() => {
-    'generation': player.generation,
-    'episode': player.episode?.id,
-    'playing': player.playing,
-    'phase': player.phase,
-    'error': player.error,
-    'position': player.position,
-    'duration': player.duration,
-    'boards': {
-      for (final entry in catalog.boards.entries)
-        entry.key: entry.value.map((d) => d.id).toList(),
-    },
-    'items': [
-      for (final d in catalog.items)
-        {
-          'id': d.id,
-          'title': d.title,
-          'summary': d.summary,
-          'genre': d.genre,
-          'pinyin': d.pinyin,
-          'favorite': library.favorites.contains(d.id),
-          'reserved': library.reserved.contains(d.id),
-          'episodes': [
-            for (final e in d.episodes) {'id': e.id, 'title': e.title},
-          ],
-        },
-    ],
-  };
-  Future<void> command(String action, String? id, int generation) async {
-    if (!mounted || generation != player.generation) return;
-    switch (action) {
-      case 'select':
-        final d = catalog.items.firstWhere(
-          (d) => d.episodes.any((e) => e.id == id),
-        );
-        await watch(d, d.episodes.firstWhere((e) => e.id == id));
-      case 'next':
-        await player.next();
-      case 'play':
-        await player.play();
-      case 'pause':
-        await player.pause();
-    }
-  }
-
   Future<void> watch(Drama d, Episode e) async {
     if (!watching) detailFocus = FocusManager.instance.primaryFocus;
     setState(() {
@@ -348,26 +231,6 @@ class _LoungeState extends State<Lounge> {
     revealControls();
     await player.select(e);
     if (mounted && watching) revealControls();
-  }
-
-  Future<void> toggle(Drama d, bool? favorite) async {
-    try {
-      await (favorite == null
-          ? library.toggleFollowing(d.id)
-          : favorite
-          ? library.toggleFavorite(d.id)
-          : library.toggleReservation(d.id));
-    } on NewerLibraryVersion catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
-      }
-    } on FileSystemException {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('无法保存，请检查存储空间')));
-      }
-    }
   }
 
   void refresh(VoidCallback fn) => setState(fn);
@@ -386,68 +249,12 @@ class _LoungeState extends State<Lounge> {
     setState(() => detail = d);
   }
 
-  Future<void> disconnect() async {
-    tick?.cancel();
-    await remote.stop();
-    if (mounted) setState(() => pairingError = null);
-  }
-
   void navigate(int i) {
     if (scroll.hasClients) scroll.jumpTo(0);
     setState(() {
       tab = i;
       detail = null;
     });
-  }
-
-  Future<void> pairing() async {
-    if (!showRemote) remoteFocus = FocusManager.instance.primaryFocus;
-    setState(() {
-      showRemote = true;
-      interfaces = null;
-      pairingError = null;
-    });
-    try {
-      final list = await NetworkInterface.list(type: InternetAddressType.IPv4);
-      if (mounted) {
-        setState(
-          () => interfaces = list
-              .expand((i) => i.addresses)
-              .where((a) => !a.isLoopback && RemoteServer.isLocal(a))
-              .toList(),
-        );
-      }
-    } on SocketException {
-      if (mounted) setState(() => pairingError = '无法读取本机网络');
-    }
-  }
-
-  Future<void> bind(InternetAddress address) async {
-    try {
-      await remote.stop();
-      if (!mounted) return;
-      await remote.start(address);
-      if (!mounted) {
-        await remote.stop();
-        return;
-      }
-      tick?.cancel();
-      tick = Timer.periodic(const Duration(seconds: 1), (t) {
-        if (!mounted) {
-          t.cancel();
-          return;
-        }
-        if (!connected) {
-          t.cancel();
-          unawaited(remote.stop());
-          pairingError = '配对已结束，请重新开启';
-        }
-        if (showRemote || !connected) setState(() {});
-      });
-      setState(() => pairingError = null);
-    } on SocketException {
-      if (mounted) setState(() => pairingError = '当前网络不可用，请更换网络');
-    }
   }
 
   void back() {
@@ -553,9 +360,19 @@ class _LoungeState extends State<Lounge> {
                               color: const Color(0xff582d21),
                               borderRadius: BorderRadius.circular(14),
                               child: TextButton.icon(
-                                icon: const Icon(Icons.refresh),
-                                label: Text('$message · 重试保存'),
-                                onPressed: player.retrySaves,
+                                icon: Icon(
+                                  player.canRetrySave
+                                      ? Icons.refresh
+                                      : Icons.info_outline,
+                                ),
+                                label: Text(
+                                  player.canRetrySave
+                                      ? '$message · 重试保存'
+                                      : message,
+                                ),
+                                onPressed: player.canRetrySave
+                                    ? player.retrySaves
+                                    : null,
                               ),
                             );
                           },

@@ -143,7 +143,11 @@ extension _Discover on _LoungeState {
             minimumSize: Size.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             shape: const StadiumBorder(),
-            backgroundColor: active ? Colors.white : null,
+            backgroundColor: active
+                ? Colors.white
+                : large
+                ? const Color(0x14ffffff)
+                : null,
             foregroundColor: active
                 ? Colors.black
                 : large
@@ -308,12 +312,12 @@ extension _Discover on _LoungeState {
               children: [
                 if (d.id == 'lantern') ...[
                   Transform.scale(
-                    scale: 1.18,
+                    scale: 1.31,
                     alignment: Alignment.centerLeft,
                     child: _photo(
                       d,
                       width: 1440,
-                      alignment: const Alignment(0, -.70),
+                      alignment: const Alignment(0, -.68),
                     ),
                   ),
                   const DecoratedBox(
@@ -321,8 +325,8 @@ extension _Discover on _LoungeState {
                       gradient: LinearGradient(
                         colors: [
                           Color(0x24181410),
-                          Color(0x3b9f532a),
-                          Color(0x58f19e49),
+                          Color(0x40a65324),
+                          Color(0x60e58d47),
                         ],
                         stops: [0, .76, 1],
                       ),
@@ -335,7 +339,7 @@ extension _Discover on _LoungeState {
                     gradient: LinearGradient(
                       colors: [
                         Color(0xf01d1715),
-                        Color(0x701a0e0b),
+                        Color(0x851a0e0b),
                         Color(0x05130b06),
                       ],
                     ),
@@ -349,7 +353,7 @@ extension _Discover on _LoungeState {
                       colors: [
                         Colors.transparent,
                         Color(0x12000000),
-                        Color(0x91090504),
+                        Color(0xb1090504),
                       ],
                       stops: [0, .4, 1],
                     ),
@@ -390,7 +394,7 @@ extension _Discover on _LoungeState {
                     style: TextStyle(
                       fontSize: 15 * s,
                       height: 1.55,
-                      color: const Color(0xc8ffffff),
+                      color: const Color(0xc2ffffff),
                     ),
                   ),
                 ),
@@ -404,6 +408,7 @@ extension _Discover on _LoungeState {
                       s,
                       '播放',
                       () => watch(d, resumeEpisode(d)),
+                      key: const ValueKey('spotlight-play'),
                       icon: Icons.play_arrow_rounded,
                       large: true,
                     ),
@@ -421,6 +426,7 @@ extension _Discover on _LoungeState {
                       s,
                       '详情',
                       () => openDetail(d),
+                      key: const ValueKey('spotlight-detail'),
                       icon: Icons.info_outline_rounded,
                       large: true,
                       focus: true,
@@ -555,105 +561,6 @@ extension _Discover on _LoungeState {
           ],
         ),
       ),
-    );
-  }
-
-  Widget searchPanel(double s) {
-    void type(String key) {
-      final text = search.text;
-      final range = search.selection;
-      final end = range.isValid ? range.end : text.length;
-      var start = range.isValid ? range.start : text.length;
-      if (key == '退格' && start == end && start > 0) {
-        start -= text.substring(0, start).characters.last.length;
-      }
-      if (key != '退格' && text.length - (end - start) >= 100) {
-        return;
-      }
-      final insert = key == '退格' ? '' : key;
-      refresh(
-        () => search.value = TextEditingValue(
-          text: text.replaceRange(start, end, insert),
-          selection: TextSelection.collapsed(offset: start + insert.length),
-        ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TextField(
-          autofocus: true,
-          controller: search,
-          inputFormatters: [LengthLimitingTextInputFormatter(100)],
-          textInputAction: TextInputAction.search,
-          onSubmitted: (q) => unawaited(persist(library.remember(q))),
-          onChanged: (_) => refresh(() {}),
-          decoration: InputDecoration(
-            filled: true,
-            fillColor: Colors.black38,
-            border: const OutlineInputBorder(
-              borderRadius: BorderRadius.all(Radius.circular(32)),
-            ),
-            prefixIcon: const Icon(Icons.search),
-            hintText: '搜索剧名或拼音首字母',
-            suffixIcon: IconButton(
-              tooltip: '清空',
-              onPressed: () => refresh(search.clear),
-              icon: const Icon(Icons.clear),
-            ),
-          ),
-        ),
-        SizedBox(height: 14 * s),
-        Wrap(
-          spacing: 6 * s,
-          runSpacing: 6 * s,
-          children: [
-            for (final key in [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), '退格'])
-              SizedBox(
-                width: (1143 * s - 8 * 6 * s) / 9 - .01,
-                height: 42 * s,
-                child: pill(
-                  s,
-                  key,
-                  () => type(key),
-                  key: ValueKey('letter-$key'),
-                ),
-              ),
-          ],
-        ),
-        if (search.text.isEmpty && library.history.isNotEmpty)
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                '历史搜索   ',
-                style: TextStyle(fontSize: 18 * s, color: Colors.white70),
-              ),
-              for (final q in library.history)
-                link(q, () => refresh(() => search.text = q)),
-              link('清空历史', () => unawaited(persist(library.clearHistory()))),
-            ],
-          ),
-        if (search.text.isEmpty)
-          Padding(
-            padding: EdgeInsets.only(top: 12 * s),
-            child: Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  '热搜   ',
-                  style: TextStyle(fontSize: 18 * s, color: Colors.white70),
-                ),
-                for (final drama in catalog.boards.values.first.take(4))
-                  link(
-                    drama.title,
-                    () => refresh(() => search.text = drama.title),
-                  ),
-              ],
-            ),
-          ),
-      ],
     );
   }
 

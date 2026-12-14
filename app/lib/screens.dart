@@ -38,17 +38,19 @@ extension _Screens on _LoungeState {
     builder: (context, box) {
       final s = (box.maxWidth / 1264).clamp(.7, 1.6);
       final next = resumeEpisode(d);
+      final following = library.following.contains(d.id);
+      final favorite = library.favorites.contains(d.id);
+      final reserved = library.reserved.contains(d.id);
       return Stack(
         fit: StackFit.expand,
         children: [
           ambient(d),
-          SingleChildScrollView(
-            primary: false,
-            padding: EdgeInsets.symmetric(
-              horizontal: box.maxWidth * .048,
-              vertical: 22 * s,
-            ),
-            child: Column(
+          _EpisodeGrid(
+            key: ValueKey(d.id),
+            scale: s,
+            count: d.episodes.length,
+            initial: d.episodes.indexOf(next),
+            header: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 link('返回片库', back, icon: Icons.arrow_back),
@@ -99,30 +101,28 @@ extension _Screens on _LoungeState {
                             runSpacing: 6,
                             children: [
                               link(
-                                library.following.contains(d.id)
-                                    ? '已追剧'
-                                    : '加入追剧',
-                                () => toggle(d, null),
-                                icon: library.following.contains(d.id)
-                                    ? Icons.done
-                                    : Icons.add,
-                                selected: library.following.contains(d.id),
+                                following ? '已追剧' : '加入追剧',
+                                () => persist(
+                                  library.setFollowing(d.id, !following),
+                                ),
+                                icon: following ? Icons.done : Icons.add,
+                                selected: following,
                               ),
                               link(
-                                library.favorites.contains(d.id)
-                                    ? '已收藏'
-                                    : '收藏本剧',
-                                () => toggle(d, true),
+                                favorite ? '已收藏' : '收藏本剧',
+                                () => persist(
+                                  library.setFavorite(d.id, !favorite),
+                                ),
                                 icon: Icons.favorite_outline,
-                                selected: library.favorites.contains(d.id),
+                                selected: favorite,
                               ),
                               link(
-                                library.reserved.contains(d.id)
-                                    ? '已预约'
-                                    : '预约本剧',
-                                () => toggle(d, false),
+                                reserved ? '已预约' : '预约本剧',
+                                () => persist(
+                                  library.setReservation(d.id, !reserved),
+                                ),
                                 icon: Icons.notifications_none,
-                                selected: library.reserved.contains(d.id),
+                                selected: reserved,
                               ),
                             ],
                           ),
@@ -146,61 +146,50 @@ extension _Screens on _LoungeState {
                   ],
                 ),
                 SizedBox(height: 16 * s),
-                Wrap(
-                  spacing: 14 * s,
-                  runSpacing: 12,
+              ],
+            ),
+            itemBuilder: (i, node) {
+              final e = d.episodes[i];
+              return TextButton(
+                key: ValueKey(e.id),
+                focusNode: node,
+                onPressed: () => watch(d, e),
+                style: TextButton.styleFrom(
+                  backgroundColor: e == next
+                      ? const Color(0x384c4038)
+                      : Colors.white10,
+                  side: e == next
+                      ? const BorderSide(color: Colors.white38)
+                      : null,
+                  padding: EdgeInsets.zero,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (final (i, e) in d.episodes.indexed)
-                      SizedBox(
-                        width: (box.maxWidth * .904 - 28 * s) / 3,
-                        height: 78 * s,
-                        child: TextButton(
-                          key: ValueKey(e.id),
-                          autofocus: e == next,
-                          onPressed: () => watch(d, e),
-                          style: TextButton.styleFrom(
-                            backgroundColor: e == next
-                                ? const Color(0x384c4038)
-                                : Colors.white10,
-                            side: e == next
-                                ? const BorderSide(color: Colors.white38)
-                                : null,
-                            padding: EdgeInsets.zero,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '第 ${i + 1} 集   ${e.title}',
-                                style: TextStyle(
-                                  fontSize: 18 * s,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              if ((library.progress[e.id] ?? 0) > 0)
-                                Text(
-                                  '续播 ${_time(library.progress[e.id]!)}',
-                                  style: TextStyle(
-                                    fontSize: 14 * s,
-                                    color: Colors.white70,
-                                  ),
-                                ),
-                            ],
-                          ),
+                    Text(
+                      '第 ${i + 1} 集   ${e.title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 18 * s,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    if ((library.progress[e.id] ?? 0) > 0)
+                      Text(
+                        '续播 ${_time(library.progress[e.id]!)}',
+                        style: TextStyle(
+                          fontSize: 14 * s,
+                          color: Colors.white70,
                         ),
                       ),
                   ],
                 ),
-                SizedBox(height: 18 * s),
-                const Text(
-                  '离线演示  ·  各剧共用三段原创风景样片',
-                  style: TextStyle(color: Colors.white54),
-                ),
-              ],
-            ),
+              );
+            },
           ),
         ],
       );

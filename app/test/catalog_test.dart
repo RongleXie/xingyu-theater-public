@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -158,12 +159,140 @@ void main() {
       expect(library.progress, {'train-1': 8});
       expect(library.history, ['潮汐']);
     });
+
+    test('an active window refreshes the latest committed progress', () async {
+      final other = Library(file);
+      addTearDown(other.dispose);
+      await Future.wait([library.load(), other.load()]);
+      await library.saveProgress('tide-1', 12);
+      expect(other.progress, isEmpty);
+
+      await other.load();
+      expect(other.progress['tide-1'], 12);
+    });
+
+    test(
+      'older playback sessions cannot overwrite the current session',
+      () async {
+        final other = Library(file);
+        addTearDown(other.dispose);
+        await library.saveProgress('tide-1', 10);
+        await Future.wait([library.load(), other.load()]);
+        final sessions = await Future.wait([
+          library.beginProgressSession('tide-1'),
+          other.beginProgressSession('tide-1'),
+        ]);
+        final oldSession = sessions.first, currentSession = sessions.last;
+        expect(currentSession.seconds, 10);
+        expect(currentSession.revision, greaterThan(oldSession.revision));
+        expect(
+          await library.saveProgressForSession(
+            'tide-1',
+            99,
+            oldSession.revision,
+          ),
+          isFalse,
+        );
+        expect(library.progress['tide-1'], 10);
+        expect(
+          await other.saveProgressForSession(
+            'tide-1',
+            12,
+            currentSession.revision,
+          ),
+          isTrue,
+        );
+        final resumed = Library(file);
+        addTearDown(resumed.dispose);
+        await resumed.load();
+        expect(resumed.progress['tide-1'], 12);
+      },
+    );
+
+    test('explicit collection states are idempotent across windows', () async {
+      final other = Library(file);
+      addTearDown(other.dispose);
+      await Future.wait([library.load(), other.load()]);
+
+      await library.setFavorite('tide', true);
+      await other.setFavorite('tide', true);
+      await library.setFollowing('roof', true);
+      await other.setFollowing('roof', true);
+      await library.setReservation('radio', true);
+      await other.setReservation('radio', true);
+      await other.load();
+      expect(other.favorites, {'tide'});
+      expect(other.following, {'roof'});
+      expect(other.reserved, {'radio'});
+
+      await other.setFavorite('tide', false);
+      await other.setFollowing('roof', false);
+      await other.setReservation('radio', false);
+      expect(other.favorites, isEmpty);
+      expect(other.following, isEmpty);
+      expect(other.reserved, isEmpty);
+    });
+
+    test(
+      'read and write locking also serializes separate Dart isolates',
+      () async {
+        final path = file.path;
+        final writing = Isolate.run(() async {
+          final isolated = Library(File(path));
+          await isolated.load();
+          for (var seconds = 1; seconds <= 20; seconds++) {
+            await isolated.saveProgress('tide-1', seconds);
+          }
+          isolated.dispose();
+        });
+        final reading = Future.wait([
+          for (var i = 0; i < 20; i++) library.load(),
+          library.setFavorite('tide', true),
+        ]);
+        await Future.wait([writing, reading]);
+
+        final refreshed = Library(file);
+        addTearDown(refreshed.dispose);
+        await refreshed.load();
+        expect(refreshed.favorites, {'tide'});
+        expect(refreshed.progress['tide-1'], 20);
+        expect(jsonDecode(await file.readAsString())['version'], 2);
+      },
+      skip: !Platform.isWindows,
+    );
+
+    test(
+      'startup isolates damage once and preserves the next window’s write',
+      () async {
+        final other = Library(file);
+        addTearDown(other.dispose);
+        const damaged = '{"favorites":[';
+        await file.writeAsString(damaged);
+        await Future.wait([
+          library.loadOrQuarantine(),
+          other.setFavorite('tide', true),
+          library.loadOrQuarantine(),
+        ]);
+        expect(library.favorites, {'tide'});
+        expect(jsonDecode(await file.readAsString())['favorites'], ['tide']);
+        final backup = await directory
+            .list()
+            .where((item) => item.path.startsWith('${file.path}.invalid-'))
+            .single;
+        expect(await File(backup.path).readAsString(), damaged);
+      },
+    );
+
     test(
       'newer library blocks reading and saving without moving the file',
       () async {
-        const raw = '{"version":2,"favorites":["tide"]}';
+        const raw = '{"version":3,"favorites":["tide"]}';
         await file.writeAsString(raw);
         await expectLater(library.load(), throwsA(isA<NewerLibraryVersion>()));
+        await expectLater(
+          library.loadOrQuarantine(),
+          throwsA(isA<NewerLibraryVersion>()),
+        );
         await expectLater(
           library.toggleFavorite('radio'),
           throwsA(isA<NewerLibraryVersion>()),
@@ -171,6 +300,96 @@ void main() {
         expect(await file.readAsString(), raw);
       },
     );
+
+    test(
+      'version 1 data migrates losslessly on the first successful write',
+      () async {
+        final original = jsonEncode({
+          'version': 1,
+          'preferences': {
+            'columns': 4,
+            'gap': 12,
+            'backdrop': false,
+            'autoNext': true,
+          },
+          'history': ['潮汐', '长街'],
+          'following': ['roof'],
+          'favorites': ['tide'],
+          'reserved': ['radio'],
+          'progress': {'tide-1': 12, 'train-2': 7},
+        });
+        await file.writeAsString(original);
+        await library.load();
+
+        expect(await file.readAsString(), original);
+        expect(library.preferences.columns, 4);
+        expect(library.preferences.gap, 12);
+        expect(library.preferences.backdrop, isFalse);
+        expect(library.preferences.autoNext, isTrue);
+        expect(library.history, ['潮汐', '长街']);
+        expect(library.following, {'roof'});
+        expect(library.favorites, {'tide'});
+        expect(library.reserved, {'radio'});
+        expect(library.progress, {'tide-1': 12, 'train-2': 7});
+
+        await library.setFavorite('train', true);
+        final migrated = jsonDecode(await file.readAsString());
+        expect(migrated['version'], 2);
+        expect(migrated['preferences'], jsonDecode(original)['preferences']);
+        expect(migrated['history'], ['潮汐', '长街']);
+        expect(migrated['following'], ['roof']);
+        expect(migrated['favorites'], ['tide', 'train']);
+        expect(migrated['reserved'], ['radio']);
+        expect(migrated['progress'], {'tide-1': 12, 'train-2': 7});
+        expect(migrated['progressSessionSequence'], 0);
+        expect(migrated['progressSessionOwners'], isEmpty);
+      },
+    );
+
+    test('invalid session metadata is never overwritten', () async {
+      await library.beginProgressSession('tide-1');
+      final data =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      for (final invalid in [
+        {'progressSessionSequence': -1},
+        {'progressSessionSequence': '1'},
+        {
+          'progressSessionOwners': {'tide-1': 2},
+        },
+        {
+          'progressSessionOwners': {'bad id': 1},
+        },
+        {'version': 0},
+      ]) {
+        final raw = jsonEncode({...data, ...invalid});
+        await file.writeAsString(raw);
+        await expectLater(library.load(), throwsFormatException);
+        await expectLater(
+          library.beginProgressSession('tide-1'),
+          throwsFormatException,
+        );
+        expect(await file.readAsString(), raw);
+      }
+    });
+
+    test('failed migration leaves the version 1 source unchanged', () async {
+      const original =
+          '{"version":1,"favorites":[],"following":[],"reserved":[],"progress":{}}';
+      await file.writeAsString(original);
+      final blocker = Directory('${file.path}.tmp');
+      await blocker.create();
+
+      await expectLater(
+        library.setFavorite('tide', true),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await file.readAsString(), original);
+      expect(library.favorites, isEmpty);
+
+      await blocker.delete();
+      await library.setFavorite('tide', true);
+      expect(jsonDecode(await file.readAsString())['version'], 2);
+    });
     test(
       'migrates an unversioned file without reservations on next save',
       () async {
@@ -182,7 +401,7 @@ void main() {
         expect(library.progress['train-2'], 12);
         expect(library.reserved, isEmpty);
         await library.toggleReservation('radio');
-        expect(jsonDecode(await file.readAsString())['version'], 1);
+        expect(jsonDecode(await file.readAsString())['version'], 2);
       },
     );
 

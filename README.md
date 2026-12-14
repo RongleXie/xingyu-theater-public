@@ -57,4 +57,17 @@ flutter test -d DEVICE_ID integration_test/playback_test.dart
 
 ### 素材与代码入口
 
-app/lib/main.dart 协调界面、播放和遥控，screens.dart 实现界面，catalog.dart 处理片库和本地数据，playback.dart 接入原生播放器，remote.dart 与 remote_web/index.html 提供局域网控制。素材已包含在工程内。需要重新生成时，准备 Python、Pillow、NumPy、FFmpeg 及可用中文字体，将 XINGYU_FONT 指向字体文件，再执行 python tool/generate_media.py。
+app/lib/main.dart 管理页面和共享播放器，bootstrap.dart 加载资源和片库，lounge_remote.dart 负责遥控状态和命令，search_panel.dart 实现搜索，episode_grid.dart 按需构建选集，screens.dart 实现详情和播放界面，catalog.dart 处理片库和本地数据，playback.dart 接入原生播放器，remote.dart 与 remote_web/index.html 提供局域网控制。素材已包含在工程内。需要重新生成时，准备 Python、Pillow、NumPy、FFmpeg 及可用中文字体，将 XINGYU_FONT 指向字体文件，再执行 python tool/generate_media.py。
+
+
+### 多窗口与选集
+
+个人片库首次写入时升级到版本 2。升级前退出旧版窗口并备份 library.json。旧版 22588aa 会拒绝打开新版片库。多个窗口播放同一集时，最后打开的窗口负责保存进度，其他窗口重新打开该集即可接手续播。方向键移动选集，Home 和 End 定位首尾。手机遥控页面按展开的剧目加载选集。
+
+### 内测产物验收
+
+每个 CI 包的 release-manifest.json 记录源码提交、运行编号、依赖锁与文件 SHA-256。下载后核对提交和清单，Android 同一轮两个 APK 还须通过签名验证、证书一致性和版本码检查。Windows 应保留完整发布目录。构建会将打包后的离线目录、海报、媒体和网页与源码逐项比对。
+
+工程提供 Android 和 Windows 客户端，没有 HarmonyOS 原生工程或 HAP。使用鸿蒙手机的浏览器遥控与在鸿蒙设备上安装播放器是两项独立验收。前者需记录浏览器版本、设备型号、系统版本、同网拓扑、电视版本及配对、控制、重连和断开结果。后者先确认设备运行时和支持的包格式。没有这些实测记录时兼容性保持待验。
+
+内容继续使用随包演示片段。接入正式目录前应确认每项内容的播放授权、可用区域与期限、封面和字幕使用权，再用独立适配器映射稳定剧集 ID。接入验收覆盖授权到期、下架、断网、清晰度切换和续播。正式签名及分发另行管理。

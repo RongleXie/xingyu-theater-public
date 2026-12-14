@@ -58,6 +58,7 @@ jobs:
         run: |
           flutter build apk --release --target-platform android-arm,android-arm64 --split-per-abi
           bash tool/check_apks.sh
+          python3 tool/release_manifest.py android
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -65,13 +66,17 @@ jobs:
           path: |
             app/build/app/outputs/flutter-apk/*-release.apk
             app/build/app/outputs/flutter-apk/verification.txt
+            app/build/app/outputs/flutter-apk/release-manifest.json
           if-no-files-found: error
       - name: Build and inspect Windows x64 release
         if: runner.os == 'Windows'
         run: |
+          flutter test --no-pub test/catalog_test.dart --reporter expanded
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           flutter build windows --release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./tool/check_windows.ps1
+          python tool/release_manifest.py windows
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:

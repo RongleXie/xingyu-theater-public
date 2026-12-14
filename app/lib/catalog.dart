@@ -170,8 +170,64 @@ class NewerLibraryVersion extends FormatException {
   const NewerLibraryVersion() : super('片库版本较新，请升级应用后再试');
 }
 
-/// Queue local writers and lock a separate file across windows so replacing
-/// the JSON atomically cannot invalidate the lock.
+@immutable
+class ProgressSession {
+  const ProgressSession({required this.revision, required this.seconds});
+
+  final int revision;
+  final int seconds;
+}
+
+class _LibrarySnapshot {
+  _LibrarySnapshot({
+    required this.version,
+    required this.preferences,
+    required this.history,
+    required this.following,
+    required this.favorites,
+    required this.reserved,
+    required this.progress,
+    required this.progressSessionSequence,
+    required this.progressSessionOwners,
+  });
+
+  factory _LibrarySnapshot.empty() => _LibrarySnapshot(
+    version: 2,
+    preferences: const Preferences(),
+    history: [],
+    following: {},
+    favorites: {},
+    reserved: {},
+    progress: {},
+    progressSessionSequence: 0,
+    progressSessionOwners: {},
+  );
+
+  final int version;
+  Preferences preferences;
+  List<String> history;
+  Set<String> following;
+  Set<String> favorites;
+  Set<String> reserved;
+  Map<String, int> progress;
+  int progressSessionSequence;
+  Map<String, int> progressSessionOwners;
+
+  Map<String, Object?> toJson() => {
+    'version': 2,
+    'preferences': preferences.toJson(),
+    'history': history,
+    'following': following.toList(),
+    'favorites': favorites.toList(),
+    'reserved': reserved.toList(),
+    'progress': progress,
+    'progressSessionSequence': progressSessionSequence,
+    'progressSessionOwners': progressSessionOwners,
+  };
+}
+
+/// Queue operations by absolute path and lock a separate file across windows
+/// so replacing the JSON atomically cannot invalidate the lock.
 class Library extends ChangeNotifier {
   Library(this._file);
 
@@ -192,27 +248,41 @@ class Library extends ChangeNotifier {
   Set<String> get reserved => _reserved;
   Map<String, int> get progress => _progress;
 
-  Future<void> _enqueue(Future<void> Function() run) {
-    final key = _file.absolute.path;
+  String get _absolutePath => _file.absolute.path;
+
+  Future<T> _enqueue<T>(Future<T> Function() run) {
+    final key = _absolutePath;
     final next = (_queues[key] ?? Future<void>.value()).then((_) => run());
-    final tail = next.catchError((Object _) {});
+    final tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     _queues[key] = tail;
     return next.whenComplete(() {
       if (identical(_queues[key], tail)) _queues.remove(key);
     });
   }
 
-  Future<void> load() => _enqueue(_read);
-  Future<void> _read() async {
-    if (!await _file.exists()) return;
-    final data = _object(jsonDecode(await _file.readAsString()));
-    final legacy = !data.containsKey('version');
-    if (!legacy && data['version'] != 1) {
-      if (data['version'] is int && (data['version'] as int) > 1) {
-        throw const NewerLibraryVersion();
-      }
+  Future<T> _withFileLock<T>(Future<T> Function() action) async {
+    final file = File(_absolutePath);
+    await file.parent.create(recursive: true);
+    final lock = await File('$_absolutePath.lock').open(mode: FileMode.append);
+    try {
+      await lock.lock(FileLock.blockingExclusive);
+      return await action();
+    } finally {
+      await lock.close();
+    }
+  }
+
+  Future<_LibrarySnapshot> _readSnapshot() async {
+    final file = File(_absolutePath);
+    if (!await file.exists()) return _LibrarySnapshot.empty();
+    final data = _object(jsonDecode(await file.readAsString()));
+    final version = data.containsKey('version') ? data['version'] : 0;
+    if (version is! int) throw const FormatException('不支持的个人片库版本');
+    if (version > 2) throw const NewerLibraryVersion();
+    if (data.containsKey('version') && version < 1) {
       throw const FormatException('不支持的个人片库版本');
     }
+    final legacy = version == 0;
     final favorites = _list(data['favorites']).map(_id).toSet();
     final reserved = legacy && !data.containsKey('reserved')
         ? <String>{}
@@ -226,97 +296,149 @@ class Library extends ChangeNotifier {
       progress[_id(entry.key)] = seconds;
     }
     final following = _list(data['following'] ?? []).map(_id).toSet();
-    _preferences = Preferences.read(data['preferences']);
     final history = data['history'];
-    if (history is List) {
-      _history = List.unmodifiable(
-        history
-            .whereType<String>()
-            .where((q) => q.isNotEmpty && q.length <= 100)
-            .toSet()
-            .take(8),
-      );
+    final parsedHistory = history is List
+        ? history
+              .whereType<String>()
+              .where((query) => query.isNotEmpty && query.length <= 100)
+              .toSet()
+              .take(8)
+              .toList()
+        : <String>[];
+    var sequence = 0;
+    final owners = <String, int>{};
+    if (version == 2) {
+      final rawSequence = data['progressSessionSequence'];
+      if (rawSequence is! int || rawSequence < 0) {
+        throw const FormatException('播放会话序号无效');
+      }
+      sequence = rawSequence;
+      for (final entry in _object(data['progressSessionOwners']).entries) {
+        final id = _id(entry.key);
+        final owner = entry.value;
+        if (owner is! int || owner <= 0 || owner > sequence) {
+          throw const FormatException('播放会话归属无效');
+        }
+        owners[id] = owner;
+      }
     }
-    _publish(favorites, reserved, progress, following);
+    return _LibrarySnapshot(
+      version: version,
+      preferences: Preferences.read(data['preferences']),
+      history: parsedHistory,
+      following: following,
+      favorites: favorites,
+      reserved: reserved,
+      progress: progress,
+      progressSessionSequence: sequence,
+      progressSessionOwners: owners,
+    );
   }
 
-  void _publish(
-    Set<String> favorites,
-    Set<String> reserved,
-    Map<String, int> progress,
-    Set<String> following,
-  ) {
-    _following = Set.unmodifiable(following);
-    _favorites = Set.unmodifiable(favorites);
-    _reserved = Set.unmodifiable(reserved);
-    _progress = Map.unmodifiable(progress);
+  void _publishSnapshot(_LibrarySnapshot snapshot) {
+    _preferences = snapshot.preferences;
+    _history = List.unmodifiable(snapshot.history);
+    _following = Set.unmodifiable(snapshot.following);
+    _favorites = Set.unmodifiable(snapshot.favorites);
+    _reserved = Set.unmodifiable(snapshot.reserved);
+    _progress = Map.unmodifiable(snapshot.progress);
     if (!_disposed) notifyListeners();
   }
+
+  Future<void> _writeSnapshot(_LibrarySnapshot snapshot) async {
+    final temp = File('$_absolutePath.tmp');
+    await temp.writeAsString(jsonEncode(snapshot.toJson()), flush: true);
+    await temp.rename(_absolutePath);
+  }
+
+  Future<void> load() => _enqueue(
+    () => _withFileLock(() async => _publishSnapshot(await _readSnapshot())),
+  );
+
+  /// Only at startup, keep the same lock from diagnosis through quarantine.
+  /// A second window may otherwise replace the damaged file before the rename.
+  Future<void> loadOrQuarantine() => _enqueue(
+    () => _withFileLock(() async {
+      late final _LibrarySnapshot snapshot;
+      try {
+        snapshot = await _readSnapshot();
+      } on NewerLibraryVersion {
+        rethrow;
+      } on FormatException {
+        final base =
+            '$_absolutePath.invalid-${DateTime.now().microsecondsSinceEpoch}';
+        var backup = base;
+        var suffix = 0;
+        while (await FileSystemEntity.type(backup, followLinks: false) !=
+            FileSystemEntityType.notFound) {
+          backup = '$base-${++suffix}';
+        }
+        await File(_absolutePath).rename(backup);
+        snapshot = _LibrarySnapshot.empty();
+      }
+      _publishSnapshot(snapshot);
+    }),
+  );
 
   Future<void> _save({
     Preferences? preferences,
     String? query,
     String? follow,
+    bool? followSelected,
     String? favorite,
+    bool? favoriteSelected,
     String? reservation,
+    bool? reservationSelected,
     String? episode,
     int? seconds,
-  }) => _enqueue(() async {
-    await _file.parent.create(recursive: true);
-    final lock = await File('${_file.path}.lock').open(mode: FileMode.append);
-    final latest = Library(_file);
-    try {
-      await lock.lock(FileLock.blockingExclusive);
-      await latest._read();
-      final history = query == null
-          ? latest.history
-          : query.isEmpty
-          ? <String>[]
-          : [
-              query,
-              ...latest.history.where((q) => q != query),
-            ].take(8).toList();
-      final following = {...latest.following};
-      if (follow != null && !following.remove(follow)) following.add(follow);
-      final favorites = {...latest.favorites};
-      final reserved = {...latest.reserved};
-      final progress = {...latest.progress};
-      if (favorite != null && !favorites.remove(favorite)) {
-        favorites.add(favorite);
+  }) => _enqueue(
+    () => _withFileLock(() async {
+      final latest = await _readSnapshot();
+      var changed = latest.version < 2;
+      if (preferences != null) {
+        latest.preferences = preferences;
+        changed = true;
       }
-      if (reservation != null && !reserved.remove(reservation)) {
-        reserved.add(reservation);
+      if (query != null) {
+        latest.history = query.isEmpty
+            ? <String>[]
+            : [
+                query,
+                ...latest.history.where((item) => item != query),
+              ].take(8).toList();
+        changed = true;
       }
-      if (episode != null && seconds != null) {
-        if (progress.keys.lastOrNull == episode &&
-            progress[episode] == seconds) {
-          return;
-        }
-        progress.remove(episode);
-        progress[episode] = seconds;
+      changed =
+          _setMembership(latest.following, follow, followSelected) || changed;
+      changed =
+          _setMembership(latest.favorites, favorite, favoriteSelected) ||
+          changed;
+      changed =
+          _setMembership(latest.reserved, reservation, reservationSelected) ||
+          changed;
+      if (episode != null &&
+          seconds != null &&
+          (latest.progress.keys.lastOrNull != episode ||
+              latest.progress[episode] != seconds)) {
+        latest.progress.remove(episode);
+        latest.progress[episode] = seconds;
+        changed = true;
       }
-      final temp = File('${_file.path}.tmp');
-      await temp.writeAsString(
-        jsonEncode({
-          'version': 1,
-          'preferences': (preferences ?? latest.preferences).toJson(),
-          'history': history,
-          'following': following.toList(),
-          'favorites': favorites.toList(),
-          'reserved': reserved.toList(),
-          'progress': progress,
-        }),
-        flush: true,
-      );
-      await temp.rename(_file.path);
-      _history = List.unmodifiable(history);
-      _preferences = preferences ?? latest.preferences;
-      _publish(favorites, reserved, progress, following);
-    } finally {
-      latest.dispose();
-      await lock.close();
+      if (changed) {
+        await _writeSnapshot(latest);
+      }
+      _publishSnapshot(latest);
+    }),
+  );
+
+  static bool _setMembership(Set<String> values, String? id, bool? selected) {
+    if (id == null) return false;
+    if (selected == null) {
+      if (!values.remove(id)) values.add(id);
+      return true;
     }
-  });
+    return selected ? values.add(id) : values.remove(id);
+  }
 
   Future<void> savePreferences(Preferences value) => _save(preferences: value);
   Future<void> clearHistory() => _save(query: '');
@@ -329,10 +451,63 @@ class Library extends ChangeNotifier {
   Future<void> toggleFollowing(String id) => _save(follow: _id(id));
   Future<void> toggleFavorite(String id) => _save(favorite: _id(id));
   Future<void> toggleReservation(String id) => _save(reservation: _id(id));
+  Future<void> setFollowing(String id, bool selected) =>
+      _save(follow: _id(id), followSelected: selected);
+  Future<void> setFavorite(String id, bool selected) =>
+      _save(favorite: _id(id), favoriteSelected: selected);
+  Future<void> setReservation(String id, bool selected) =>
+      _save(reservation: _id(id), reservationSelected: selected);
 
   Future<void> saveProgress(String episodeId, int seconds) {
     if (seconds < 0) throw RangeError.value(seconds, 'seconds');
     return _save(episode: _id(episodeId), seconds: seconds);
+  }
+
+  Future<ProgressSession> beginProgressSession(String episodeId) {
+    final id = _id(episodeId);
+    return _enqueue(
+      () => _withFileLock(() async {
+        final latest = await _readSnapshot();
+        if (latest.progressSessionSequence == 0x7fffffffffffffff) {
+          throw StateError('播放会话序号已达上限');
+        }
+        latest.progressSessionSequence++;
+        latest.progressSessionOwners[id] = latest.progressSessionSequence;
+        await _writeSnapshot(latest);
+        _publishSnapshot(latest);
+        return ProgressSession(
+          revision: latest.progressSessionSequence,
+          seconds: latest.progress[id] ?? 0,
+        );
+      }),
+    );
+  }
+
+  Future<bool> saveProgressForSession(
+    String episodeId,
+    int seconds,
+    int revision,
+  ) {
+    if (seconds < 0) throw RangeError.value(seconds, 'seconds');
+    if (revision <= 0) throw RangeError.value(revision, 'revision');
+    final id = _id(episodeId);
+    return _enqueue(
+      () => _withFileLock(() async {
+        final latest = await _readSnapshot();
+        if (latest.progressSessionOwners[id] != revision) {
+          _publishSnapshot(latest);
+          return false;
+        }
+        if (latest.progress.keys.lastOrNull != id ||
+            latest.progress[id] != seconds) {
+          latest.progress.remove(id);
+          latest.progress[id] = seconds;
+          await _writeSnapshot(latest);
+        }
+        _publishSnapshot(latest);
+        return true;
+      }),
+    );
   }
 
   @override

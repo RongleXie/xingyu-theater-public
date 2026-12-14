@@ -20,10 +20,18 @@ abstract interface class PlaybackBackend {
   Future<void> dispose();
 }
 
+@visibleForTesting
+PlaybackBackend videoBackendForTesting(VideoPlayerController controller) =>
+    _VideoBackend.withController(controller);
+
 class _VideoBackend implements PlaybackBackend {
   _VideoBackend(Episode episode) : _controller = _open(episode.asset);
+  _VideoBackend.withController(this._controller);
 
   final VideoPlayerController _controller;
+  // video_player marks itself disposed before awaiting native teardown. A
+  // second call can succeed without actually retrying a failed native release.
+  late final Future<void> _disposal = _controller.dispose();
 
   static VideoPlayerController _open(String asset) {
     // Playback owns app lifecycle pauses. Prevent the plugin from independently
@@ -67,7 +75,14 @@ class _VideoBackend implements PlaybackBackend {
   @override
   Future<void> setSpeed(double speed) => _controller.setPlaybackSpeed(speed);
   @override
-  Future<void> dispose() => _controller.dispose();
+  Future<void> dispose() => _disposal;
+}
+
+class _PendingProgress {
+  const _PendingProgress(this.seconds, this.revision);
+
+  final int seconds;
+  final int revision;
 }
 
 /// The TV and its paired remote both operate this one playback session.
@@ -93,8 +108,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool _autoplay = false;
   String? _error;
   String? _saveError;
-  final _unsaved = <String, int>{};
-  Future<bool> _releasing = Future.value(true);
+  final _unsaved = <String, _PendingProgress>{};
+  int? _sessionRevision;
+  PlaybackBackend? _releaseFailed;
+  Future<bool>? _releasing;
   String get phase => _error != null
       ? 'failed'
       : _loading
@@ -134,6 +151,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool get loading => _loading;
   String? get error => _error;
   String? get saveError => _saveError;
+  bool get canRetrySave => _unsaved.isNotEmpty;
   int get generation => _generation;
   int get position => _backend?.value.position.inSeconds ?? 0;
   int get duration => _backend?.value.duration.inSeconds ?? 0;
@@ -145,8 +163,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _save() {
     final id = episode?.id;
+    final revision = _sessionRevision;
     final value = _backend?.value;
     if (id == null ||
+        revision == null ||
         value == null ||
         !value.isInitialized ||
         _loading ||
@@ -155,31 +175,39 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     }
     final seconds = value.isCompleted ? 0 : position;
     _lastCheckpoint = seconds;
-    return _writeProgress(id, seconds);
+    return _writeProgress(id, seconds, revision);
   }
 
   Future<void> retrySaves() async {
     for (final entry in _unsaved.entries.toList()) {
-      if (_unsaved[entry.key] == entry.value) {
-        await _writeProgress(entry.key, entry.value);
+      if (identical(_unsaved[entry.key], entry.value)) {
+        await _writeProgress(
+          entry.key,
+          entry.value.seconds,
+          entry.value.revision,
+        );
       }
     }
   }
 
-  Future<void> _writeProgress(String id, int seconds) {
+  Future<void> _writeProgress(String id, int seconds, int revision) {
+    final pending = _PendingProgress(seconds, revision);
+    _unsaved[id] = pending;
     _saving = _library
-        .saveProgress(id, seconds)
+        .saveProgressForSession(id, seconds, revision)
         .then<void>(
-          (_) {
+          (saved) {
+            if (!identical(_unsaved[id], pending)) return;
             _unsaved.remove(id);
-            if (!_disposed && _unsaved.isEmpty && _saveError != null) {
+            if (!saved) {
+              _saveError = '此剧集已由其他窗口接管，请重新打开以读取最新进度';
+            } else if (_unsaved.isEmpty && _saveError != null) {
               _saveError = null;
-              notifyListeners();
             }
+            if (!_disposed) notifyListeners();
           },
           onError: (Object error) {
-            if (!_disposed) {
-              _unsaved[id] = seconds;
+            if (!_disposed && identical(_unsaved[id], pending)) {
               final code = error is FileSystemException
                   ? error.osError?.errorCode
                   : null;
@@ -223,13 +251,25 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<bool> _release() {
-    final backend = _backend;
-    if (backend == null) return _releasing;
+    // A timeout ends a caller's wait, never the underlying disposal.
+    final inFlight = _releasing;
+    if (inFlight != null) return inFlight;
+    final backend = _backend ?? _releaseFailed;
+    if (backend == null) return Future.value(true);
+    if (_backend != null) backend.removeListener(_onEvent);
     _backend = null;
-    backend.removeListener(_onEvent);
-    // All selections must wait for disposal, even after a caller times out.
+    _releaseFailed = null;
     return _releasing = Future<void>.microtask(backend.dispose)
-        .then((_) => true, onError: (Object _) => false);
+        .then(
+          (_) => true,
+          onError: (Object _) {
+            _releaseFailed = backend;
+            return false;
+          },
+        )
+        .whenComplete(() {
+          _releasing = null;
+        });
   }
 
   void _fail(int token) {
@@ -247,6 +287,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final saved = _save();
     final released = _release();
     _episode = e;
+    _sessionRevision = null;
     _loading = true;
     _autoplay = !_hidden;
     _error = null;
@@ -258,10 +299,42 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     if (!_current(token)) return;
     if (!ready) {
       _loading = _autoplay = false;
-      _error = '上一集未能释放，请稍后重试或重启应用';
+      _error = _releaseFailed is _VideoBackend
+          ? '播放器释放失败，请重启应用'
+          : '上一集未能释放，请稍后重试或重启应用';
       notifyListeners();
       return;
     }
+    late ProgressSession session;
+    try {
+      final previous = _unsaved[e.id];
+      if (previous != null) {
+        await _writeProgress(e.id, previous.seconds, previous.revision);
+        if (!_current(token)) return;
+        if (_unsaved.containsKey(e.id)) {
+          _loading = _autoplay = false;
+          _error = '上次观看进度尚未保存，请重试';
+          notifyListeners();
+          return;
+        }
+      }
+      session = await _library.beginProgressSession(e.id);
+    } catch (error, stack) {
+      assert(() {
+        debugPrint('Unable to begin playback progress session: $error');
+        debugPrintStack(stackTrace: stack);
+        return true;
+      }());
+      if (_current(token)) {
+        _loading = _autoplay = false;
+        _error = error is NewerLibraryVersion ? error.message : '观看进度读取失败，请重试';
+        notifyListeners();
+      }
+      return;
+    }
+    if (!_current(token)) return;
+    _sessionRevision = session.revision;
+    if (_unsaved.isEmpty) _saveError = null;
     try {
       final backend = _factory(e);
       _backend = backend;
@@ -279,7 +352,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         _fail(token);
         return;
       }
-      final resume = _unsaved[e.id] ?? _library.progress[e.id] ?? 0;
+      final resume = session.seconds;
       if (resume > 0 && resume < duration) {
         await backend.seekTo(Duration(seconds: resume)).timeout(_deadline);
         if (!_current(token) || _backend != backend) return;
@@ -382,6 +455,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final saved = _save();
     final released = _release();
     _episode = null;
+    _sessionRevision = null;
     _loading = _autoplay = false;
     _error = null;
     notifyListeners();

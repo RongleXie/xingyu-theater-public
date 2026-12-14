@@ -17,6 +17,7 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   Completer<void>? waitFor;
   Completer<void>? disposing;
   final startedDisposal = Completer<void>();
+  int disposalAttempts = 0;
   bool closed = false;
   bool broken = false;
   int plays = 0;
@@ -53,10 +54,34 @@ class _Player extends ValueNotifier<VideoPlayerValue>
 
   @override
   Future<void> dispose() async {
-    startedDisposal.complete();
+    disposalAttempts++;
+    if (!startedDisposal.isCompleted) startedDisposal.complete();
     if (disposing != null) await disposing!.future;
     closed = true;
     super.dispose();
+  }
+}
+
+class _OneShotController extends VideoPlayerController {
+  _OneShotController() : super.asset('unused.mp4');
+
+  int disposalAttempts = 0;
+
+  @override
+  Future<void> initialize() async {
+    value = const VideoPlayerValue(
+      duration: Duration(seconds: 30),
+      isInitialized: true,
+    );
+  }
+
+  @override
+  Future<void> play() async => value = value.copyWith(isPlaying: true);
+
+  @override
+  Future<void> dispose() async {
+    await super.dispose();
+    if (++disposalAttempts == 1) throw StateError('native teardown failed');
   }
 }
 
@@ -65,9 +90,15 @@ class _MemoryLibrary extends Library {
   bool fail = false;
   final positions = <String, int>{};
   @override
-  Future<void> saveProgress(String id, int seconds) async {
+  Future<ProgressSession> beginProgressSession(String id) async =>
+      ProgressSession(revision: ++revision, seconds: positions[id] ?? 0);
+  int revision = 0;
+  @override
+  Future<bool> saveProgressForSession(String id, int seconds, int owner) async {
     if (fail) throw const FileSystemException('write failed');
+    if (owner != revision) return false;
     positions[id] = seconds;
+    return true;
   }
 }
 
@@ -114,6 +145,27 @@ void main() {
       expect(playback.episode, episodes.last);
     },
   );
+  test('a no-op second native dispose cannot unblock a decoder', () async {
+    final controller = _OneShotController();
+    var opened = 0;
+    final player = Playback(
+      library,
+      Catalog.parse(File('assets/catalog.json').readAsStringSync()),
+      factory: (_) =>
+          ++opened == 1 ? videoBackendForTesting(controller) : _Player(),
+    );
+    addTearDown(player.dispose);
+    await player.select(episodes.first);
+    expect(player.phase, 'playing');
+    await player.next();
+    await player.play();
+    await player.close();
+    await player.select(episodes.last);
+    expect(controller.disposalAttempts, 1);
+    expect(opened, 1);
+    expect(player.phase, 'failed');
+    expect(player.error, contains('重启应用'));
+  });
   test('failed dispose blocks a new decoder', () async {
     final first = queue.first..disposing = Completer<void>();
     await playback.select(episodes.first);
@@ -124,6 +176,90 @@ void main() {
     expect(playback.phase, 'failed');
     expect(queue.length, 2);
   });
+  test(
+    'failed release retries the same decoder once across rapid requests',
+    () async {
+      final first = queue.first..disposing = Completer<void>();
+      await playback.select(episodes.first);
+      final change = playback.next();
+      await first.startedDisposal.future;
+      first.disposing!.completeError(StateError('busy'));
+      await change;
+      await playback.play();
+      expect(playback.phase, 'failed');
+      expect(first.disposalAttempts, 2);
+      expect(queue.length, 2);
+      first.disposing = Completer<void>();
+      final retry = playback.play();
+      final latest = playback.select(episodes.last);
+      await Future<void>.delayed(Duration.zero);
+      expect(first.disposalAttempts, 3);
+      expect(queue.length, 2);
+      first.disposing!.complete();
+      await Future.wait([retry, latest]);
+      expect(first.closed, isTrue);
+      expect(playback.episode, episodes.last);
+      expect(playback.phase, 'playing');
+      expect(playback.error, isNull);
+      expect(queue.length, 1);
+    },
+  );
+  test('close followed by reopen waits for disposal', () async {
+    final first = queue.first..disposing = Completer<void>();
+    await playback.select(episodes.first);
+    final closing = playback.close();
+    await first.startedDisposal.future;
+    final reopening = playback.select(episodes.last);
+    expect(queue.length, 2);
+    first.disposing!.complete();
+    await Future.wait([closing, reopening]);
+    expect(first.disposalAttempts, 1);
+    expect(playback.phase, 'playing');
+  });
+  test('active windows resume latest progress and ignore late saves', () async {
+    final other = Library(File('${directory.path}/library.json'));
+    addTearDown(other.dispose);
+    final id = episodes.first.id;
+    await library.load();
+    await other.saveProgress(id, 12);
+    await playback.select(episodes.first);
+    expect(playback.position, 12);
+    final session = await other.beginProgressSession(id);
+    await other.saveProgressForSession(id, 8, session.revision);
+    await playback.seek(20);
+    expect(playback.saveError, contains('接管'));
+    expect(playback.canRetrySave, isFalse);
+    await playback.close();
+    await playback.retrySaves();
+    await playback.select(episodes.first);
+    expect(playback.position, 8);
+    expect(playback.saveError, isNull);
+  });
+  test(
+    'retry after another session started never replaces its progress',
+    () async {
+      final l = _MemoryLibrary()..fail = true;
+      addTearDown(l.dispose);
+      final p = Playback(
+        l,
+        Catalog.parse(File('assets/catalog.json').readAsStringSync()),
+        factory: (_) => _Player(),
+      );
+      addTearDown(p.dispose);
+      final episode = episodes.first;
+      await p.select(episode);
+      await p.seek(3);
+      await p.close();
+      expect(p.canRetrySave, isTrue);
+      l.fail = false;
+      final owner = await l.beginProgressSession(episode.id);
+      await l.saveProgressForSession(episode.id, 9, owner.revision);
+      await p.retrySaves();
+      expect(p.canRetrySave, isFalse);
+      expect(l.positions[episode.id], 9);
+      expect(p.saveError, contains('接管'));
+    },
+  );
   test('save failure survives exit until retry', () async {
     final l = _MemoryLibrary()..fail = true;
     final a = _Player();
