@@ -216,6 +216,26 @@ void main() {
     expect(first.disposalAttempts, 1);
     expect(playback.phase, 'playing');
   });
+  test('late native clock cannot undo resume or an explicit seek', () async {
+    final episode = episodes.first;
+    final backend = queue.first;
+    await library.saveProgress(episode.id, 6);
+    await playback.select(episode);
+    backend.value = backend.value.copyWith(
+      position: const Duration(milliseconds: 5999),
+    );
+    await playback.pause();
+    expect(library.progress[episode.id], 6);
+    await playback.seek(12);
+    backend.value = backend.value.copyWith(
+      position: const Duration(seconds: 5),
+    );
+    await playback.pause();
+    expect(library.progress[episode.id], 12);
+    await playback.seek(2);
+    await playback.close();
+    expect(library.progress[episode.id], 2);
+  });
   test('active windows resume latest progress and ignore late saves', () async {
     final other = Library(File('${directory.path}/library.json'));
     addTearDown(other.dispose);

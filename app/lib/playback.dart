@@ -173,7 +173,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         value.hasError) {
       return _saving;
     }
-    final seconds = value.isCompleted ? 0 : position;
+    // A native clock sample may briefly precede the completed seek. Only an
+    // explicit rewind, restart or completion may lower the saved checkpoint.
+    final seconds = value.isCompleted
+        ? 0
+        : position.clamp(_lastCheckpoint, duration);
     _lastCheckpoint = seconds;
     return _writeProgress(id, seconds, revision);
   }
@@ -407,6 +411,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       if (backend.value.isCompleted ||
           backend.value.position >= backend.value.duration) {
         await backend.seekTo(Duration.zero);
+        if (_backend == backend) _lastCheckpoint = 0;
       }
       if (_backend == backend && _autoplay && !_hidden) await backend.play();
     });
@@ -423,7 +428,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> seek(int seconds) => _run((backend) async {
     final target = seconds.clamp(0, duration).toInt();
     await backend.seekTo(Duration(seconds: target));
-    if (_backend == backend) await _save();
+    if (_backend == backend) {
+      _lastCheckpoint = target;
+      await _save();
+    }
   });
 
   Future<void> next() async {
