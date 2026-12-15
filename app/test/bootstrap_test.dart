@@ -20,7 +20,7 @@ void main() {
     // Do not reuse asset futures from another test's fake async zone.
     rootBundle.evict('assets/catalog.json');
     rootBundle.evict('remote_web/index.html');
-    await tester.pumpWidget(Theater(libraryFile: file));
+    await tester.pumpWidget(Theater(libraryFile: file, localOnly: true));
     // Alternate real disk completions with widget frames on the fake clock.
     for (var i = 0; i < 200 && find.byType(Lounge).evaluate().isEmpty; i++) {
       await tester.runAsync(

@@ -1,8 +1,9 @@
 part of 'main.dart';
 
 class _Bootstrap extends StatefulWidget {
-  const _Bootstrap(this.libraryFile);
+  const _Bootstrap(this.libraryFile, {required this.localOnly});
   final File? libraryFile;
+  final bool localOnly;
   @override
   State<_Bootstrap> createState() => _BootstrapState();
 }
@@ -76,6 +77,8 @@ class _BootstrapState extends State<_Bootstrap> {
           library: l,
           html: h,
           storageNotice: storageNotice,
+          enableHongguo: true,
+          localOnly: widget.localOnly,
         );
       }
       return Scaffold(

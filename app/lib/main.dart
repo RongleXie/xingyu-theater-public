@@ -10,6 +10,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import 'catalog.dart';
 import 'hongguo.dart';
+import 'hongguo_feed.dart';
 import 'hongguo_panel.dart';
 import 'online.dart';
 import 'playback.dart';
@@ -21,17 +22,20 @@ part 'search_panel.dart';
 part 'screens.dart';
 part 'episode_grid.dart';
 part 'discover.dart';
+part 'hongguo_home.dart';
 part 'cover.dart';
 
-void main() => runApp(const Theater());
+void main(List<String> args) =>
+    runApp(Theater(localOnly: args.contains('--local')));
 const accent = Color(0xffffffff),
     base = Color(0xff090706),
     panel = Color(0xff242222);
 
 class Theater extends StatelessWidget {
-  const Theater({super.key, this.home, this.libraryFile});
+  const Theater({super.key, this.home, this.libraryFile, this.localOnly = false});
   final File? libraryFile;
   final Widget? home;
+  final bool localOnly;
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: '星屿剧场',
@@ -68,7 +72,7 @@ class Theater extends StatelessWidget {
             ),
           ),
         ),
-    home: home ?? _Bootstrap(libraryFile),
+    home: home ?? _Bootstrap(libraryFile, localOnly: localOnly),
   );
 }
 
@@ -82,6 +86,8 @@ class Lounge extends StatefulWidget {
     this.player,
     this.source = const BlenderSource(),
     this.hongguo = const HongguoSource(),
+    this.enableHongguo = false,
+    this.localOnly = false,
   });
   final Catalog catalog;
   final Library library;
@@ -90,6 +96,8 @@ class Lounge extends StatefulWidget {
   final Playback? player;
   final OnlineSource source;
   final HongguoSource hongguo;
+  final bool enableHongguo;
+  final bool localOnly;
   @override
   State<Lounge> createState() => _LoungeState();
 }
@@ -106,6 +114,12 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         hongguo: widget.hongguo,
       );
   final hongguoPanel = GlobalKey<HongguoPanelState>();
+  late final feed = HongguoFeed(widget.hongguo, library);
+  HongguoCard? hongguoDetail;
+  String rank = _hotRank;
+  String? featuredId;
+  int visibleCards = _cardBatch;
+  String lastQuery = '';
   Drama? preview;
   late final RemoteServer remote = RemoteServer(
     snapshot: snapshot,
@@ -154,6 +168,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     showBackdrop = preferences.backdrop;
     player.autoNext = preferences.autoNext;
     player.addListener(playbackChanged);
+    search.addListener(queryChanged);
+    if (widget.enableHongguo && !widget.localOnly) unawaited(feed.start());
   }
 
   bool wasPlaying = false;
@@ -261,6 +277,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     setState(() {
       lastPlayedId = null;
       preview = isPreview ? d : null;
+      if (!isPreview) hongguoDetail = null;
       detail = isPreview ? null : d;
       watching = true;
       showRemote = false;
@@ -271,9 +288,16 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   }
 
   void refresh(VoidCallback fn) => setState(fn);
+  void resetCardLimit() => visibleCards = _cardBatch;
+  void queryChanged() {
+    if (lastQuery == search.text) return;
+    lastQuery = search.text;
+    resetCardLimit();
+  }
+
   FocusNode? browseFocus, detailFocus, remoteFocus;
   final posterNodes = <String, FocusNode>{};
-  List<Drama> results = const [];
+  List<String> results = const [];
   int? resultIndex;
 
   void restore(FocusNode? node) {
@@ -290,7 +314,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     });
   }
 
-  void openDetail(Drama d, {int? index}) {
+  void rememberBrowseFocus(String id, int? index) {
     if (tab == 8) {
       unawaited(persist(library.remember(search.text)));
     }
@@ -298,9 +322,21 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     lastPlayedId = null;
     browseFocus = index == null
         ? FocusManager.instance.primaryFocus
-        : posterNodes[d.id];
+        : posterNodes[id];
+  }
+
+  void openDetail(Drama d, {int? index}) {
+    rememberBrowseFocus(d.id, index);
     setState(() => detail = d);
   }
+
+  void openHongguo(HongguoCard card, {int? index}) {
+    rememberBrowseFocus('hg-${card.id}', index);
+    if (index == null) featuredId = 'hg-${card.id}';
+    setState(() => hongguoDetail = card);
+  }
+
+  bool get showingDetail => detail != null || hongguoDetail != null;
 
   final hongguoEntry = FocusNode(debugLabel: 'hongguoOpen');
   final onlineEntry = FocusNode(debugLabel: 'onlineOpen');
@@ -317,8 +353,15 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         onlineSearch.clear();
       }
       tab = i;
+      resetCardLimit();
       detail = null;
+      hongguoDetail = null;
     });
+    if (usingHongguo) {
+      if (i == 4) unawaited(feed.load(_newRank));
+      if (i == 5) unawaited(feed.load(rank));
+      if (i == 8) unawaited(feed.loadAll());
+    }
   }
 
   void back() {
@@ -339,18 +382,24 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       if (detail == null) restore(detailFocus);
       return;
     }
-    if (detail != null) {
+    if (showingDetail) {
       final index = resultIndex;
       if (index != null && results.isNotEmpty) {
         // A favorite or followed show can disappear while its detail is open.
-        final current = results.indexWhere((d) => d.id == detail!.id);
+        final current = results.indexOf(detail?.id ?? 'hg-${hongguoDetail!.id}');
         final target = current >= 0
             ? current
             : index.clamp(0, results.length - 1);
-        browseFocus = posterNodes[results[target].id];
+        if (target >= visibleCards && hongguoDetail != null) {
+          visibleCards = (target ~/ _cardBatch + 1) * _cardBatch;
+        }
+        browseFocus = posterNodes[results[target]];
       }
       resultIndex = null;
-      setState(() => detail = null);
+      setState(() {
+        detail = null;
+        hongguoDetail = null;
+      });
       restore(browseFocus);
       return;
     }
@@ -370,8 +419,11 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     hideTimer?.cancel();
     setState(() => watching = false);
     try {
-      await Future.wait([player.close(), library.flush()])
-          .timeout(const Duration(seconds: 5));
+      await Future.wait([
+        player.close(),
+        library.flush(),
+        feed.flush(),
+      ]).timeout(const Duration(seconds: 5));
     } on TimeoutException {
       debugPrint('Timed out waiting for playback and library shutdown');
     } on Exception catch (error) {
@@ -394,6 +446,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     hideTimer?.cancel();
     player.removeListener(playbackChanged);
     player.dispose();
+    feed.dispose();
     library.dispose();
     scroll.dispose();
     for (final node in posterNodes.values) {
@@ -401,6 +454,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     }
     hongguoEntry.dispose();
     onlineEntry.dispose();
+    search.removeListener(queryChanged);
     search.dispose();
     onlineSearch.dispose();
     super.dispose();
@@ -420,7 +474,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         return KeyEventResult.ignored;
       },
       child: PopScope(
-        canPop: !watching && !showRemote && detail == null && tab == 0,
+        canPop: !watching && !showRemote && !showingDetail && tab == 0,
         onPopInvokedWithResult: (popped, _) {
           if (!popped) back();
         },
@@ -451,20 +505,33 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                   fit: StackFit.expand,
                   children: [
                     Offstage(
-                      offstage: showRemote || watching || detail != null,
+                      offstage: showRemote || watching || showingDetail,
                       child: ExcludeFocus(
-                        excluding: showRemote || watching || detail != null,
-                        child: browse(),
+                        excluding: showRemote || watching || showingDetail,
+                        child: ListenableBuilder(
+                          listenable: feed,
+                          builder: (context, _) => browse(),
+                        ),
                       ),
                     ),
-                    if (detail != null)
+                    if (showingDetail)
                       Offstage(
                         offstage: watching || showRemote,
                         child: ExcludeFocus(
                           excluding: watching || showRemote,
                           child: FocusScope(
                             autofocus: true,
-                            child: details(detail!),
+                            child: hongguoDetail == null
+                                ? details(detail!)
+                                : HongguoDetails(
+                                    source: widget.hongguo,
+                                    card: hongguoDetail!,
+                                    feed: feed,
+                                    library: library,
+                                    onBack: back,
+                                    onPreview: (d, e) =>
+                                        unawaited(watch(d, e, isPreview: true)),
+                                  ),
                           ),
                         ),
                       ),

@@ -167,7 +167,7 @@ void main() {
 
   group('network playback', () {
     test(
-      'missing Hongguo preview directs viewers back without opening media',
+      'malformed Hongguo preview fails without opening media',
       () async {
         playback.dispose();
         var requests = 0;
@@ -194,11 +194,58 @@ void main() {
         );
         await playback.select(preview);
         expect(playback.error, contains('返回详情前往红果官网'));
+        expect(playback.lookupError, isA<FormatException>());
+        expect(hongguoUnavailable(playback.lookupError!), isFalse);
         expect(requests, 1);
         expect(decoders, 0);
         expect(library.progress, isEmpty);
       },
     );
+
+    test('a native failure after retry clears the old lookup error', () async {
+      playback.dispose();
+      final preview = Episode.online(
+        id: 'hg-123-1',
+        title: '第1集',
+        originalTitle: '星河 第1集',
+        remoteId: '123',
+        sourceUrl: Uri.https('hongguoduanju.com', '/player/123'),
+      );
+      var attempts = 0;
+      queue.first.broken = true;
+      playback = Playback(
+        library,
+        catalog,
+        hongguo: HongguoSource(
+          fetch: (_) async {
+            if (++attempts == 1) throw const HongguoNoPreview();
+            return '''
+<script type="application/ld+json">{
+  "@type":"VideoObject", "name":"星河 第1集",
+  "url":"https://hongguoduanju.com/player/123/v1_abc",
+  "about":{"@type":"TVEpisode","@id":"https://hongguoduanju.com/player/123/v1_abc#episode"},
+  "contentUrl":"https://hongguoduanju.com/video/public/v1_abc/360p.mp4"
+}</script>''';
+          },
+        ),
+        networkFactory: (_) => queue.removeAt(0),
+      );
+      await playback.select(preview);
+      expect(playback.lookupError, isA<HongguoNoPreview>());
+      expect(playback.error, contains('暂不可用'));
+      await playback.play();
+      expect(playback.lookupError, isNull);
+      expect(playback.error, contains('无法播放'));
+      await playback.play();
+      expect(playback.playing, isTrue);
+      expect(playback.error, isNull);
+      expect(attempts, 3);
+      await playback.seek(7);
+      await playback.close();
+      await playback.select(preview);
+      expect(playback.position, 7);
+      expect(attempts, 4);
+    });
 
     final first = Episode.online(id: 'online-1', title: 'One', remoteId: 'one');
     final second = Episode.online(

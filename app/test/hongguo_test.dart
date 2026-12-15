@@ -228,6 +228,10 @@ void main() {
         'invalid',
         [_entry(1, '$_base/player/456')],
         [_entry(1, '$_base/player/456'), _entry(2, '$_first/v1_second')],
+        [
+          _entry(1, _first)..remove('episodeNumber'),
+          _entry(2, '$_first/v1_second'),
+        ],
         [{'unexpected': 'entry'}],
       ]) {
         final wrong = HongguoSource(

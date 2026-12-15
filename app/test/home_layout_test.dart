@@ -24,7 +24,7 @@ void main() {
         Theater(
           home: Lounge(
             catalog: catalog,
-            library: Library(File('unused-home.json')),
+            library: await Library.temporary(),
             html: '',
             source: BlenderSource(
               fetch: (_) async => throw const SocketException('offline'),

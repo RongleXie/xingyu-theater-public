@@ -126,6 +126,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool _loading = false;
   bool _autoplay = false;
   String? _error;
+  Object? _lookupError;
+  Object? get lookupError => _lookupError;
   String? _saveError;
   final _unsaved = <String, _PendingProgress>{};
   final _writing = <String, Future<void>>{};
@@ -476,6 +478,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _loading = true;
     _autoplay = !_hidden;
     _error = null;
+    _lookupError = null;
     _speed = 1;
     _restoringSpeed = true;
     _starting = false;
@@ -504,16 +507,16 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
             ? _hongguo.resolve(e)
             : _source.resolve(e);
         url = await resolving.timeout(_deadline);
-      } on TimeoutException {
-        _fail(token, '获取播放地址超时，请检查网络后重试');
-        return;
-      } catch (_) {
-        _fail(
-          token,
-          e.id.startsWith('hg-')
-              ? '首集试看暂不可用，请重试或返回详情前往红果官网'
-              : '在线片源暂不可用，请重试或刷新片库',
-        );
+      } catch (error) {
+        if (!_current(token)) return;
+        _lookupError = error;
+        final message = switch (error) {
+          TimeoutException() => '获取播放地址超时，请检查网络后重试',
+          _ when !e.id.startsWith('hg-') => '在线片源暂不可用，请重试或刷新片库',
+          _ when hongguoUnavailable(error) => '首集试看暂不可用，请重试或返回详情前往红果官网',
+          _ => '无法核实首集试看信息，请返回详情前往红果官网',
+        };
+        _fail(token, message);
         return;
       }
       if (!_current(token)) return;
@@ -667,6 +670,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _sessionRevision = null;
     _loading = _autoplay = false;
     _error = null;
+    _lookupError = null;
     _speedPending = false;
     _speedNotice = null;
     notifyListeners();

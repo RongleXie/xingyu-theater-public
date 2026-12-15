@@ -1,18 +1,29 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'catalog.dart';
 import 'hongguo.dart';
+import 'hongguo_feed.dart';
+
+const _gold = Color(0xffffd4ac);
+const _heading = TextStyle(fontSize: 28, fontWeight: FontWeight.bold);
 
 class HongguoPanel extends StatefulWidget {
   const HongguoPanel({
     super.key,
     required this.source,
+    required this.feed,
+    required this.library,
     required this.onBack,
     required this.onPreview,
   });
   final HongguoSource source;
+  final HongguoFeed feed;
+  final Library library;
   final VoidCallback onBack;
   final void Function(Drama, Episode) onPreview;
 
@@ -22,48 +33,85 @@ class HongguoPanel extends StatefulWidget {
 
 class HongguoPanelState extends State<HongguoPanel> {
   static const _batch = 24;
-  static const _gold = Color(0xffffd4ac);
-  static const _heading = TextStyle(fontSize: 28, fontWeight: FontWeight.bold);
   final _search = TextEditingController();
   final _directFocus = FocusNode();
+  final _nodes = <String, FocusNode>{};
   int _limit = _batch;
-  String _slug = hongguoRanks.keys.first;
-  Future<HongguoRanks>? _all;
-  late Future<List<HongguoCard>> _ranking = widget.source.rank(_slug);
-  Future<Drama>? _detail;
-  late String _selectedId;
-  Uri? _selectedPoster;
-  FocusNode? _cardFocus;
+  String? _slug = hongguoRanks.keys.first;
+  HongguoCard? _detail;
+  bool _fromDialog = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // This feed may already have listeners higher up in the same build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(widget.feed.load(_slug!));
+    });
+  }
 
   @override
   void dispose() {
     _search.dispose();
     _directFocus.dispose();
+    for (final node in _nodes.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
+  List<HongguoCard> get _cards => _slug == null
+      ? widget.feed.cards
+      : widget.feed.cardsFor(_slug!);
+
+  bool _matches(HongguoCard card) =>
+      card.title.toLowerCase().contains(_search.text.trim().toLowerCase());
+
   bool goBack() {
-    if (_detail == null) return false;
-    setState(() => _detail = null);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _detail == null && _cardFocus?.context != null) {
-        _cardFocus!.requestFocus();
+    final selected = _detail;
+    if (selected == null) return false;
+    setState(() {
+      _detail = null;
+      // A previously missing rank can move this card outside the current batch.
+      if (!_fromDialog) {
+        final index = _cards.where(_matches).toList().indexWhere(
+          (card) => card.id == selected.id,
+        );
+        if (index >= _limit) _limit = (index ~/ _batch + 1) * _batch;
       }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _detail != null) return;
+      final visible = !_fromDialog &&
+          _cards.where(_matches).take(_limit).any((c) => c.id == selected.id);
+      final target = visible ? _nodes[selected.id] : null;
+      final node = target != null &&
+              target.context?.mounted == true &&
+              target.parent != null &&
+              target.canRequestFocus
+          ? target
+          : _directFocus;
+      final context = node.context;
+      if (context == null || !context.mounted || node.parent == null) return;
+      node.requestFocus();
+      unawaited(Scrollable.ensureVisible(
+        context,
+        alignmentPolicy: node == _directFocus
+            ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
+            : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ));
     });
     return true;
   }
 
-  void _load(String? slug, {HongguoRanks? retry}) {
+  void _load(String? slug, {bool refresh = false}) {
     setState(() {
-      if (retry == null) _limit = _batch;
-      if (slug == null) {
-        _all = loadHongguoRanks(widget.source, retry: retry);
-      } else {
-        _slug = slug;
-        _all = null;
-        _ranking = widget.source.rank(slug);
-      }
+      if (_slug != slug) _limit = _batch;
+      _slug = slug;
     });
+    unawaited(slug == null
+        ? widget.feed.loadAll(refresh: refresh)
+        : widget.feed.load(slug, refresh: refresh));
   }
 
   Future<void> _direct() async {
@@ -119,51 +167,15 @@ class HongguoPanelState extends State<HongguoPanel> {
       ),
     );
     if (mounted && id != null) {
-      _open(id, focus: _directFocus);
+      _open(HongguoCard(id: id, title: ''), fromDialog: true);
     }
   }
 
-  void _open(String id, {FocusNode? focus, Uri? poster}) {
-    if (_detail == null) {
-      _cardFocus = focus ?? FocusManager.instance.primaryFocus;
-    }
+  void _open(HongguoCard card, {bool fromDialog = false}) {
     setState(() {
-      _selectedId = id;
-      _selectedPoster = poster;
-      _detail = widget.source.detail(id);
+      _detail = card;
+      _fromDialog = fromDialog;
     });
-  }
-
-  Future<void> _official(Uri uri) async {
-    final current = _detail;
-    try {
-      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
-    } on Exception {
-      // Some TV installations have no browser. Offer the same page for copying.
-    }
-    if (!mounted || current != _detail) return;
-    await showDialog<void>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('无法打开浏览器'),
-        scrollable: true,
-        content: SelectableText(uri.toString()),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('关闭'),
-          ),
-          TextButton(
-            autofocus: true,
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: uri.toString()));
-              if (dialog.mounted) Navigator.pop(dialog);
-            },
-            child: const Text('复制官网链接'),
-          ),
-        ],
-      ),
-    );
   }
 
   @override
@@ -174,7 +186,7 @@ class HongguoPanelState extends State<HongguoPanel> {
         offstage: _detail != null,
         child: ExcludeFocus(
           excluding: _detail != null,
-          child: _page([
+          child: _page(context, [
             Row(
               children: [
                 TextButton.icon(
@@ -184,7 +196,7 @@ class HongguoPanelState extends State<HongguoPanel> {
                 ),
                 const Spacer(),
                 TextButton.icon(
-                  onPressed: () => _load(_all == null ? _slug : null),
+                  onPressed: () => _load(_slug, refresh: true),
                   icon: const Icon(Icons.refresh),
                   label: const Text('刷新'),
                 ),
@@ -218,13 +230,13 @@ class HongguoPanelState extends State<HongguoPanel> {
                 for (final rank in hongguoRanks.entries)
                   TextButton(
                     autofocus: rank.key == hongguoRanks.keys.first,
-                    style: _chip(_all == null && rank.key == _slug),
+                    style: _chip(rank.key == _slug),
                     onPressed: () => _load(rank.key),
                     child: Text(rank.value),
                   ),
                 TextButton.icon(
                   key: const ValueKey('hgAllRanks'),
-                  style: _chip(_all != null),
+                  style: _chip(_slug == null),
                   icon: const Icon(Icons.manage_search),
                   label: const Text('八榜搜索'),
                   onPressed: () => _load(null),
@@ -239,7 +251,7 @@ class HongguoPanelState extends State<HongguoPanel> {
               inputFormatters: [LengthLimitingTextInputFormatter(100)],
               onChanged: (_) => setState(() => _limit = _batch),
               decoration: InputDecoration(
-                hintText: _all == null ? '搜索当前榜单的剧名' : '搜索八个榜单的剧名',
+                hintText: _slug != null ? '搜索当前榜单的剧名' : '搜索八个榜单的剧名',
                 filled: true,
                 fillColor: Colors.white10,
                 border: OutlineInputBorder(
@@ -258,104 +270,63 @@ class HongguoPanelState extends State<HongguoPanel> {
               ),
             ),
             const SizedBox(height: 20),
-            if (_all != null)
-              FutureBuilder(
-                future: _all,
-                builder: (_, state) {
-                  final data = state.data;
-                  final loading = state.connectionState != ConnectionState.done;
-                  if (state.hasError) {
-                    return _error('榜单加载失败', () => _load(null));
-                  }
-                  if (data == null) return const LinearProgressIndicator();
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (loading) const LinearProgressIndicator(),
-                      if (data.failed.isNotEmpty)
-                        Wrap(
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          children: [
-                            Text(
-                              '未加载 · ${data.failed.map((key) => hongguoRanks[key]).join('、')}',
-                            ),
-                            TextButton.icon(
-                              icon: const Icon(Icons.refresh),
-                              onPressed: loading
-                                  ? null
-                                  : () => _load(null, retry: data),
-                              label: const Text('重试'),
-                            ),
-                          ],
-                        ),
-                      if (data.failed.length == hongguoRanks.length)
-                        const Text('所有榜单暂不可用，请重试或按剧号、官网链接查剧。')
-                      else
-                        _results(data.cards),
-                    ],
-                  );
-                },
-              )
-            else
-              FutureBuilder(
-                future: _ranking,
-                builder: (_, state) {
-                  if (state.connectionState != ConnectionState.done) {
-                    return const LinearProgressIndicator();
-                  }
-                  if (state.hasError) {
-                    return _error('榜单加载失败', () => _load(_slug));
-                  }
-                  return _results(state.requireData);
-                },
-              ),
+            ListenableBuilder(
+              listenable: widget.feed,
+              builder: (_, _) => _ranking(),
+            ),
           ]),
         ),
       ),
-      if (_detail != null)
-        _page([
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: goBack,
-              icon: const Icon(Icons.arrow_back),
-              label: const Text('返回榜单'),
-            ),
-          ),
-          const SizedBox(height: 16),
-          FutureBuilder(
-            future: _detail,
-            builder: (_, state) {
-              if (state.connectionState != ConnectionState.done) {
-                return const LinearProgressIndicator();
-              }
-              if (state.error case HongguoNoEpisodes info) {
-                return _show(info.title, info.summary, info.posterUrl);
-              }
-              if (state.hasError) {
-                return Column(
-                  children: [
-                    _error(
-                      '剧集加载失败',
-                      () => _open(_selectedId, poster: _selectedPoster),
-                    ),
-                    _officialButton(),
-                  ],
-                );
-              }
-              final show = state.requireData;
-              return _show(
-                show.title,
-                show.summary,
-                show.posterUrl,
-                show: show,
-              );
-            },
-          ),
-        ]),
+      if (_detail case final card?)
+        HongguoDetails(
+          card: card,
+          source: widget.source,
+          feed: widget.feed,
+          library: widget.library,
+          onPreview: widget.onPreview,
+          onBack: goBack,
+          backLabel: '返回榜单',
+        ),
     ],
   );
+
+  Widget _ranking() {
+    final feed = widget.feed;
+    final all = _slug == null;
+    final cards = _cards;
+    final failed = all ? feed.failed : feed.failed.intersection({_slug!});
+    final loading = all ? feed.loading.isNotEmpty : feed.loading.contains(_slug);
+    if (!all && failed.isNotEmpty && cards.isEmpty && !loading) {
+      return _error('榜单加载失败', () => _load(_slug, refresh: true));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (loading) const LinearProgressIndicator(),
+        if (failed.isNotEmpty)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              Text('未加载 · ${failed.map((key) => hongguoRanks[key]).join('、')}'),
+              TextButton.icon(
+                icon: const Icon(Icons.refresh),
+                onPressed: loading
+                    ? null
+                    : all
+                    ? feed.retryFailed
+                    : () => _load(_slug, refresh: true),
+                label: const Text('重试'),
+              ),
+            ],
+          ),
+        if (failed.length == hongguoRanks.length && cards.isEmpty)
+          const Text('所有榜单暂不可用，请重试或按剧号、官网链接查剧。')
+        else if (cards.isNotEmpty || !loading)
+          _results(cards),
+      ],
+    );
+  }
 
   ButtonStyle _chip(bool selected) => TextButton.styleFrom(
     backgroundColor: selected ? _gold : Colors.white10,
@@ -364,12 +335,11 @@ class HongguoPanelState extends State<HongguoPanel> {
 
   Widget _results(List<HongguoCard> cards) {
     if (cards.isEmpty) return const Text('暂无剧目');
-    final query = _search.text.trim().toLowerCase();
     final matches = cards.indexed
-        .where((e) => e.$2.title.toLowerCase().contains(query))
+        .where((e) => _matches(e.$2))
         .toList();
     if (matches.isEmpty) {
-      return Text(_all == null ? '当前榜单没有匹配的剧目' : '已加载的榜单没有匹配的剧目');
+      return Text(_slug != null ? '当前榜单没有匹配的剧目' : '已加载的榜单没有匹配的剧目');
     }
     return LayoutBuilder(
       builder: (_, box) {
@@ -378,7 +348,7 @@ class HongguoPanelState extends State<HongguoPanel> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (_all != null)
+            if (_slug == null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Text('共 ${matches.length} 部 · 已按剧号去重'),
@@ -402,61 +372,17 @@ class HongguoPanelState extends State<HongguoPanel> {
     );
   }
 
-  Widget _page(List<Widget> children) => FocusScope(
-    autofocus: true,
-    child: SingleChildScrollView(
-      primary: false,
-      padding: EdgeInsets.symmetric(
-        horizontal: MediaQuery.sizeOf(context).width * .048,
-        vertical: 20,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
-      ),
-    ),
-  );
-
-  Widget _error(String message, VoidCallback retry) => Column(
-    children: [
-      Text(message),
-      TextButton.icon(
-        autofocus: true,
-        onPressed: retry,
-        icon: const Icon(Icons.refresh),
-        label: const Text('重试'),
-      ),
-    ],
-  );
-
-  Widget _poster(Uri? url) {
-    const placeholder = ColoredBox(
-      color: Color(0xff322723),
-      child: Center(child: Icon(Icons.movie_outlined, color: _gold)),
-    );
-    return AspectRatio(
-      aspectRatio: .75,
-      child: url == null
-          ? placeholder
-          : Image.network(
-              url.toString(),
-              fit: BoxFit.cover,
-              cacheWidth: 420,
-              excludeFromSemantics: true,
-              errorBuilder: (_, _, _) => placeholder,
-            ),
-    );
-  }
-
   Widget _card(HongguoCard card, int index, double width) => SizedBox(
+    key: ValueKey('hgRank-${card.id}'),
     width: width,
     child: TextButton(
       key: ValueKey('hgCard-$index'),
+      focusNode: _nodes.putIfAbsent(card.id, FocusNode.new),
       style: TextButton.styleFrom(
         padding: const EdgeInsets.all(4),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),
-      onPressed: () => _open(card.id, poster: card.posterUrl),
+      onPressed: () => _open(card),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -498,6 +424,168 @@ class HongguoPanelState extends State<HongguoPanel> {
     ),
   );
 
+}
+
+class HongguoDetails extends StatefulWidget {
+  const HongguoDetails({
+    super.key,
+    required this.card,
+    required this.source,
+    required this.library,
+    required this.feed,
+    required this.onBack,
+    required this.onPreview,
+    this.backLabel = '返回',
+  });
+
+  final HongguoCard card;
+  final HongguoSource source;
+  final Library library;
+  final HongguoFeed feed;
+  final VoidCallback onBack;
+  final void Function(Drama, Episode) onPreview;
+  final String backLabel;
+
+  @override
+  HongguoDetailsState createState() => HongguoDetailsState();
+}
+
+class HongguoDetailsState extends State<HongguoDetails> {
+  int _generation = 0;
+  Drama? _drama;
+  bool _loading = true;
+  Object? _lookupError;
+  Object? get lookupError => _lookupError;
+  bool get loading => _loading;
+  bool get checkingPreview => _drama != null;
+  String get _selectedId => widget.card.id;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_lookup());
+  }
+
+  @override
+  void didUpdateWidget(HongguoDetails oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedId != oldWidget.card.id || widget.source != oldWidget.source) {
+      unawaited(_lookup());
+    }
+  }
+
+  Future<void> _lookup() async {
+    final token = ++_generation;
+    bool current() => mounted && token == _generation;
+    final id = _selectedId;
+    void remember(String title, Uri? poster) {
+      unawaited(widget.feed.remember(HongguoCard(
+        id: id,
+        title: title,
+        posterUrl: poster ?? widget.card.posterUrl,
+      )));
+    }
+
+    _loading = true;
+    _lookupError = null;
+    _drama = null;
+    try {
+      final show = await widget.source.detail(id);
+      if (!current()) return;
+      if (show.id != 'hg-$id' || show.episodes.isEmpty) {
+        throw const FormatException('红果剧目信息不匹配');
+      }
+      remember(show.title, show.posterUrl);
+      setState(() => _drama = show);
+      final first = show.episodes.first;
+      if (first.id != 'hg-$id-1') throw const HongguoNoPreview();
+      // Only a checked first episode is playable. Never retain its media URL.
+      await widget.source.resolve(first);
+    } catch (error) {
+      if (!current()) return;
+      if (error is HongguoNoEpisodes) remember(error.title, error.posterUrl);
+      _lookupError = error;
+    }
+    if (current()) setState(() => _loading = false);
+  }
+
+  void _retry() {
+    setState(() {
+      unawaited(_lookup());
+    });
+  }
+
+  Future<void> _persist(Future<void> operation) async {
+    try {
+      await operation;
+    } on Exception catch (error) {
+      if (!mounted) return;
+      final message = switch (error) {
+        NewerLibraryVersion() => error.message,
+        FileSystemException() => libraryFailureMessage(error),
+        _ => '个人片库保存失败，请重试',
+      };
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _page(context, [
+    Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: widget.onBack,
+        icon: const Icon(Icons.arrow_back),
+        label: Text(widget.backLabel),
+      ),
+    ),
+    const SizedBox(height: 16),
+    if (_loading) const LinearProgressIndicator(),
+    if (_drama case final show?)
+      _show(show.title, show.summary, show.posterUrl, show: show)
+    else if (_lookupError case HongguoNoEpisodes info)
+      _show(info.title, info.summary, info.posterUrl)
+    else if (!_loading)
+      Column(
+        children: [
+          _error('剧集加载失败', _retry),
+          _officialButton(),
+        ],
+      ),
+  ]);
+
+  Future<void> _official(Uri uri) async {
+    final current = _generation;
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } on Exception {
+      // Some TV installations have no browser. Offer the same page for copying.
+    }
+    if (!mounted || current != _generation) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('无法打开浏览器'),
+        scrollable: true,
+        content: SelectableText(uri.toString()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('关闭'),
+          ),
+          TextButton(
+            autofocus: true,
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: uri.toString()));
+              if (dialog.mounted) Navigator.pop(dialog);
+            },
+            child: const Text('复制官网链接'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _officialButton({bool autofocus = false}) => OutlinedButton.icon(
     key: const ValueKey('hgOfficial'),
     autofocus: autofocus,
@@ -508,7 +596,11 @@ class HongguoPanelState extends State<HongguoPanel> {
 
   Widget _show(String title, String summary, Uri? poster, {Drama? show}) {
     final first = show?.episodes.first;
-    final preview = first?.id == 'hg-$_selectedId-1';
+    final preview = !_loading && _lookupError == null;
+    final retry = !_loading &&
+        _lookupError != null &&
+        _lookupError is! HongguoNoEpisodes &&
+        _lookupError is! HongguoNoPreview;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -522,7 +614,7 @@ class HongguoPanelState extends State<HongguoPanel> {
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(14),
-                child: _poster(_selectedPoster ?? poster),
+                child: _poster(poster ?? widget.card.posterUrl),
               ),
             ),
             const SizedBox(width: 20),
@@ -545,15 +637,27 @@ class HongguoPanelState extends State<HongguoPanel> {
                           autofocus: true,
                           onPressed: () => widget.onPreview(show, first),
                           icon: const Icon(Icons.play_arrow),
-                          label: const Text('预览第 1 集'),
+                          label: const Text('首集试看'),
                         ),
-                      _officialButton(autofocus: !preview),
+                      _officialButton(autofocus: !_loading && !preview),
+                      if (retry)
+                        TextButton.icon(
+                          onPressed: _retry,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('重试'),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 10),
+                  _personalActions(),
+                  const SizedBox(height: 10),
                   Text(
-                    preview
-                        ? '应用内仅支持首集试看。如无法预览，请前往红果官网详情。'
+                    _loading
+                        ? '正在核实首集试看…'
+                        : preview
+                        ? '其余分集请前往红果官网观看。'
+                        : retry
+                        ? '首集试看信息加载失败，请重试或前往红果官网。'
                         : '暂无首集试看，请前往红果官网详情。',
                     style: const TextStyle(color: Colors.white70),
                   ),
@@ -591,4 +695,78 @@ class HongguoPanelState extends State<HongguoPanel> {
       ],
     );
   }
+
+  Widget _personalActions() => ListenableBuilder(
+    listenable: widget.library,
+    builder: (_, _) {
+      final library = widget.library;
+      final id = 'hg-$_selectedId';
+      final following = library.following.contains(id);
+      final favorite = library.favorites.contains(id);
+      return Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        children: [
+          TextButton.icon(
+            key: const ValueKey('hgFollow'),
+            onPressed: () => _persist(library.setFollowing(id, !following)),
+            icon: Icon(following ? Icons.done : Icons.add),
+            label: Text(following ? '已追剧' : '加入追剧'),
+          ),
+          TextButton.icon(
+            key: const ValueKey('hgFavorite'),
+            onPressed: () => _persist(library.setFavorite(id, !favorite)),
+            icon: Icon(favorite ? Icons.favorite : Icons.favorite_outline),
+            label: Text(favorite ? '已收藏' : '收藏本剧'),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+Widget _page(BuildContext context, List<Widget> children) => FocusScope(
+  autofocus: true,
+  child: SingleChildScrollView(
+    primary: false,
+    padding: EdgeInsets.symmetric(
+      horizontal: MediaQuery.sizeOf(context).width * .048,
+      vertical: 20,
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
+  ),
+);
+
+Widget _error(String message, VoidCallback retry) => Column(
+  children: [
+    Text(message),
+    TextButton.icon(
+      autofocus: true,
+      onPressed: retry,
+      icon: const Icon(Icons.refresh),
+      label: const Text('重试'),
+    ),
+  ],
+);
+
+Widget _poster(Uri? url) {
+  const placeholder = ColoredBox(
+    color: Color(0xff322723),
+    child: Center(child: Icon(Icons.movie_outlined, color: _gold)),
+  );
+  return AspectRatio(
+    aspectRatio: .75,
+    child: url == null
+        ? placeholder
+        : Image.network(
+            url.toString(),
+            fit: BoxFit.cover,
+            cacheWidth: 420,
+            excludeFromSemantics: true,
+            errorBuilder: (_, _, _) => placeholder,
+          ),
+  );
 }

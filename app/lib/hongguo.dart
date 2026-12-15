@@ -255,10 +255,13 @@ class HongguoSource {
       final total = int.tryParse('${node['numberOfEpisodes']}');
       final entries = <int, Episode>{};
       final seen = <String>{};
-      var rejectedFirst = false;
+      final firstUrl = '$_origin/player/$seriesId';
+      var listsFirst = false;
       for (final item in items is List ? items : const []) {
-        if (item is _Json && item['episodeNumber']?.toString() == '1') {
-          rejectedFirst = true;
+        if (item is _Json &&
+            (item['episodeNumber']?.toString() == '1' ||
+                item['url'] == firstUrl)) {
+          listsFirst = true;
         }
         if (item case {
           '@type': 'TVEpisode',
@@ -273,7 +276,7 @@ class HongguoSource {
             continue;
           }
           if (n == 1
-              ? url != '$_origin/player/$seriesId'
+              ? url != firstUrl
               : _link.firstMatch(url)?[1] != seriesId) {
             continue;
           }
@@ -288,7 +291,7 @@ class HongguoSource {
         }
       }
       final description = node['description'], genres = node['genre'];
-      if (rejectedFirst && !entries.containsKey(1)) {
+      if (listsFirst && !entries.containsKey(1)) {
         throw const FormatException('红果首集与当前剧目不匹配');
       }
       final posterUrl = poster(node['image']);

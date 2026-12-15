@@ -14,34 +14,36 @@ const _tabs = [
 ];
 const _muted = Color(0xffa0a0a9);
 
+const _missingPhoto = ColoredBox(
+  color: panel,
+  child: Center(child: Icon(Icons.movie_outlined)),
+);
+
+Widget _networkPhoto(Uri? url, int width, Alignment alignment) {
+  if (url == null) return _missingPhoto;
+  return Image.network(
+    url.toString(),
+    fit: BoxFit.cover,
+    alignment: alignment,
+    cacheWidth: width,
+    excludeFromSemantics: true,
+    errorBuilder: (_, _, _) => _missingPhoto,
+  );
+}
+
 Widget _photo(
   Drama d, {
   int width = 420,
   Alignment alignment = Alignment.center,
 }) {
-  const fallback = ColoredBox(
-    color: panel,
-    child: Center(child: Icon(Icons.movie_outlined)),
-  );
-  if (d.isOnline) {
-    final url = d.posterUrl;
-    if (url == null) return fallback;
-    return Image.network(
-      url.toString(),
-      fit: BoxFit.cover,
-      alignment: alignment,
-      cacheWidth: width,
-      excludeFromSemantics: true,
-      errorBuilder: (_, _, _) => fallback,
-    );
-  }
+  if (d.isOnline) return _networkPhoto(d.posterUrl, width, alignment);
   return Image.asset(
     'assets/posters/${d.id}.jpg',
     fit: BoxFit.cover,
     alignment: alignment,
     cacheWidth: width,
     excludeFromSemantics: true,
-    errorBuilder: (_, _, _) => fallback,
+    errorBuilder: (_, _, _) => _missingPhoto,
   );
 }
 
@@ -59,15 +61,6 @@ BoxDecoration _glass(double r) => BoxDecoration(
 );
 
 extension _Discover on _LoungeState {
-  List<Drama> get recent {
-    final history = library.progress.keys.toList().reversed;
-    final shows = {
-      for (final d in catalog.items)
-        for (final e in d.episodes) e.id: d,
-    };
-    return history.map((id) => shows[id]).whereType<Drama>().toSet().toList();
-  }
-
   Episode resumeEpisode(Drama d) {
     for (final id in library.progress.keys.toList().reversed) {
       for (final e in d.episodes) {
@@ -77,7 +70,9 @@ extension _Discover on _LoungeState {
     return d.episodes.first;
   }
 
-  Widget ambient(Drama d) => Stack(
+  Widget ambient(Drama d) => browseBackground(_BrowseCard.local(d));
+
+  Widget browseBackground(_BrowseCard d) => Stack(
     fit: StackFit.expand,
     children: [
       if (showBackdrop) ...[
@@ -114,7 +109,7 @@ extension _Discover on _LoungeState {
                 sigmaY: 34,
                 tileMode: ui.TileMode.clamp,
               ),
-              child: _photo(d, width: 96, alignment: const Alignment(0, -.45)),
+              child: d.photo(width: 96, alignment: const Alignment(0, -.45)),
             ),
           ),
         ),
@@ -293,10 +288,17 @@ extension _Discover on _LoungeState {
     );
   }
 
-  Widget spotlight(double s, List<Drama> features) {
-    final d = features[feature % features.length];
-    void step(int delta) =>
-        refresh(() => feature = (feature + delta) % features.length);
+  Widget spotlight(double s, List<_BrowseCard> features, int current) {
+    final d = features[current];
+    final show = d.drama;
+    void select(int index) => refresh(() {
+      if (show == null) {
+        featuredId = features[index].id;
+      } else {
+        feature = index;
+      }
+    });
+    void step(int delta) => select((current + delta) % features.length);
     Widget edge(Widget button, LogicalKeyboardKey key, int direction) =>
         CallbackShortcuts(
           bindings: {
@@ -331,8 +333,7 @@ extension _Discover on _LoungeState {
                   Transform.scale(
                     scale: 1.31,
                     alignment: Alignment.centerLeft,
-                    child: _photo(
-                      d,
+                    child: d.photo(
                       width: 1440,
                       alignment: const Alignment(0, -.68),
                     ),
@@ -350,7 +351,10 @@ extension _Discover on _LoungeState {
                     ),
                   ),
                 ] else
-                  _photo(d, width: 1280, alignment: const Alignment(0, -.2)),
+                  d.photo(
+                    width: 1280,
+                    alignment: Alignment(0, show == null ? -.65 : -.2),
+                  ),
                 const DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
@@ -378,9 +382,12 @@ extension _Discover on _LoungeState {
                 ),
                 Positioned(
                   left: 27 * s,
+                  right: 50 * s,
                   top: 26 * s,
                   child: Text(
                     d.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 30 * s,
                       color: Colors.white,
@@ -393,19 +400,21 @@ extension _Discover on _LoungeState {
                   left: 27 * s,
                   top: 77 * s,
                   child: Text(
-                    '共 ${d.episodes.length} 集 · ${d.genre}',
+                    show == null
+                        ? '红果短剧 · 综合热播榜 第${current + 1}名'
+                        : '${d.badge} · ${show.genre}',
                     style: TextStyle(
                       fontSize: 15 * s,
                       color: Colors.white.withValues(alpha: .84),
                     ),
                   ),
                 ),
-                Positioned(
+                if (show != null) Positioned(
                   left: 27 * s,
                   top: 113 * s,
                   right: 90 * s,
                   child: Text(
-                    d.summary,
+                    show.summary,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -423,10 +432,14 @@ extension _Discover on _LoungeState {
                   child: edge(
                     pill(
                       s,
-                      '播放',
-                      () => watch(d, resumeEpisode(d)),
-                      key: const ValueKey('spotlight-play'),
-                      icon: Icons.play_arrow_rounded,
+                      show == null ? '上一部' : '播放',
+                      () => show == null
+                          ? step(-1)
+                          : unawaited(watch(show, resumeEpisode(show))),
+                      key: ValueKey(show == null ? 'spotlight-prev' : 'spotlight-play'),
+                      icon: show == null
+                          ? Icons.chevron_left
+                          : Icons.play_arrow_rounded,
                       large: true,
                     ),
                     LogicalKeyboardKey.arrowLeft,
@@ -442,7 +455,9 @@ extension _Discover on _LoungeState {
                     pill(
                       s,
                       '详情',
-                      () => openDetail(d),
+                      () => show == null
+                          ? openHongguo(d.hongguo!)
+                          : openDetail(show),
                       key: const ValueKey('spotlight-detail'),
                       icon: Icons.info_outline_rounded,
                       large: true,
@@ -452,11 +467,11 @@ extension _Discover on _LoungeState {
                     1,
                   ),
                 ),
-                Positioned(
+                if (show != null) Positioned(
                   left: 27 * s,
                   top: 220 * s,
                   child: Text(
-                    '共 ${d.episodes.length} 集',
+                    d.badge,
                     style: TextStyle(color: Colors.white38, fontSize: 15 * s),
                   ),
                 ),
@@ -469,16 +484,16 @@ extension _Discover on _LoungeState {
                       for (int i = 0; i < features.length; i++)
                         GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: () => refresh(() => feature = i),
+                          onTap: () => select(i),
                           child: Padding(
                             padding: EdgeInsets.symmetric(
                               horizontal: 2.4 * s,
                               vertical: 12 * s,
                             ),
                             child: Container(
-                              width: (feature == i ? 17 : 6) * s,
+                              width: (current == i ? 17 : 6) * s,
                               decoration: BoxDecoration(
-                                color: feature == i
+                                color: current == i
                                     ? Colors.white
                                     : Colors.white38,
                                 borderRadius: BorderRadius.circular(6 * s),
@@ -492,7 +507,7 @@ extension _Discover on _LoungeState {
                 Positioned.fill(
                   child: IgnorePointer(
                     child: Semantics(
-                      label: '推荐 ${feature + 1} / ${features.length}',
+                      label: '推荐 ${current + 1} / ${features.length}',
                       onIncrease: () => step(1),
                       onDecrease: () => step(-1),
                     ),
@@ -506,16 +521,21 @@ extension _Discover on _LoungeState {
     );
   }
 
-  Widget poster(Drama d, int index, double s, {String? shelf}) {
-    final time = library.progress[resumeEpisode(d).id] ?? 0;
+  Widget poster(_BrowseCard d, int index, double s, {String? shelf}) {
+    final show = d.drama;
+    final episodeId = show == null ? '${d.id}-1' : resumeEpisode(show).id;
+    final time = library.progress[episodeId] ?? 0;
     return SizedBox(
+      key: ValueKey('tile-${shelf ?? ''}-${d.id}'),
       width: 160 * s,
       child: TextButton(
         key: ValueKey(shelf == null ? d.id : '$shelf-${d.id}'),
-        focusNode: tab == 0
+        focusNode: tab == 0 && show != null
             ? null
             : posterNodes.putIfAbsent(d.id, FocusNode.new),
-        onPressed: () => openDetail(d, index: tab == 0 ? null : index),
+        onPressed: () => show == null
+            ? openHongguo(d.hongguo!, index: index)
+            : openDetail(show, index: tab == 0 ? null : index),
         style: TextButton.styleFrom(
           padding: EdgeInsets.zero,
           minimumSize: Size.zero,
@@ -534,7 +554,7 @@ extension _Discover on _LoungeState {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    _PosterArt(d),
+                    if (show == null) d.photo() else _PosterArt(show),
                     Positioned(
                       left: 6 * s,
                       bottom: 5 * s,
@@ -548,9 +568,7 @@ extension _Discover on _LoungeState {
                           borderRadius: BorderRadius.circular(5 * s),
                         ),
                         child: Text(
-                          time > 0
-                              ? '续播 ${_time(time)}'
-                              : '共 ${d.episodes.length} 集',
+                          time > 0 ? '续播 ${_time(time)}' : d.badge,
                           style: TextStyle(
                             color: Colors.white70,
                             fontSize: 12 * s,
@@ -589,41 +607,72 @@ extension _Discover on _LoungeState {
       return HongguoPanel(
         key: hongguoPanel,
         source: widget.hongguo,
+        feed: feed,
+        library: library,
         onBack: () => navigate(0),
         onPreview: (d, e) => unawaited(watch(d, e, isPreview: true)),
       );
     }
     if (tab == _onlineTab) return onlinePanel();
     final genres = ['全部', ...catalog.items.map((d) => d.genre).toSet()];
+    final hot = usingHongguo ? feed.cardsFor(_hotRank) : const <HongguoCard>[];
+    final loadingHome = usingHongguo &&
+        hot.isEmpty &&
+        !feed.failed.contains(_hotRank) &&
+        !feed.loaded.contains(_hotRank);
     final features = [...catalog.items];
     final lantern = features.indexWhere((d) => d.id == 'lantern');
     if (lantern > 1) features.insert(1, features.removeAt(lantern));
-    final slides = features.take(6).toList();
-    final selected = slides[feature % slides.length];
+    final slides = hot.isNotEmpty
+        ? hot.take(6).map(_BrowseCard.hongguo).toList()
+        : features.take(6).map(_BrowseCard.local).toList();
+    final current = hot.isEmpty
+        ? feature % slides.length
+        : slides.indexWhere((d) => d.id == featuredId).clamp(0, slides.length - 1);
+    final selected = slides[current];
     final ranks = catalog.boards.keys.toList();
     final newest = catalog.boards['新剧榜'] ?? catalog.items;
-    final entries = switch (tab) {
-      1 =>
-        catalog.items.where((d) => library.following.contains(d.id)).toList(),
+    final splitSearch = usingHongguo && tab == 8;
+    final localMatches = tab == 8
+        ? catalog.search(search.text)
+              .where((d) => !splitSearch || !d.isOnline)
+              .map(_BrowseCard.local)
+              .toList()
+        : const <_BrowseCard>[];
+    final slug = tab == 4 ? _newRank : tab == 5 ? rank : _hotRank;
+    final List<_BrowseCard> entries = switch (tab) {
+      1 => personal(library.following),
       2 => recent,
-      3 => switch (calendarFilter) {
+      3 => (switch (calendarFilter) {
         0 => newest,
         1 => catalog.items,
         _ =>
           catalog.items.where((d) => library.reserved.contains(d.id)).toList(),
-      },
-      4 => newest,
-      5 => catalog.boards.values.elementAt(board),
+      }).map(_BrowseCard.local).toList(),
+      4 || 5 when usingHongguo =>
+        feed.cardsFor(slug).map(_BrowseCard.hongguo).toList(),
+      4 => newest.map(_BrowseCard.local).toList(),
+      5 => catalog.boards.values.elementAt(board).map(_BrowseCard.local).toList(),
       6 =>
         catalog.items
             .where((d) => category == 0 || d.genre == genres[category])
+            .map(_BrowseCard.local)
             .toList(),
-      7 =>
-        catalog.items.where((d) => library.favorites.contains(d.id)).toList(),
-      8 => catalog.search(search.text),
-      _ => [...catalog.items.where((d) => d != selected).take(5), selected],
+      7 => personal(library.favorites),
+      8 => usingHongguo ? hongguoMatches() : localMatches,
+      0 when loadingHome => const [],
+      0 when hot.isNotEmpty => hot.map(_BrowseCard.hongguo).toList(),
+      0 => [
+        ...catalog.items.where((d) => d != selected.drama).take(5).map(_BrowseCard.local),
+        selected,
+      ],
+      _ => const [],
     };
-    results = entries;
+    final visible = usingHongguo ? entries.take(visibleCards) : entries;
+    results = [
+      for (final d in entries) d.id,
+      if (splitSearch) for (final d in localMatches) d.id,
+    ];
     return LayoutBuilder(
       builder: (context, box) {
         final s = box.maxWidth / 1264;
@@ -634,7 +683,7 @@ extension _Discover on _LoungeState {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              ambient(selected),
+              browseBackground(selected),
               Column(
                 children: [
                   SizedBox(height: 100 * s),
@@ -661,8 +710,22 @@ extension _Discover on _LoungeState {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const SizedBox(width: double.infinity),
-                              if (tab == 0) spotlight(s, slides),
-                              if (tab == 5 || tab == 6)
+                              if (tab == 0)
+                                if (loadingHome) loadingBanner(s)
+                                else spotlight(s, slides, current),
+                              if (tab == 5 && usingHongguo)
+                                Wrap(
+                                  spacing: 6,
+                                  children: [
+                                    for (final list in hongguoRanks.entries)
+                                      link(
+                                        list.value,
+                                        () => selectRank(list.key),
+                                        selected: list.key == rank,
+                                      ),
+                                  ],
+                                )
+                              else if (tab == 5 || tab == 6)
                                 Wrap(
                                   spacing: 6,
                                   children: [
@@ -726,9 +789,9 @@ extension _Discover on _LoungeState {
                                           '已上线剧目',
                                           '已预约的剧',
                                         ][calendarFilter],
-                                        5 => ranks[board],
+                                        5 => usingHongguo ? hongguoRanks[rank]! : ranks[board],
                                         7 => '我的收藏',
-                                        8 => '搜索结果',
+                                        8 => splitSearch ? '红果短剧 · 八榜搜索' : '搜索结果',
                                         _ => _tabs[tab],
                                       },
                                       style: TextStyle(
@@ -740,40 +803,22 @@ extension _Discover on _LoungeState {
                                     ),
                                     if (tab == 0) ...[
                                       const Spacer(),
-                                      SizedBox(
-                                        width: 120 * s,
-                                        height: 34 * s,
-                                        child: pill(
-                                          .84 * s,
-                                          '红果短剧',
-                                          () => navigate(_hongguoTab),
-                                          icon: Icons.live_tv,
-                                          focusNode: hongguoEntry,
-                                          large: true,
-                                          key: const ValueKey('hongguoOpen'),
-                                        ),
-                                      ),
-                                      SizedBox(width: 12 * s),
-                                      SizedBox(
-                                        width: 120 * s,
-                                        height: 34 * s,
-                                        child: pill(
-                                          .84 * s,
-                                          '在线片库',
-                                          openOnline,
-                                          icon: Icons.public,
-                                          focusNode: onlineEntry,
-                                          large: true,
-                                          key: const ValueKey('onlineOpen'),
-                                        ),
-                                      ),
-                                      SizedBox(width: 26 * s),
+                                      homeSources(s),
                                     ],
                                   ],
                                 ),
                               ),
+                              if (usingHongguo && ((tab == 0 && !loadingHome) || tab == 4 || tab == 5))
+                                sourceStatus(slug),
+                              if (splitSearch) searchStatus(entries.isEmpty),
                               if (tab == 9) ...[
                                 const Text('界面与播放', style: _heading),
+                                if (canChangeSource)
+                                  SwitchListTile(
+                                    title: const Text('仅使用本地片库'),
+                                    value: feed.localOnly,
+                                    onChanged: (_) => toggleSource(),
+                                  ),
                                 SwitchListTile(
                                   title: const Text('自动连播'),
                                   subtitle: const Text('一集播完自动进入下一集'),
@@ -821,7 +866,8 @@ extension _Discover on _LoungeState {
                                 link('手机遥控', pairing, icon: Icons.phonelink),
                                 link('返回发现', back, icon: Icons.arrow_back),
                               ] else ...[
-                                if (entries.isEmpty)
+                                if (entries.isEmpty && tab != 0 &&
+                                    !(usingHongguo && (tab == 4 || tab == 5 || tab == 8)))
                                   Text(
                                     switch (tab) {
                                       1 => '还没有追剧，在详情中选择「加入追剧」',
@@ -838,11 +884,32 @@ extension _Discover on _LoungeState {
                                   spacing: posterGap * s,
                                   runSpacing: 20 * s,
                                   children: [
-                                    for (final (i, d) in entries.indexed)
+                                    for (final (i, d) in visible.indexed)
                                       poster(d, i, tileScale),
                                   ],
                                 ),
-                                if (tab == 0)
+                                if (visible.length < entries.length)
+                                  link(
+                                    '加载更多',
+                                    () => refresh(() => visibleCards += _cardBatch),
+                                    icon: Icons.expand_more,
+                                  ),
+                                if (splitSearch) ...[
+                                  const SizedBox(height: 24),
+                                  const Text('本地片库', style: _heading),
+                                  const SizedBox(height: 12),
+                                  if (localMatches.isEmpty)
+                                    const Text('没有找到相关本地剧目'),
+                                  Wrap(
+                                    spacing: posterGap * s,
+                                    runSpacing: 20 * s,
+                                    children: [
+                                      for (final (i, d) in localMatches.indexed)
+                                        poster(d, i + entries.length, tileScale),
+                                    ],
+                                  ),
+                                ],
+                                if (tab == 0 && hot.isEmpty && !loadingHome)
                                   for (final shelf
                                       in catalog.boards.entries.skip(1)) ...[
                                     Padding(
@@ -867,7 +934,7 @@ extension _Discover on _LoungeState {
                                         for (final (i, d)
                                             in shelf.value.indexed)
                                           poster(
-                                            d,
+                                            _BrowseCard.local(d),
                                             i,
                                             tileScale,
                                             shelf: shelf.key,

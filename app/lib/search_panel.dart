@@ -1,7 +1,26 @@
 part of 'main.dart';
 
 extension _SearchPanel on _LoungeState {
+  Widget searchStatus(bool empty) {
+    if (feed.loading.isNotEmpty) {
+      return feedNotice('正在加载红果榜单，已完成 ${feed.loaded.length} / 8', null);
+    }
+    if (feed.failed.isNotEmpty) {
+      return feedNotice(
+        '有 ${feed.failed.length} 个榜单暂时不可用，结果可能不完整',
+        () => unawaited(feed.retryFailed()),
+      );
+    }
+    if (feed.cards.isEmpty && empty) {
+      return feedNotice('红果榜单暂无剧目', () => unawaited(feed.loadAll(refresh: true)));
+    }
+    return empty ? const Text('八个榜单中没有找到相关剧目') : const SizedBox.shrink();
+  }
+
   Widget searchPanel(double s) {
+    final popular = usingHongguo
+        ? feed.cardsFor(_hotRank).map((d) => d.title)
+        : catalog.boards.values.first.map((d) => d.title);
     void type(String key) {
       final text = search.text;
       final range = search.selection;
@@ -39,7 +58,7 @@ extension _SearchPanel on _LoungeState {
               borderRadius: BorderRadius.all(Radius.circular(32)),
             ),
             prefixIcon: const Icon(Icons.search),
-            hintText: '搜索剧名或拼音首字母',
+            hintText: usingHongguo ? '搜索剧名、红果剧号或官网详情链接' : '搜索剧名或拼音首字母',
             suffixIcon: IconButton(
               tooltip: '清空',
               onPressed: () => refresh(search.clear),
@@ -78,7 +97,7 @@ extension _SearchPanel on _LoungeState {
               link('清空历史', () => unawaited(persist(library.clearHistory()))),
             ],
           ),
-        if (search.text.isEmpty)
+        if (search.text.isEmpty && popular.isNotEmpty)
           Padding(
             padding: EdgeInsets.only(top: 12 * s),
             child: Wrap(
@@ -88,10 +107,10 @@ extension _SearchPanel on _LoungeState {
                   '热搜   ',
                   style: TextStyle(fontSize: 18 * s, color: Colors.white70),
                 ),
-                for (final drama in catalog.boards.values.first.take(4))
+                for (final title in popular.take(4))
                   link(
-                    drama.title,
-                    () => refresh(() => search.text = drama.title),
+                    title,
+                    () => refresh(() => search.text = title),
                   ),
               ],
             ),

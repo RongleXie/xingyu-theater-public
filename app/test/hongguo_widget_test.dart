@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/hongguo.dart';
+import 'package:xingyu/hongguo_feed.dart';
 import 'package:xingyu/hongguo_panel.dart';
 import 'package:xingyu/main.dart';
 
@@ -12,6 +13,8 @@ class _Source implements HongguoSource {
   final requests = <String>[];
   final ranks = <Completer<List<HongguoCard>>>[];
   final details = <Completer<Drama>>[];
+  final lookups = <String>[];
+  Completer<Uri>? checking;
 
   @override
   Future<List<HongguoCard>> rank(String slug) {
@@ -28,7 +31,11 @@ class _Source implements HongguoSource {
   }
 
   @override
-  Future<Uri> resolve(Episode episode) => throw StateError('unexpected lookup');
+  Future<Uri> resolve(Episode episode) async {
+    lookups.add(episode.id);
+    if (checking != null) return checking!.future;
+    return Uri.https('hongguoduanju.com', '/video/public/v1_first/360p.mp4');
+  }
 }
 
 void main() {
@@ -53,6 +60,8 @@ void main() {
     ],
   );
   late _Source source;
+  late Library library;
+  late HongguoFeed feed;
   late GlobalKey<HongguoPanelState> key;
   late List<String> previews;
   Future<void> boot(WidgetTester t, Size size) async {
@@ -61,6 +70,10 @@ void main() {
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
     source = _Source();
+    library = await Library.temporary();
+    feed = HongguoFeed(source, library);
+    addTearDown(library.dispose);
+    addTearDown(feed.dispose);
     key = GlobalKey<HongguoPanelState>();
     previews = [];
     await t.pumpWidget(
@@ -69,12 +82,15 @@ void main() {
           body: HongguoPanel(
             key: key,
             source: source,
+            library: library,
+            feed: feed,
             onBack: () {},
             onPreview: (d, e) => previews.add(e.id),
           ),
         ),
       ),
     );
+    await t.pump();
     expect(source.requests, ['hot-real-drama']);
   }
 
@@ -95,11 +111,11 @@ void main() {
 
   testWidgets('direct lookup works when all ranks time out', (t) async {
     await boot(t, const Size(640, 360));
-    source.ranks.single.complete(cards);
+    source.ranks.single.completeError(TimeoutException('timeout'));
     await t.pumpAndSettle();
     expect(find.textContaining('部分剧目可在应用内试看首集'), findsOneWidget);
     await tap(t, find.byKey(const ValueKey('hgAllRanks')));
-    for (var i = 1; i <= hongguoRanks.length; i++) {
+    for (var i = 1; i < hongguoRanks.length; i++) {
       source.ranks[i].completeError(TimeoutException('timeout'));
       await t.pump();
     }
@@ -128,7 +144,7 @@ void main() {
       source.ranks.single.complete(cards);
       await t.pumpAndSettle();
       await tap(t, find.byKey(const ValueKey('hgAllRanks')));
-      for (var i = 1; i <= hongguoRanks.length; i++) {
+      for (var i = 1; i < hongguoRanks.length; i++) {
         final slug = source.requests[i];
         if (slug == 'followed-drama') {
           source.ranks[i].completeError(const FormatException());
@@ -151,18 +167,97 @@ void main() {
       await t.enterText(search, '新剧27');
       await t.pumpAndSettle();
       expect(find.text('星河'), findsNothing);
-      expect(source.requests.length, 9);
+      expect(source.requests.length, 8);
       await tap(t, find.text('重试'));
       expect(find.byKey(const ValueKey('hgCard-28')), findsOneWidget);
       expect(source.requests.last, 'followed-drama');
       source.ranks.last.complete(cards);
       await t.pumpAndSettle();
-      expect(source.requests.length, 10);
+      expect(source.requests.length, 9);
       expect(find.text('未加载 · 收藏榜'), findsNothing);
       expect(find.byKey(const ValueKey('hgCard-28')), findsOneWidget);
       expect(find.text('星河'), findsNothing);
     },
   );
+
+  for (final inserted in [1, 25]) {
+    testWidgets('restore the same card after $inserted earlier entries', (t) async {
+      await boot(t, const Size(640, 360));
+      source.ranks.single.completeError(TimeoutException('timeout'));
+      await t.pumpAndSettle();
+      await tap(t, find.byKey(const ValueKey('hgAllRanks')));
+      for (var i = 1; i < hongguoRanks.length; i++) {
+        source.ranks[i].complete(i == 1 ? cards : []);
+        await t.pump();
+      }
+      await t.pumpAndSettle();
+      await tap(t, find.text('重试'));
+      expect(source.requests, [...hongguoRanks.keys, 'hot-real-drama']);
+      await tap(t, first);
+      source.details.single.complete(show());
+      source.ranks.last.complete([
+        for (var i = 0; i < inserted; i++)
+          HongguoCard(id: '9$i', title: '新排名$i'),
+      ]);
+      await t.pumpAndSettle();
+      await tap(t, find.text('返回榜单'));
+      await t.pumpAndSettle();
+      final original = find.byKey(ValueKey('hgCard-$inserted'));
+      expect(t.widget<TextButton>(original).focusNode!.hasFocus, isTrue);
+      expect(original.hitTestable(), findsOneWidget);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pump();
+      expect(source.requests.last, '123');
+      expect(source.details, hasLength(2));
+      source.details.last.complete(show());
+      await t.pumpAndSettle();
+    });
+  }
+
+  testWidgets('removed card returns focus to direct lookup', (t) async {
+    await boot(t, const Size(640, 360));
+    source.ranks.single.complete(cards);
+    await t.pumpAndSettle();
+    await tap(t, first);
+    source.details.single.complete(show());
+    await t.pumpAndSettle();
+    final refresh = feed.load('hot-real-drama', refresh: true);
+    await t.pump();
+    source.ranks.last.complete([cards.last]);
+    await refresh;
+    await t.pumpAndSettle();
+    await tap(t, find.text('返回榜单'));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(find.text('星河'), findsNothing);
+    expect(find.text('长夜'), findsOneWidget);
+    expect(t.widget<TextButton>(direct).focusNode!.hasFocus, isTrue);
+    expect(direct.hitTestable(), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pumpAndSettle();
+    expect(input, findsOneWidget);
+  });
+
+  testWidgets('no preview button until a public address is verified', (t) async {
+    await boot(t, const Size(640, 360));
+    source.ranks.single.complete(cards);
+    await t.pumpAndSettle();
+    await tap(t, first);
+    source.checking = Completer<Uri>();
+    source.details.single.complete(show());
+    await t.pump();
+    await t.pump();
+    expect(source.lookups, ['hg-123-1']);
+    expect(preview, findsNothing);
+    expect(official, findsOneWidget);
+    source.checking!.completeError(const HongguoNoPreview());
+    await t.pumpAndSettle();
+    expect(preview, findsNothing);
+    expect(official, findsOneWidget);
+    expect(find.textContaining('暂无首集试看'), findsOneWidget);
+    expect(find.byKey(const ValueKey('hg-123-2')), findsOneWidget);
+    expect(previews, isEmpty);
+  });
 
   testWidgets(
     'reject invalid input, show a verified off-list title with no episodes',
@@ -193,6 +288,16 @@ void main() {
       expect(find.text('榜外剧'), findsOneWidget);
       expect(find.text('全剧 30 集 · 官网列出 0 集'), findsOneWidget);
       expect(find.text('官网暂未列出可用分集'), findsOneWidget);
+      expect(feed.find('789')?.title, '榜外剧');
+      await tap(t, find.byKey(const ValueKey('hgFavorite')));
+      await t.pumpAndSettle();
+      await tap(t, find.byKey(const ValueKey('hgFollow')));
+      await t.pumpAndSettle();
+      expect(library.favorites, contains('hg-789'));
+      expect(library.following, contains('hg-789'));
+      expect(find.text('已追剧'), findsOneWidget);
+      expect(find.text('已收藏'), findsOneWidget);
+      expect(source.lookups, isEmpty);
       expect(official, findsOneWidget);
       expect(preview, findsNothing);
       expect(key.currentState!.goBack(), isTrue);
