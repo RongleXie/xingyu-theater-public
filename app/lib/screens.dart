@@ -42,6 +42,7 @@ extension _Screens on _LoungeState {
     builder: (context, box) {
       final s = (box.maxWidth / 1264).clamp(.7, 1.6);
       final next = resumeEpisode(d);
+      final returned = d.episodes.indexWhere((e) => e.id == lastPlayedId);
       final following = library.following.contains(d.id);
       final favorite = library.favorites.contains(d.id);
       final reserved = library.reserved.contains(d.id);
@@ -54,7 +55,8 @@ extension _Screens on _LoungeState {
             scale: s,
             online: d.isOnline,
             count: d.episodes.length,
-            initial: d.episodes.indexOf(next),
+            active: !watching,
+            initial: returned >= 0 ? returned : d.episodes.indexOf(next),
             header: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

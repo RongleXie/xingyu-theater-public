@@ -7,12 +7,14 @@ class _EpisodeGrid extends StatefulWidget {
     required this.header,
     required this.count,
     required this.initial,
+    required this.active,
     required this.scale,
     this.online = false,
     required this.itemBuilder,
   });
   final Widget header;
   final int count, initial;
+  final bool active;
   final double scale;
   final bool online;
   final Widget Function(int, FocusNode) itemBuilder;
@@ -30,8 +32,18 @@ class _EpisodeGridState extends State<_EpisodeGrid> {
   @override
   void initState() {
     super.initState();
+    if (widget.active) _focusAfterLayout();
+  }
+
+  @override
+  void didUpdateWidget(_EpisodeGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) _focusAfterLayout();
+  }
+
+  void _focusAfterLayout() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus(widget.initial);
+      if (mounted && widget.active) _focus(widget.initial);
     });
   }
 

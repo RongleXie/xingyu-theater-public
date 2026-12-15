@@ -130,6 +130,7 @@ extension _Discover on _LoungeState {
     IconData? icon,
     bool active = false,
     bool focus = false,
+    FocusNode? focusNode,
     bool large = false,
     bool glass = true,
     Key? key,
@@ -151,6 +152,7 @@ extension _Discover on _LoungeState {
     child: TextButton(
       key: key,
       autofocus: focus,
+      focusNode: focusNode,
       onPressed: tap,
       style:
           TextButton.styleFrom(
@@ -510,7 +512,10 @@ extension _Discover on _LoungeState {
       width: 160 * s,
       child: TextButton(
         key: ValueKey(shelf == null ? d.id : '$shelf-${d.id}'),
-        onPressed: () => openDetail(d),
+        focusNode: tab == 0
+            ? null
+            : posterNodes.putIfAbsent(d.id, FocusNode.new),
+        onPressed: () => openDetail(d, index: tab == 0 ? null : index),
         style: TextButton.styleFrom(
           padding: EdgeInsets.zero,
           minimumSize: Size.zero,
@@ -618,6 +623,7 @@ extension _Discover on _LoungeState {
       8 => catalog.search(search.text),
       _ => [...catalog.items.where((d) => d != selected).take(5), selected],
     };
+    results = entries;
     return LayoutBuilder(
       builder: (context, box) {
         final s = box.maxWidth / 1264;
@@ -733,32 +739,35 @@ extension _Discover on _LoungeState {
                                       ),
                                     ),
                                     if (tab == 0) ...[
-                                      SizedBox(width: 20 * s),
+                                      const Spacer(),
                                       SizedBox(
-                                        width: 142 * s,
+                                        width: 120 * s,
                                         height: 34 * s,
                                         child: pill(
-                                          s,
+                                          .84 * s,
                                           '红果短剧',
                                           () => navigate(_hongguoTab),
                                           icon: Icons.live_tv,
+                                          focusNode: hongguoEntry,
                                           large: true,
                                           key: const ValueKey('hongguoOpen'),
                                         ),
                                       ),
-                                      SizedBox(width: 20 * s),
+                                      SizedBox(width: 12 * s),
                                       SizedBox(
-                                        width: 142 * s,
+                                        width: 120 * s,
                                         height: 34 * s,
                                         child: pill(
-                                          s,
+                                          .84 * s,
                                           '在线片库',
                                           openOnline,
                                           icon: Icons.public,
+                                          focusNode: onlineEntry,
                                           large: true,
                                           key: const ValueKey('onlineOpen'),
                                         ),
                                       ),
+                                      SizedBox(width: 26 * s),
                                     ],
                                   ],
                                 ),

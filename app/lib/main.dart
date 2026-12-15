@@ -250,6 +250,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   }
 
   Drama? detail;
+  String? lastPlayedId;
   bool watching = false, showRemote = false;
   Timer? tick;
   List<InternetAddress>? interfaces;
@@ -258,6 +259,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     if (_exitRequest != null) return;
     if (!watching) detailFocus = FocusManager.instance.primaryFocus;
     setState(() {
+      lastPlayedId = null;
       preview = isPreview ? d : null;
       detail = isPreview ? null : d;
       watching = true;
@@ -270,21 +272,43 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
 
   void refresh(VoidCallback fn) => setState(fn);
   FocusNode? browseFocus, detailFocus, remoteFocus;
+  final posterNodes = <String, FocusNode>{};
+  List<Drama> results = const [];
+  int? resultIndex;
+
   void restore(FocusNode? node) {
+    if (node == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && node?.context != null) node!.requestFocus();
+      if (!mounted || node.context == null || !node.canRequestFocus) return;
+      node.requestFocus();
+      for (final policy in [
+        ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ]) {
+        Scrollable.ensureVisible(node.context!, alignmentPolicy: policy);
+      }
     });
   }
 
-  void openDetail(Drama d) {
+  void openDetail(Drama d, {int? index}) {
     if (tab == 8) {
       unawaited(persist(library.remember(search.text)));
     }
-    browseFocus = FocusManager.instance.primaryFocus;
+    resultIndex = index;
+    lastPlayedId = null;
+    browseFocus = index == null
+        ? FocusManager.instance.primaryFocus
+        : posterNodes[d.id];
     setState(() => detail = d);
   }
 
+  final hongguoEntry = FocusNode(debugLabel: 'hongguoOpen');
+  final onlineEntry = FocusNode(debugLabel: 'onlineOpen');
+
   void navigate(int i) {
+    // Source panels replace the home subtree. Refocus once it is mounted.
+    if (i == 0 && tab == _hongguoTab) restore(hongguoEntry);
+    if (i == 0 && tab == _onlineTab) restore(onlineEntry);
     if (scroll.hasClients) scroll.jumpTo(0);
     setState(() {
       if (tab == _onlineTab && i != _onlineTab) {
@@ -306,15 +330,26 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     }
     if (watching) {
       hideTimer?.cancel();
+      lastPlayedId = player.episode?.id;
       setState(() {
         watching = false;
         preview = null;
       });
       unawaited(player.close());
-      restore(detailFocus);
+      if (detail == null) restore(detailFocus);
       return;
     }
     if (detail != null) {
+      final index = resultIndex;
+      if (index != null && results.isNotEmpty) {
+        // A favorite or followed show can disappear while its detail is open.
+        final current = results.indexWhere((d) => d.id == detail!.id);
+        final target = current >= 0
+            ? current
+            : index.clamp(0, results.length - 1);
+        browseFocus = posterNodes[results[target].id];
+      }
+      resultIndex = null;
       setState(() => detail = null);
       restore(browseFocus);
       return;
@@ -361,6 +396,11 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     player.dispose();
     library.dispose();
     scroll.dispose();
+    for (final node in posterNodes.values) {
+      node.dispose();
+    }
+    hongguoEntry.dispose();
+    onlineEntry.dispose();
     search.dispose();
     onlineSearch.dispose();
     super.dispose();
