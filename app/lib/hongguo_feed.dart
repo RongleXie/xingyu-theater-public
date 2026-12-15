@@ -108,9 +108,7 @@ class HongguoFeed extends ChangeNotifier {
   }
 
   Future<void> retryFailed() async {
-    await Future.wait([
-      for (final slug in failed) load(slug, refresh: true),
-    ]);
+    await Future.wait([for (final slug in failed) load(slug, refresh: true)]);
   }
 
   void _drain() {

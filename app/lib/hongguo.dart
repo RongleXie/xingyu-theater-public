@@ -128,7 +128,8 @@ bool hongguoUnavailable(Object error) => switch (error) {
   TimeoutException() ||
   SocketException() => true,
   HongguoHttpError(:final status) =>
-    const {404, 408, 410, 429}.contains(status) || status >= 500 && status < 600,
+    const {404, 408, 410, 429}.contains(status) ||
+        status >= 500 && status < 600,
   _ => false,
 };
 
@@ -409,9 +410,6 @@ class HongguoSource {
       }
     }
     if (missing) throw const HongguoNoPreview();
-    throw HongguoStructureError(
-      '红果首集页面结构或剧目信息不匹配',
-      unavailable: !sawVideo,
-    );
+    throw HongguoStructureError('红果首集页面结构或剧目信息不匹配', unavailable: !sawVideo);
   }
 }

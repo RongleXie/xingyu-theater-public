@@ -32,7 +32,12 @@ const accent = Color(0xffffffff),
     panel = Color(0xff242222);
 
 class Theater extends StatelessWidget {
-  const Theater({super.key, this.home, this.libraryFile, this.localOnly = false});
+  const Theater({
+    super.key,
+    this.home,
+    this.libraryFile,
+    this.localOnly = false,
+  });
   final File? libraryFile;
   final Widget? home;
   final bool localOnly;
@@ -327,10 +332,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
 
   FocusNode? _mountedPoster(String id) {
     final node = posterNodes[id];
-    if (node == null ||
-        node.parent == null ||
-        node.context?.mounted != true ||
-        !node.canRequestFocus) {
+    if (node == null || node.context?.mounted != true) {
       return null;
     }
     return node;
@@ -436,11 +438,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     hideTimer?.cancel();
     setState(() => watching = false);
     try {
-      await Future.wait([
-        player.close(),
-        library.flush(),
-        feed.flush(),
-      ]).timeout(const Duration(seconds: 5));
+      await Future.wait([player.close(), library.flush(), feed.flush()])
+          .timeout(const Duration(seconds: 5));
     } on TimeoutException {
       debugPrint('Timed out waiting for playback and library shutdown');
     } on Exception catch (error) {

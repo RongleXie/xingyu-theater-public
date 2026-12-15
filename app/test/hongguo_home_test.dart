@@ -67,7 +67,8 @@ void main() {
     PlaybackBackend Function(Uri)? networkFactory,
   }) async {
     final library = profile ?? await Library.temporary();
-    PlaybackBackend unavailable(Uri _) => throw StateError('test decoder unavailable');
+    PlaybackBackend unavailable(Uri _) =>
+        throw StateError('test decoder unavailable');
     final player = Playback(
       library,
       catalog,
@@ -174,7 +175,9 @@ void main() {
     expect(byKey('hgPreview'), findsOneWidget);
   });
 
-  testWidgets('a late home request cannot replace a local selection', (t) async {
+  testWidgets('a late home request cannot replace a local selection', (
+    t,
+  ) async {
     final pending = Completer<List<HongguoCard>>();
     final source = _Source()..respond = (_) => pending.future;
     final library = await Library.temporary();
@@ -217,7 +220,9 @@ void main() {
     });
   }
 
-  testWidgets('failure and empty rank fall back to local with retry', (t) async {
+  testWidgets('failure and empty rank fall back to local with retry', (
+    t,
+  ) async {
     final source = _Source();
     source.respond = (_) async => switch (source.requests.length) {
       1 => throw const SocketException('offline'),
@@ -276,7 +281,10 @@ void main() {
       await tap(t, byKey('hg-300'));
       expect(source.details.last, '300');
       await back(t);
-      expect(t.widget<TextField>(find.byType(TextField)).controller!.text, query);
+      expect(
+        t.widget<TextField>(find.byType(TextField)).controller!.text,
+        query,
+      );
       expect(t.widget<TextButton>(byKey('hg-300')).focusNode!.hasFocus, isTrue);
     }
   });
@@ -296,8 +304,7 @@ void main() {
     await t.pumpAndSettle();
     await tap(t, byKey('hg-100'));
     first.complete([
-      for (int i = 1; i <= 30; i++)
-        HongguoCard(id: '$i', title: '潮汐 $i'),
+      for (int i = 1; i <= 30; i++) HongguoCard(id: '$i', title: '潮汐 $i'),
     ]);
     await t.pumpAndSettle();
     await back(t);
@@ -306,36 +313,37 @@ void main() {
     expect(byKey('hg-100').hitTestable(), findsOneWidget);
   });
 
-  testWidgets('returning from a reordered or removed Hongguo title focuses the current card', (
-    t,
-  ) async {
-    final source = _Source();
-    source.respond = (slug) async {
-      if (slug != 'hot-drama') return const <HongguoCard>[];
-      final attempt = source.requests.where((item) => item == slug).length;
-      return switch (attempt) {
-        1 => const [_hot, _new],
-        2 => const [_new, _hot],
-        _ => const [_new],
+  testWidgets(
+    'returning from a reordered or removed Hongguo title focuses the current card',
+    (t) async {
+      final source = _Source();
+      source.respond = (slug) async {
+        if (slug != 'hot-drama') return const <HongguoCard>[];
+        final attempt = source.requests.where((item) => item == slug).length;
+        return switch (attempt) {
+          1 => const [_hot, _new],
+          2 => const [_new, _hot],
+          _ => const [_new],
+        };
       };
-    };
-    await boot(t, source);
-    await tap(t, byKey('hg-100'));
-    final dynamic state = t.state(find.byType(Lounge));
-    await state.feed.load('hot-drama', refresh: true);
-    await t.pumpAndSettle();
-    await back(t);
-    expect(byKey('hg-100').hitTestable(), findsOneWidget);
-    expect(t.widget<TextButton>(byKey('hg-100')).focusNode!.hasFocus, isTrue);
+      await boot(t, source);
+      await tap(t, byKey('hg-100'));
+      final dynamic state = t.state(find.byType(Lounge));
+      await state.feed.load('hot-drama', refresh: true);
+      await t.pumpAndSettle();
+      await back(t);
+      expect(byKey('hg-100').hitTestable(), findsOneWidget);
+      expect(t.widget<TextButton>(byKey('hg-100')).focusNode!.hasFocus, isTrue);
 
-    await tap(t, byKey('hg-100'));
-    await state.feed.load('hot-drama', refresh: true);
-    await t.pumpAndSettle();
-    expect(byKey('hg-100'), findsNothing);
-    await back(t);
-    expect(byKey('hg-200').hitTestable(), findsOneWidget);
-    expect(t.widget<TextButton>(byKey('hg-200')).focusNode!.hasFocus, isTrue);
-  });
+      await tap(t, byKey('hg-100'));
+      await state.feed.load('hot-drama', refresh: true);
+      await t.pumpAndSettle();
+      expect(byKey('hg-100'), findsNothing);
+      await back(t);
+      expect(byKey('hg-200').hitTestable(), findsOneWidget);
+      expect(t.widget<TextButton>(byKey('hg-200')).focusNode!.hasFocus, isTrue);
+    },
+  );
 
   testWidgets('existing local and Hongguo records survive a rank rotation', (
     t,

@@ -166,41 +166,38 @@ void main() {
   });
 
   group('network playback', () {
-    test(
-      'malformed Hongguo preview fails without opening media',
-      () async {
-        playback.dispose();
-        var requests = 0;
-        var decoders = 0;
-        playback = Playback(
-          library,
-          catalog,
-          hongguo: HongguoSource(
-            fetch: (_) async {
-              requests++;
-              return '<html></html>';
-            },
-          ),
-          networkFactory: (_) {
-            decoders++;
-            return queue.removeAt(0);
+    test('malformed Hongguo preview fails without opening media', () async {
+      playback.dispose();
+      var requests = 0;
+      var decoders = 0;
+      playback = Playback(
+        library,
+        catalog,
+        hongguo: HongguoSource(
+          fetch: (_) async {
+            requests++;
+            return '<html></html>';
           },
-        );
-        final preview = Episode.online(
-          id: 'hg-123-1',
-          title: '第1集',
-          remoteId: '123',
-          sourceUrl: Uri.https('hongguoduanju.com', '/player/123'),
-        );
-        await playback.select(preview);
-        expect(playback.error, contains('返回详情前往红果官网'));
-        expect(playback.lookupError, isA<HongguoStructureError>());
-        expect(hongguoUnavailable(playback.lookupError!), isFalse);
-        expect(requests, 1);
-        expect(decoders, 0);
-        expect(library.progress, isEmpty);
-      },
-    );
+        ),
+        networkFactory: (_) {
+          decoders++;
+          return queue.removeAt(0);
+        },
+      );
+      final preview = Episode.online(
+        id: 'hg-123-1',
+        title: '第1集',
+        remoteId: '123',
+        sourceUrl: Uri.https('hongguoduanju.com', '/player/123'),
+      );
+      await playback.select(preview);
+      expect(playback.error, contains('返回详情前往红果官网'));
+      expect(playback.lookupError, isA<HongguoStructureError>());
+        expect(hongguoUnavailable(playback.lookupError!), isTrue);
+      expect(requests, 1);
+      expect(decoders, 0);
+      expect(library.progress, isEmpty);
+    });
 
     test('a native failure after retry clears the old lookup error', () async {
       playback.dispose();

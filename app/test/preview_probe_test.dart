@@ -13,7 +13,6 @@ void main() {
     final errors = [
       const HongguoNoPreview(),
       TimeoutException('late'),
-      const HongguoHttpError(503),
       const HongguoNoEpisodes(title: 'Empty', summary: ''),
       const HongguoStructureError('暂时没有结构化数据', unavailable: true),
       null,

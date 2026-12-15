@@ -56,14 +56,12 @@ void main() {
     const second = 'blender-7b2eff2a-35f2-4403-9d88-d0dd6e4b5ba1';
     final ticking = find.textContaining(RegExp(r'^0:0[1-4]$'));
     final advanced = find.textContaining(RegExp(r'^0:(0[6-9]|1[0-2])$'));
-    final recommendations = find.byWidgetPredicate(
-      (w) {
-        final key = w.key;
-        return w is TextButton &&
-            key is ValueKey<String> &&
-            RegExp(r'^hg-[0-9]+$').hasMatch(key.value);
-      },
-    );
+    final recommendations = find.byWidgetPredicate((w) {
+      final key = w.key;
+      return w is TextButton &&
+          key is ValueKey<String> &&
+          RegExp(r'^hg-[0-9]+$').hasMatch(key.value);
+    });
     Future<void> openCollection() async {
       await t.pumpWidget(Theater(libraryFile: file));
       await waitFor(recommendations);
@@ -154,14 +152,17 @@ void main() {
     String? verifiedTitle;
     final checkpoint = await verifyPreviews((i) async {
       PreviewCheckpoint? played;
-      final key = t.widget<TextButton>(recommendations.at(i)).key! as ValueKey<String>;
+      final key =
+          t.widget<TextButton>(recommendations.at(i)).key! as ValueKey<String>;
       final card = find.byKey(key);
       expect(card, findsOneWidget);
       final labels = find.descendant(of: card, matching: find.byType(Text));
       final title = t.widgetList<Text>(labels).last.data!;
       await tap(card);
       var error = await checkedDetails(title);
-      if (error != null && error is! HongguoNoEpisodes && error is! HongguoNoPreview) {
+      if (error != null &&
+          error is! HongguoNoEpisodes &&
+          error is! HongguoNoPreview) {
         await tap(find.text('重试'));
         error = await checkedDetails(title);
       }
@@ -181,9 +182,14 @@ void main() {
           await t.pump(const Duration(milliseconds: 200));
         }
         if (player.error != null) {
-          debugPrint('Live: $title · playback · ${player.lookupError?.runtimeType} · ${player.error}');
+          debugPrint(
+            'Live: $title · playback · ${player.lookupError?.runtimeType} · ${player.error}',
+          );
         }
-        if (!previewUnavailable(player.lookupError, playbackError: player.error)) {
+        if (!previewUnavailable(
+          player.lookupError,
+          playbackError: player.error,
+        )) {
           expect(player.playing, isTrue);
           expect(player.position, inInclusiveRange(1, 4));
           await tap(find.text('暂停'));
@@ -240,7 +246,10 @@ void main() {
     }
     final restored = resumedPlayer.position;
     expect(restored, greaterThan(0));
-    expect(restored, inInclusiveRange(checkpoint.seconds - 1, checkpoint.seconds + 2));
+    expect(
+      restored,
+      inInclusiveRange(checkpoint.seconds - 1, checkpoint.seconds + 2),
+    );
     for (var i = 0; i < 15 && resumedPlayer.position <= restored; i++) {
       await t.pump(const Duration(milliseconds: 200));
     }
@@ -248,8 +257,13 @@ void main() {
     await tap(find.text('暂停'));
     await waitFor(find.text('播放'));
     await t.pump(const Duration(milliseconds: 250));
-    final resumedCheckpoint = PreviewCheckpoint(checkpoint.episode, resumedPlayer.position);
-    debugPrint('Live: ${checkpoint.episode} resumed at $restored s after remount');
+    final resumedCheckpoint = PreviewCheckpoint(
+      checkpoint.episode,
+      resumedPlayer.position,
+    );
+    debugPrint(
+      'Live: ${checkpoint.episode} resumed at $restored s after remount',
+    );
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     await waitFor(preview);
@@ -259,7 +273,10 @@ void main() {
     expect(field.decoration?.hintText, '搜索八个榜单的剧名');
     expect(field.controller?.text, verifiedTitle);
     await t.pump();
-    final button = find.descendant(of: ranked, matching: find.byType(TextButton));
+    final button = find.descendant(
+      of: ranked,
+      matching: find.byType(TextButton),
+    );
     expect(t.widget<TextButton>(button).focusNode!.hasFocus, isTrue);
     debugPrint('Live: Hongguo combined rankings restored after preview');
     await t.pumpWidget(const SizedBox.shrink());

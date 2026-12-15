@@ -12,7 +12,10 @@ extension _SearchPanel on _LoungeState {
       );
     }
     if (feed.cards.isEmpty && empty) {
-      return feedNotice('红果榜单暂无剧目', () => unawaited(feed.loadAll(refresh: true)));
+      return feedNotice(
+        '红果榜单暂无剧目',
+        () => unawaited(feed.loadAll(refresh: true)),
+      );
     }
     return empty ? const Text('八个榜单中没有找到相关剧目') : const SizedBox.shrink();
   }
@@ -108,10 +111,7 @@ extension _SearchPanel on _LoungeState {
                   style: TextStyle(fontSize: 18 * s, color: Colors.white70),
                 ),
                 for (final title in popular.take(4))
-                  link(
-                    title,
-                    () => refresh(() => search.text = title),
-                  ),
+                  link(title, () => refresh(() => search.text = title)),
               ],
             ),
           ),

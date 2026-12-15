@@ -409,21 +409,22 @@ extension _Discover on _LoungeState {
                     ),
                   ),
                 ),
-                if (show != null) Positioned(
-                  left: 27 * s,
-                  top: 113 * s,
-                  right: 90 * s,
-                  child: Text(
-                    show.summary,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15 * s,
-                      height: 1.55,
-                      color: const Color(0xc2ffffff),
+                if (show != null)
+                  Positioned(
+                    left: 27 * s,
+                    top: 113 * s,
+                    right: 90 * s,
+                    child: Text(
+                      show.summary,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15 * s,
+                        height: 1.55,
+                        color: const Color(0xc2ffffff),
+                      ),
                     ),
                   ),
-                ),
                 Positioned(
                   left: 27 * s,
                   top: 167 * s,
@@ -436,7 +437,9 @@ extension _Discover on _LoungeState {
                       () => show == null
                           ? step(-1)
                           : unawaited(watch(show, resumeEpisode(show))),
-                      key: ValueKey(show == null ? 'spotlight-prev' : 'spotlight-play'),
+                      key: ValueKey(
+                        show == null ? 'spotlight-prev' : 'spotlight-play',
+                      ),
                       icon: show == null
                           ? Icons.chevron_left
                           : Icons.play_arrow_rounded,
@@ -467,14 +470,15 @@ extension _Discover on _LoungeState {
                     1,
                   ),
                 ),
-                if (show != null) Positioned(
-                  left: 27 * s,
-                  top: 220 * s,
-                  child: Text(
-                    d.badge,
-                    style: TextStyle(color: Colors.white38, fontSize: 15 * s),
+                if (show != null)
+                  Positioned(
+                    left: 27 * s,
+                    top: 220 * s,
+                    child: Text(
+                      d.badge,
+                      style: TextStyle(color: Colors.white38, fontSize: 15 * s),
+                    ),
                   ),
-                ),
                 Positioned(
                   bottom: 6 * s,
                   right: 20 * s,
@@ -616,7 +620,8 @@ extension _Discover on _LoungeState {
     if (tab == _onlineTab) return onlinePanel();
     final genres = ['全部', ...catalog.items.map((d) => d.genre).toSet()];
     final hot = usingHongguo ? feed.cardsFor(_hotRank) : const <HongguoCard>[];
-    final loadingHome = usingHongguo &&
+    final loadingHome =
+        usingHongguo &&
         hot.isEmpty &&
         !feed.failed.contains(_hotRank) &&
         !feed.loaded.contains(_hotRank);
@@ -628,18 +633,25 @@ extension _Discover on _LoungeState {
         : features.take(6).map(_BrowseCard.local).toList();
     final current = hot.isEmpty
         ? feature % slides.length
-        : slides.indexWhere((d) => d.id == featuredId).clamp(0, slides.length - 1);
+        : slides
+              .indexWhere((d) => d.id == featuredId)
+              .clamp(0, slides.length - 1);
     final selected = slides[current];
     final ranks = catalog.boards.keys.toList();
     final newest = catalog.boards['新剧榜'] ?? catalog.items;
     final splitSearch = usingHongguo && tab == 8;
     final localMatches = tab == 8
-        ? catalog.search(search.text)
+        ? catalog
+              .search(search.text)
               .where((d) => !splitSearch || !d.isOnline)
               .map(_BrowseCard.local)
               .toList()
         : const <_BrowseCard>[];
-    final slug = tab == 4 ? _newRank : tab == 5 ? rank : _hotRank;
+    final slug = tab == 4
+        ? _newRank
+        : tab == 5
+        ? rank
+        : _hotRank;
     final List<_BrowseCard> entries = switch (tab) {
       1 => personal(library.following),
       2 => recent,
@@ -652,7 +664,8 @@ extension _Discover on _LoungeState {
       4 || 5 when usingHongguo =>
         feed.cardsFor(slug).map(_BrowseCard.hongguo).toList(),
       4 => newest.map(_BrowseCard.local).toList(),
-      5 => catalog.boards.values.elementAt(board).map(_BrowseCard.local).toList(),
+      5 =>
+        catalog.boards.values.elementAt(board).map(_BrowseCard.local).toList(),
       6 =>
         catalog.items
             .where((d) => category == 0 || d.genre == genres[category])
@@ -663,7 +676,10 @@ extension _Discover on _LoungeState {
       0 when loadingHome => const [],
       0 when hot.isNotEmpty => hot.map(_BrowseCard.hongguo).toList(),
       0 => [
-        ...catalog.items.where((d) => d != selected.drama).take(5).map(_BrowseCard.local),
+        ...catalog.items
+            .where((d) => d != selected.drama)
+            .take(5)
+            .map(_BrowseCard.local),
         selected,
       ],
       _ => const [],
@@ -671,7 +687,8 @@ extension _Discover on _LoungeState {
     final visible = usingHongguo ? entries.take(visibleCards) : entries;
     results = [
       for (final d in entries) d.id,
-      if (splitSearch) for (final d in localMatches) d.id,
+      if (splitSearch)
+        for (final d in localMatches) d.id,
     ];
     return LayoutBuilder(
       builder: (context, box) {
@@ -711,8 +728,10 @@ extension _Discover on _LoungeState {
                             children: [
                               const SizedBox(width: double.infinity),
                               if (tab == 0)
-                                if (loadingHome) loadingBanner(s)
-                                else spotlight(s, slides, current),
+                                if (loadingHome)
+                                  loadingBanner(s)
+                                else
+                                  spotlight(s, slides, current),
                               if (tab == 5 && usingHongguo)
                                 Wrap(
                                   spacing: 6,
@@ -789,9 +808,13 @@ extension _Discover on _LoungeState {
                                           '已上线剧目',
                                           '已预约的剧',
                                         ][calendarFilter],
-                                        5 => usingHongguo ? hongguoRanks[rank]! : ranks[board],
+                                        5 =>
+                                          usingHongguo
+                                              ? hongguoRanks[rank]!
+                                              : ranks[board],
                                         7 => '我的收藏',
-                                        8 => splitSearch ? '红果短剧 · 八榜搜索' : '搜索结果',
+                                        8 =>
+                                          splitSearch ? '红果短剧 · 八榜搜索' : '搜索结果',
                                         _ => _tabs[tab],
                                       },
                                       style: TextStyle(
@@ -808,7 +831,10 @@ extension _Discover on _LoungeState {
                                   ],
                                 ),
                               ),
-                              if (usingHongguo && ((tab == 0 && !loadingHome) || tab == 4 || tab == 5))
+                              if (usingHongguo &&
+                                  ((tab == 0 && !loadingHome) ||
+                                      tab == 4 ||
+                                      tab == 5))
                                 sourceStatus(slug),
                               if (splitSearch) searchStatus(entries.isEmpty),
                               if (tab == 9) ...[
@@ -866,8 +892,10 @@ extension _Discover on _LoungeState {
                                 link('手机遥控', pairing, icon: Icons.phonelink),
                                 link('返回发现', back, icon: Icons.arrow_back),
                               ] else ...[
-                                if (entries.isEmpty && tab != 0 &&
-                                    !(usingHongguo && (tab == 4 || tab == 5 || tab == 8)))
+                                if (entries.isEmpty &&
+                                    tab != 0 &&
+                                    !(usingHongguo &&
+                                        (tab == 4 || tab == 5 || tab == 8)))
                                   Text(
                                     switch (tab) {
                                       1 => '还没有追剧，在详情中选择「加入追剧」',
@@ -891,7 +919,9 @@ extension _Discover on _LoungeState {
                                 if (visible.length < entries.length)
                                   link(
                                     '加载更多',
-                                    () => refresh(() => visibleCards += _cardBatch),
+                                    () => refresh(
+                                      () => visibleCards += _cardBatch,
+                                    ),
                                     icon: Icons.expand_more,
                                   ),
                                 if (splitSearch) ...[
@@ -905,7 +935,11 @@ extension _Discover on _LoungeState {
                                     runSpacing: 20 * s,
                                     children: [
                                       for (final (i, d) in localMatches.indexed)
-                                        poster(d, i + entries.length, tileScale),
+                                        poster(
+                                          d,
+                                          i + entries.length,
+                                          tileScale,
+                                        ),
                                     ],
                                   ),
                                 ],

@@ -60,9 +60,8 @@ class HongguoPanelState extends State<HongguoPanel> {
     super.dispose();
   }
 
-  List<HongguoCard> get _cards => _slug == null
-      ? widget.feed.cards
-      : widget.feed.cardsFor(_slug!);
+  List<HongguoCard> get _cards =>
+      _slug == null ? widget.feed.cards : widget.feed.cardsFor(_slug!);
 
   bool _matches(HongguoCard card) =>
       card.title.toLowerCase().contains(_search.text.trim().toLowerCase());
@@ -74,18 +73,21 @@ class HongguoPanelState extends State<HongguoPanel> {
       _detail = null;
       // A previously missing rank can move this card outside the current batch.
       if (!_fromDialog) {
-        final index = _cards.where(_matches).toList().indexWhere(
-          (card) => card.id == selected.id,
-        );
+        final index = _cards
+            .where(_matches)
+            .toList()
+            .indexWhere((card) => card.id == selected.id);
         if (index >= _limit) _limit = (index ~/ _batch + 1) * _batch;
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _detail != null) return;
-      final visible = !_fromDialog &&
+      final visible =
+          !_fromDialog &&
           _cards.where(_matches).take(_limit).any((c) => c.id == selected.id);
       final target = visible ? _nodes[selected.id] : null;
-      final node = target != null &&
+      final node =
+          target != null &&
               target.context?.mounted == true &&
               target.parent != null &&
               target.canRequestFocus
@@ -94,12 +96,14 @@ class HongguoPanelState extends State<HongguoPanel> {
       final context = node.context;
       if (context == null || !context.mounted || node.parent == null) return;
       node.requestFocus();
-      unawaited(Scrollable.ensureVisible(
-        context,
-        alignmentPolicy: node == _directFocus
-            ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
-            : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-      ));
+      unawaited(
+        Scrollable.ensureVisible(
+          context,
+          alignmentPolicy: node == _directFocus
+              ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
+              : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        ),
+      );
     });
     return true;
   }
@@ -109,9 +113,11 @@ class HongguoPanelState extends State<HongguoPanel> {
       if (_slug != slug) _limit = _batch;
       _slug = slug;
     });
-    unawaited(slug == null
-        ? widget.feed.loadAll(refresh: refresh)
-        : widget.feed.load(slug, refresh: refresh));
+    unawaited(
+      slug == null
+          ? widget.feed.loadAll(refresh: refresh)
+          : widget.feed.load(slug, refresh: refresh),
+    );
   }
 
   Future<void> _direct() async {
@@ -295,7 +301,9 @@ class HongguoPanelState extends State<HongguoPanel> {
     final all = _slug == null;
     final cards = _cards;
     final failed = all ? feed.failed : feed.failed.intersection({_slug!});
-    final loading = all ? feed.loading.isNotEmpty : feed.loading.contains(_slug);
+    final loading = all
+        ? feed.loading.isNotEmpty
+        : feed.loading.contains(_slug);
     if (!all && failed.isNotEmpty && cards.isEmpty && !loading) {
       return _error('榜单加载失败', () => _load(_slug, refresh: true));
     }
@@ -335,9 +343,7 @@ class HongguoPanelState extends State<HongguoPanel> {
 
   Widget _results(List<HongguoCard> cards) {
     if (cards.isEmpty) return const Text('暂无剧目');
-    final matches = cards.indexed
-        .where((e) => _matches(e.$2))
-        .toList();
+    final matches = cards.indexed.where((e) => _matches(e.$2)).toList();
     if (matches.isEmpty) {
       return Text(_slug != null ? '当前榜单没有匹配的剧目' : '已加载的榜单没有匹配的剧目');
     }
@@ -423,7 +429,6 @@ class HongguoPanelState extends State<HongguoPanel> {
       ),
     ),
   );
-
 }
 
 class HongguoDetails extends StatefulWidget {
@@ -479,11 +484,15 @@ class HongguoDetailsState extends State<HongguoDetails> {
     bool current() => mounted && token == _generation;
     final id = _selectedId;
     void remember(String title, Uri? poster) {
-      unawaited(widget.feed.remember(HongguoCard(
-        id: id,
-        title: title,
-        posterUrl: poster ?? widget.card.posterUrl,
-      )));
+      unawaited(
+        widget.feed.remember(
+          HongguoCard(
+            id: id,
+            title: title,
+            posterUrl: poster ?? widget.card.posterUrl,
+          ),
+        ),
+      );
     }
 
     _loading = true;
@@ -525,7 +534,8 @@ class HongguoDetailsState extends State<HongguoDetails> {
         FileSystemException() => libraryFailureMessage(error),
         _ => '个人片库保存失败，请重试',
       };
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -546,12 +556,7 @@ class HongguoDetailsState extends State<HongguoDetails> {
     else if (_lookupError case HongguoNoEpisodes info)
       _show(info.title, info.summary, info.posterUrl)
     else if (!_loading)
-      Column(
-        children: [
-          _error('剧集加载失败', _retry),
-          _officialButton(),
-        ],
-      ),
+      Column(children: [_error('剧集加载失败', _retry), _officialButton()]),
   ]);
 
   Future<void> _official(Uri uri) async {
@@ -597,7 +602,8 @@ class HongguoDetailsState extends State<HongguoDetails> {
   Widget _show(String title, String summary, Uri? poster, {Drama? show}) {
     final first = show?.episodes.first;
     final preview = !_loading && _lookupError == null;
-    final retry = !_loading &&
+    final retry =
+        !_loading &&
         _lookupError != null &&
         _lookupError is! HongguoNoEpisodes &&
         _lookupError is! HongguoNoPreview;

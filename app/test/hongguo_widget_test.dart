@@ -181,7 +181,9 @@ void main() {
   );
 
   for (final inserted in [1, 25]) {
-    testWidgets('restore the same card after $inserted earlier entries', (t) async {
+    testWidgets('restore the same card after $inserted earlier entries', (
+      t,
+    ) async {
       await boot(t, const Size(640, 360));
       source.ranks.single.completeError(TimeoutException('timeout'));
       await t.pumpAndSettle();
@@ -238,7 +240,9 @@ void main() {
     expect(input, findsOneWidget);
   });
 
-  testWidgets('no preview button until a public address is verified', (t) async {
+  testWidgets('no preview button until a public address is verified', (
+    t,
+  ) async {
     await boot(t, const Size(640, 360));
     source.ranks.single.complete(cards);
     await t.pumpAndSettle();

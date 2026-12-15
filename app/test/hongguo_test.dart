@@ -141,55 +141,48 @@ void main() {
     expect(result.failed, hongguoRanks.keys.toList());
   });
 
-  test(
-    'verified metadata survives missing or empty episode lists',
-    () async {
-      for (final node in [
-        _series()..remove('episode'),
-        {..._series(), 'episode': []},
-      ]) {
-        final source = HongguoSource(
-          fetch: (_) async => _html({
-            ...node,
-            'description': '故事梗概',
-            'image': 'https://p3-novel.byteimg.com/novel-pic/cover.image',
-          }),
-        );
-        await expectLater(
-          source.detail('123'),
-          throwsA(
-            isA<HongguoNoEpisodes>()
-                .having((e) => e.title, 'title', '示例')
-                .having(
-                  (e) => e.summary,
-                  'summary',
-                  '全剧 79 集 · 官网列出 0 集 · 故事梗概',
-                )
-                .having(
-                  (e) => e.posterUrl?.host,
-                  'poster',
-                  'p3-novel.byteimg.com',
-                ),
-          ),
-        );
-        await expectLater(
-          source.detail('456'),
-          throwsA(
-            isA<HongguoStructureError>().having(
-              (e) => hongguoUnavailable(e),
-              'unavailable',
-              isFalse,
-            ),
-          ),
-        );
-      }
-      final later = HongguoSource(
-        fetch: (_) async =>
-            _html(_series()..remove('episode')) + _html(_series()),
+  test('verified metadata survives missing or empty episode lists', () async {
+    for (final node in [
+      _series()..remove('episode'),
+      {..._series(), 'episode': []},
+    ]) {
+      final source = HongguoSource(
+        fetch: (_) async => _html({
+          ...node,
+          'description': '故事梗概',
+          'image': 'https://p3-novel.byteimg.com/novel-pic/cover.image',
+        }),
       );
-      expect((await later.detail('123')).episodes, hasLength(2));
-    },
-  );
+      await expectLater(
+        source.detail('123'),
+        throwsA(
+          isA<HongguoNoEpisodes>()
+              .having((e) => e.title, 'title', '示例')
+              .having((e) => e.summary, 'summary', '全剧 79 集 · 官网列出 0 集 · 故事梗概')
+              .having(
+                (e) => e.posterUrl?.host,
+                'poster',
+                'p3-novel.byteimg.com',
+              ),
+        ),
+      );
+      await expectLater(
+        source.detail('456'),
+        throwsA(
+          isA<HongguoStructureError>().having(
+            (e) => hongguoUnavailable(e),
+            'unavailable',
+            isFalse,
+          ),
+        ),
+      );
+    }
+    final later = HongguoSource(
+      fetch: (_) async =>
+          _html(_series()..remove('episode')) + _html(_series()),
+    );
+    expect((await later.detail('123')).episodes, hasLength(2));
+  });
 
   test(
     'rank retains order, deduplicates, filters foreign links and images',
@@ -248,7 +241,9 @@ void main() {
           _entry(1, _first)..remove('episodeNumber'),
           _entry(2, '$_first/v1_second'),
         ],
-        [{'unexpected': 'entry'}],
+        [
+          {'unexpected': 'entry'},
+        ],
       ]) {
         final wrong = HongguoSource(
           fetch: (_) async => _html({..._series(), 'episode': value}),
@@ -340,40 +335,44 @@ void main() {
       },
     );
   }
-  test('a page without structured data is unavailable, not malformed', () async {
-    const shell = '<html><head></head><body></body>'
-        '<script>var glb;glb._$jsvmprt=function(){};</script></html>';
-    final source = HongguoSource(fetch: (_) async => shell);
-    await expectLater(
-      source.rank('hot-drama'),
-      throwsA(
-        isA<HongguoStructureError>().having(
-          (e) => hongguoUnavailable(e),
-          'unavailable',
-          isTrue,
+  test(
+    'a page without structured data is unavailable, not malformed',
+    () async {
+      const shell =
+          '<html><head></head><body></body>'
+          '<script>var glb;glb._\$jsvmprt=function(){};</script></html>';
+      final source = HongguoSource(fetch: (_) async => shell);
+      await expectLater(
+        source.rank('hot-drama'),
+        throwsA(
+          isA<HongguoStructureError>().having(
+            (e) => hongguoUnavailable(e),
+            'unavailable',
+            isTrue,
+          ),
         ),
-      ),
-    );
-    Object? detailError;
-    try {
-      await source.detail('123');
-    } catch (error) {
-      detailError = error;
-    }
-    expect(detailError, isA<HongguoStructureError>());
-    expect(hongguoUnavailable(detailError!), isTrue);
-    final first = (await HongguoSource(
-      fetch: (_) async => _html(_series()),
-    ).detail('123')).episodes.first;
-    Object? previewError;
-    try {
-      await source.resolve(first);
-    } catch (error) {
-      previewError = error;
-    }
-    expect(previewError, isA<HongguoStructureError>());
-    expect(hongguoUnavailable(previewError!), isTrue);
-  });
+      );
+      Object? detailError;
+      try {
+        await source.detail('123');
+      } catch (error) {
+        detailError = error;
+      }
+      expect(detailError, isA<HongguoStructureError>());
+      expect(hongguoUnavailable(detailError!), isTrue);
+      final first = (await HongguoSource(
+        fetch: (_) async => _html(_series()),
+      ).detail('123')).episodes.first;
+      Object? previewError;
+      try {
+        await source.resolve(first);
+      } catch (error) {
+        previewError = error;
+      }
+      expect(previewError, isA<HongguoStructureError>());
+      expect(hongguoUnavailable(previewError!), isTrue);
+    },
+  );
 
   test('never infer a media URL or accept a different identity', () async {
     final first = (await HongguoSource(
