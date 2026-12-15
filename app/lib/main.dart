@@ -139,6 +139,15 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (Platform.isWindows) {
+      ServicesBinding.instance.defaultBinaryMessenger.setMessageHandler(
+        _exitChannel,
+        (_) async {
+          await didRequestAppExit();
+          return null;
+        },
+      );
+    }
     final preferences = library.preferences;
     columns = preferences.columns;
     posterGap = preferences.gap;
@@ -314,6 +323,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     if (tab != 0) navigate(0);
   }
 
+  static const _exitChannel = 'studio.xingyu/prepare_exit';
   Future<ui.AppExitResponse>? _exitRequest;
 
   @override
@@ -338,6 +348,12 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (Platform.isWindows) {
+      ServicesBinding.instance.defaultBinaryMessenger.setMessageHandler(
+        _exitChannel,
+        null,
+      );
+    }
     tick?.cancel();
     unawaited(remote.stop());
     hideTimer?.cancel();

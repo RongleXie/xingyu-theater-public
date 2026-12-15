@@ -76,6 +76,19 @@ void main() {
         ),
       ),
     );
+    final nativeReply = Completer<void>();
+    if (Platform.isWindows) {
+      unawaited(
+        t.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'studio.xingyu/prepare_exit',
+          ByteData(1),
+          (_) => nativeReply.complete(),
+        ),
+      );
+      await t.pump();
+      expect(player.closes, 1);
+      expect(nativeReply.isCompleted, isFalse);
+    }
     final first = t.binding.handleRequestAppExit();
     final again = t.binding.handleRequestAppExit();
     var exited = false;
@@ -97,6 +110,7 @@ void main() {
     await t.pump();
     expect(await first, AppExitResponse.exit);
     expect(await again, AppExitResponse.exit);
+    if (Platform.isWindows) expect(nativeReply.isCompleted, isTrue);
   });
 
   testWidgets('a stuck final save cannot keep a window open indefinitely', (

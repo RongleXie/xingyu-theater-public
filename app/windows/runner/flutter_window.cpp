@@ -4,6 +4,11 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+namespace {
+constexpr UINT kExitReady = WM_APP + 42;
+constexpr UINT_PTR kExitTimer = 0x5859;
+}  // namespace
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
@@ -51,6 +56,30 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // An IME can own another top-level window in this process. In that case
+  // Flutter's last-window check skips the framework exit request entirely.
+  if (message == WM_CLOSE && flutter_controller_) {
+    if (exit_timer_ != 0) return 0;
+    exit_timer_ = ::SetTimer(hwnd, kExitTimer, 6000, nullptr);
+    if (exit_timer_ != 0) {
+      constexpr uint8_t request = 1;
+      flutter_controller_->engine()->messenger()->Send(
+          "studio.xingyu/prepare_exit", &request, sizeof(request),
+          [hwnd](const uint8_t*, size_t) {
+            // Leave the engine callback before destroying the controller.
+            ::PostMessage(hwnd, kExitReady, 0, 0);
+          });
+      return 0;
+    }
+  }
+  if (exit_timer_ != 0 &&
+      (message == kExitReady || (message == WM_TIMER && wparam == exit_timer_))) {
+    ::KillTimer(hwnd, exit_timer_);
+    exit_timer_ = 0;
+    ::DestroyWindow(hwnd);
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
