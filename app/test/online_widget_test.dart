@@ -7,6 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/main.dart';
 import 'package:xingyu/online.dart';
+import 'package:xingyu/playback.dart';
+import 'package:xingyu/remote.dart';
+
+import 'support/test_decoder.dart';
 
 class _Source implements OnlineSource {
   final loads = <Completer<List<Drama>>>[];
@@ -48,11 +52,18 @@ void main() {
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
     final source = _Source();
+    final library = await Library.temporary();
     await t.pumpWidget(
       Theater(
         home: Lounge(
           catalog: catalog,
-          library: Library(File('unused-online.json')),
+          library: library,
+          player: Playback(
+            library,
+            catalog,
+            source: source,
+            factory: (_) => TestDecoder(),
+          ),
           html: '',
           source: source,
         ),
@@ -139,6 +150,31 @@ void main() {
       expect(find.text('当前没有可播放的在线短片'), findsOneWidget);
       expect(find.byKey(ValueKey(show.id)), findsNothing);
       expect(source.loads, hasLength(3));
+    },
+  );
+
+  testWidgets(
+    'phone playback of an offline episode keeps the first online response',
+    (t) async {
+      final source = await boot(t, const Size(1280, 720));
+      final dynamic state = t.state(find.byType(Lounge));
+      final remote = state.remote as RemoteServer;
+      final generation = remote.snapshot()['generation'] as int;
+      await remote.command('select', 'lantern-2', generation);
+      await t.pump();
+      expect(find.text('test video'), findsOneWidget);
+      source.loads.single.complete([show]);
+      await t.pumpAndSettle();
+      expect(remote.snapshot()['episode'], 'lantern-2');
+      expect(remote.snapshot()['playing'], isTrue);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('lantern-2')), findsOneWidget);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      expect(find.byKey(ValueKey(show.id)), findsOneWidget);
+      expect(find.text('当前没有可播放的在线短片'), findsNothing);
+      expect(source.loads, hasLength(1));
     },
   );
 

@@ -112,8 +112,9 @@ function background(){
   if(url) document.querySelector('.screen').style.setProperty('--cover','url('+url+')');
   else document.querySelector('.screen').style.removeProperty('--cover');
 }
+const normalizeSearch = text => text.toLowerCase().replace(/\s/g,'');
 function filter(){
-  const q=tab===4?el('query').value.toLowerCase().replace(/\s/g,''):'';
+  const q=tab===4?normalizeSearch(el('query').value):'';
   let shown=0;
   for(const details of el('shows').children){
     details.hidden=!details.dataset.match.includes(q);
@@ -154,7 +155,10 @@ function library(items){
   for(const [i,show] of list.entries()){
     const details=create('details','');details.dataset.id=show.id;
     const py=(show.pinyin||'').split(' ');
-    details.dataset.match=[show.title,show.genre,show.summary,py.join(''),py.map(s=>s[0]).join(''),...show.episodes.map(e=>e.title)].join(' ').toLowerCase().replace(/s/g,'');
+    details.dataset.match=[
+      show.title,show.genre,show.summary,py.join(''),py.map(s=>s[0]).join(''),
+      ...show.episodes.map(e=>e.title),
+    ].map(normalizeSearch).join(' ');
     details.open=expanded.has(show.id);
     const summary=create('summary','');const info=create('div','');
     const labels=[show.genre,show.episodes.length+' 集',show.favorite&&'已收藏',show.reserved&&'已预约'];

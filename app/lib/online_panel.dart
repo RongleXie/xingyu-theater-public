@@ -20,9 +20,9 @@ extension _OnlinePanel on _LoungeState {
     try {
       final shows = await widget.source.load();
       if (!mounted || request != catalogRequest) return;
-      // A viewer can open a cached film here or on a paired phone while
-      // refreshing. Keep its episode IDs available to the shared player.
-      if (detail == null) {
+      // Preserve an open online collection. A phone can start an offline
+      // episode during the first load, and mergeOnline keeps its IDs intact.
+      if (detail?.isOnline != true) {
         final updated = widget.catalog.mergeOnline(shows);
         player.updateCatalog(updated);
         catalog = updated;

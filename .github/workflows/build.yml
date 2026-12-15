@@ -63,6 +63,9 @@ jobs:
       - name: Run offline tests
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
         run: flutter test --no-pub --reporter expanded
+      - name: Check phone remote search
+        if: "!cancelled() && runner.os == 'Linux'"
+        run: node tool/check_remote_search.mjs
       - name: Show required formatting changes after testing the original sources
         if: failure() && steps.formatting.outcome == 'failure'
         run: |

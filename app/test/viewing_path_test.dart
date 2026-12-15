@@ -4,43 +4,12 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:video_player/video_player.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/main.dart';
 import 'package:xingyu/playback.dart';
 import 'package:xingyu/remote.dart';
 
-class _Decoder extends ValueNotifier<VideoPlayerValue>
-    implements PlaybackBackend {
-  _Decoder() : super(const VideoPlayerValue(duration: Duration(seconds: 30)));
-
-  @override
-  Widget get surface => const Text('test video');
-
-  @override
-  Future<void> initialize() async {
-    value = value.copyWith(isInitialized: true);
-  }
-
-  @override
-  Future<void> play() async => value = value.copyWith(isPlaying: true);
-
-  @override
-  Future<void> pause() async => value = value.copyWith(isPlaying: false);
-
-  @override
-  Future<void> seekTo(Duration position) async {
-    value = value.copyWith(position: position);
-  }
-
-  @override
-  Future<void> setSpeed(double speed) async {}
-
-  @override
-  Future<void> dispose() async {
-    super.dispose();
-  }
-}
+import 'support/test_decoder.dart';
 
 void main() {
   final data = jsonDecode(File('assets/catalog.json').readAsStringSync());
@@ -71,7 +40,7 @@ void main() {
           failFirst = false;
           throw StateError('first attempt');
         }
-        return _Decoder();
+        return TestDecoder();
       },
     );
     await t.pumpWidget(
