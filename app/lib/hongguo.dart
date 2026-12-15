@@ -217,7 +217,9 @@ class HongguoSource {
         html = await read(attempt).timeout(const Duration(seconds: 12));
         if (html.contains('application/ld+json')) return html;
         if (attempt < 2) {
-          await Future<void>.delayed(Duration(milliseconds: 250 * (attempt + 1)));
+          await Future<void>.delayed(
+            Duration(milliseconds: 250 * (attempt + 1)),
+          );
         }
       }
       return html;
