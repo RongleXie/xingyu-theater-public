@@ -47,17 +47,27 @@ jobs:
           flutter-version: '3.50.3'
           channel: stable
       - name: Verify Flutter revision and locked packages
+        id: deps
         shell: pwsh
         run: |
           $info = flutter --version --machine | ConvertFrom-Json
           if ($info.frameworkRevision -ne '493b58a7f990b9f69491a0116208c713946ece77') { throw 'Flutter revision mismatch' }
           flutter pub get --enforce-lockfile
-      - name: Check Dart and run tests
+      - name: Check Dart formatting
+        id: formatting
         if: runner.os == 'Linux'
+        run: dart format --output=none --set-exit-if-changed lib test integration_test
+      - name: Analyze Flutter sources
+        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
+        run: flutter analyze --no-pub
+      - name: Run offline tests
+        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
+        run: flutter test --no-pub --reporter expanded
+      - name: Show required formatting changes after testing the original sources
+        if: failure() && steps.formatting.outcome == 'failure'
         run: |
-          dart format --output=none --set-exit-if-changed lib test integration_test
-          flutter analyze --no-pub
-          flutter test --no-pub --reporter expanded
+          dart format lib test integration_test
+          git diff -- lib test integration_test
       - name: Build Android internal releases
         if: runner.os == 'Linux'
         run: |
@@ -89,6 +99,7 @@ jobs:
           path: app/build/windows/x64/runner/Release/
           if-no-files-found: error
       - name: Exercise Windows player
+        id: player
         if: runner.os == 'Windows'
         run: |
           Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion
@@ -111,8 +122,20 @@ jobs:
           if (Test-Path $env:XINGYU_PLAYER_LOG) { Get-Content $env:XINGYU_PLAYER_LOG }
           Select-String -Path $log -Pattern 'Native player|Native playback|Invalid native|OpenURL|\[video_player_win\]|tests passed' | ForEach-Object { $_.Line }
           if ($result) { Get-Content $log -Tail 100; exit $result }
-      - name: Exercise live catalog and HTTPS playback
+      - name: Check Blender catalog and MP4 ranges
         if: runner.os == 'Windows' && (inputs.live || contains(github.event.head_commit.message, '[live]'))
+        timeout-minutes: 6
+        run: flutter test --no-pub tool/live_source_test.dart --reporter expanded
+      - name: Check Hongguo rankings and preview range
+        if: >-
+          !cancelled() && steps.player.outcome == 'success' &&
+          (inputs.live || contains(github.event.head_commit.message, '[live]'))
+        timeout-minutes: 4
+        run: flutter test --no-pub tool/live_hongguo_test.dart --reporter expanded
+      - name: Exercise native HTTPS playback and resume
+        if: >-
+          !cancelled() && steps.player.outcome == 'success' &&
+          (inputs.live || contains(github.event.head_commit.message, '[live]'))
         timeout-minutes: 8
         run: |
           $env:XINGYU_TEST_NO_DISPLAY = '1'
