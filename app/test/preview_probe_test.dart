@@ -15,6 +15,7 @@ void main() {
       TimeoutException('late'),
       const HongguoHttpError(503),
       const HongguoNoEpisodes(title: 'Empty', summary: ''),
+      const HongguoStructureError('暂时没有结构化数据', unavailable: true),
       null,
     ];
     final result = await verifyPreviews((i) async {
@@ -42,7 +43,8 @@ void main() {
   });
 
   for (final error in [
-    const FormatException('unexpected series'),
+    const HongguoStructureError('unexpected series'),
+    const HongguoStructureError('红果首集与当前剧目不匹配'),
     const FormatException('invalid JSON'),
     StateError('unexpected state'),
     const HongguoHttpError(302),

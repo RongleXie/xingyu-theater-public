@@ -99,6 +99,18 @@ class HongguoNoPreview implements Exception {
   const HongguoNoPreview();
 }
 
+/// The page shape or series identity could not be verified. Pages with no
+/// structured data at all are marked unavailable so a live probe may move on;
+/// malformed data or a different series stays a visible failure.
+class HongguoStructureError implements Exception {
+  const HongguoStructureError(this.message, {this.unavailable = false});
+  final String message;
+  final bool unavailable;
+
+  @override
+  String toString() => message;
+}
+
 class HongguoHttpError implements Exception {
   const HongguoHttpError(this.status);
   final int status;
@@ -112,6 +124,7 @@ class HongguoHttpError implements Exception {
 bool hongguoUnavailable(Object error) => switch (error) {
   HongguoNoEpisodes() ||
   HongguoNoPreview() ||
+  HongguoStructureError(unavailable: true) ||
   TimeoutException() ||
   SocketException() => true,
   HongguoHttpError(:final status) =>
@@ -168,12 +181,12 @@ class HongguoSource {
         throw HongguoHttpError(response.statusCode);
       }
       if (response.headers.contentType?.mimeType != 'text/html') {
-        throw const FormatException('红果页面类型不正确');
+        throw const HongguoStructureError('红果页面类型不正确');
       }
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in response) {
         if (bytes.length + chunk.length > 2 * 1024 * 1024) {
-          throw const FormatException('红果页面过大');
+          throw const HongguoStructureError('红果页面过大');
         }
         bytes.add(chunk);
       }
@@ -190,16 +203,22 @@ class HongguoSource {
   static Iterable<_Json> _nodes(String html) sync* {
     for (final tag in _script.allMatches(html)) {
       try {
-        final data = jsonDecode(tag[1]!);
-        if (data is! _Json) continue;
-        final graph = data['@graph'];
-        if (graph is List) {
-          yield* graph.whereType<_Json>();
-        } else {
-          yield data;
+        final decoded = jsonDecode(tag[1]!);
+        final data = decoded is List
+            ? decoded.whereType<_Json>().toList()
+            : decoded is _Json
+            ? [decoded]
+            : const <_Json>[];
+        for (final item in data) {
+          final graph = item['@graph'];
+          if (graph is List) {
+            yield* graph.whereType<_Json>();
+          } else {
+            yield item;
+          }
         }
       } on FormatException {
-        continue;
+        throw const HongguoStructureError('红果结构化数据格式不正确');
       }
     }
   }
@@ -207,12 +226,16 @@ class HongguoSource {
   Future<List<HongguoCard>> rank(String slug) async {
     if (!hongguoRanks.containsKey(slug)) throw const FormatException('无效的红果榜单');
     final address = '$_origin/rank/$slug';
+    var sawForeignList = false;
     for (final node in _nodes(await _fetch(Uri.parse(address)))) {
+      if (node['@type'] != 'ItemList') continue;
       final entries = node['itemListElement'];
-      if (node['@type'] != 'ItemList' ||
-          node['url'] != address ||
-          entries is! List) {
+      if (node['url'] != address) {
+        sawForeignList = true;
         continue;
+      }
+      if (entries is! List) {
+        throw const HongguoStructureError('红果榜单结构不正确');
       }
       final seen = <String>{};
       final cards = <HongguoCard>[];
@@ -233,24 +256,34 @@ class HongguoSource {
           );
         }
       }
-      if (entries.isNotEmpty && cards.isEmpty) break;
+      if (entries.isNotEmpty && cards.isEmpty) {
+        throw const HongguoStructureError('红果榜单条目结构不正确');
+      }
       return List.unmodifiable(cards);
     }
-    throw const FormatException('无法读取红果榜单');
+    throw HongguoStructureError(
+      sawForeignList ? '红果榜单与当前榜单不匹配' : '无法读取红果榜单',
+      unavailable: !sawForeignList,
+    );
   }
 
   Future<Drama> detail(String seriesId) async {
     final address = hongguoDetailUri(seriesId);
     HongguoNoEpisodes? empty;
+    var sawForeignSeries = false;
     for (final node in _nodes(await _fetch(address))) {
-      if (node['url'] != address.toString() ||
-          !const {'TVSeries', 'TVSeason'}.contains(node['@type'])) {
+      if (!const {'TVSeries', 'TVSeason'}.contains(node['@type'])) {
+        continue;
+      }
+      final nodeUrl = node['url'];
+      if (nodeUrl != address.toString()) {
+        if (nodeUrl is String && nodeUrl.isNotEmpty) sawForeignSeries = true;
         continue;
       }
       final title = node['name'], items = node['episode'];
       if (title is! String || title.trim().isEmpty) continue;
       if (node.containsKey('episode') && items is! List) {
-        throw const FormatException('红果分集列表结构不正确');
+        throw const HongguoStructureError('红果分集列表结构不正确');
       }
       final total = int.tryParse('${node['numberOfEpisodes']}');
       final entries = <int, Episode>{};
@@ -292,7 +325,7 @@ class HongguoSource {
       }
       final description = node['description'], genres = node['genre'];
       if (listsFirst && !entries.containsKey(1)) {
-        throw const FormatException('红果首集与当前剧目不匹配');
+        throw const HongguoStructureError('红果首集与当前剧目不匹配');
       }
       final posterUrl = poster(node['image']);
       final summary = [
@@ -303,7 +336,7 @@ class HongguoSource {
       ].join(' · ');
       if (entries.isEmpty) {
         if (items is List && items.isNotEmpty) {
-          throw const FormatException('红果分集与当前剧目不匹配');
+          throw const HongguoStructureError('红果分集与当前剧目不匹配');
         }
         empty ??= HongguoNoEpisodes(
           title: title.trim(),
@@ -329,7 +362,11 @@ class HongguoSource {
         episodes: [for (final number in numbers) entries[number]!],
       );
     }
-    throw empty ?? const FormatException('无法读取红果剧目详情');
+    throw empty ??
+        HongguoStructureError(
+          sawForeignSeries ? '红果剧目与当前剧目不匹配' : '无法读取红果剧目详情',
+          unavailable: !sawForeignSeries,
+        );
   }
 
   Future<Uri> resolve(Episode episode) async {
@@ -341,7 +378,10 @@ class HongguoSource {
       throw const FormatException('请前往红果官网观看此集');
     }
     var missing = false;
+    var sawVideo = false;
     for (final node in _nodes(await _fetch(episode.sourceUrl!))) {
+      if (node['@type'] != 'VideoObject') continue;
+      sawVideo = true;
       if (node case {
         '@type': 'VideoObject',
         'url': String url,
@@ -365,10 +405,13 @@ class HongguoSource {
             content == '$_origin/video/public/${match[2]}/360p.mp4') {
           return Uri.parse(content);
         }
-        throw const FormatException('红果首集试看地址与分集不匹配');
+        throw const HongguoStructureError('红果首集试看地址与分集不匹配');
       }
     }
     if (missing) throw const HongguoNoPreview();
-    throw const FormatException('红果首集页面结构或剧目信息不匹配');
+    throw HongguoStructureError(
+      '红果首集页面结构或剧目信息不匹配',
+      unavailable: !sawVideo,
+    );
   }
 }

@@ -172,7 +172,16 @@ void main() {
                 ),
           ),
         );
-        await expectLater(source.detail('456'), throwsFormatException);
+        await expectLater(
+          source.detail('456'),
+          throwsA(
+            isA<HongguoStructureError>().having(
+              (e) => hongguoUnavailable(e),
+              'unavailable',
+              isFalse,
+            ),
+          ),
+        );
       }
       final later = HongguoSource(
         fetch: (_) async =>
@@ -222,8 +231,15 @@ void main() {
       final bad = HongguoSource(
         fetch: (_) async => '<script type="application/ld+json">{</script>',
       );
-      await expectLater(bad.rank('hot-drama'), throwsFormatException);
-      await expectLater(bad.detail('123'), throwsFormatException);
+      Matcher hardStructure() => throwsA(
+        isA<HongguoStructureError>().having(
+          (e) => hongguoUnavailable(e),
+          'unavailable',
+          isFalse,
+        ),
+      );
+      await expectLater(bad.rank('hot-drama'), hardStructure());
+      await expectLater(bad.detail('123'), hardStructure());
       for (final value in [
         'invalid',
         [_entry(1, '$_base/player/456')],
@@ -237,15 +253,15 @@ void main() {
         final wrong = HongguoSource(
           fetch: (_) async => _html({..._series(), 'episode': value}),
         );
-        await expectLater(wrong.detail('123'), throwsFormatException);
+        await expectLater(wrong.detail('123'), hardStructure());
       }
       final other = HongguoSource(
         fetch: (_) async =>
             _html(_series()) +
             _html({'@type': 'ItemList', 'url': _rank, 'itemListElement': []}),
       );
-      await expectLater(other.detail('456'), throwsFormatException);
-      await expectLater(other.rank('hot-drama'), throwsFormatException);
+      await expectLater(other.detail('456'), hardStructure());
+      await expectLater(other.rank('hot-drama'), hardStructure());
       expect(await other.rank('hot-real-drama'), isEmpty);
     },
   );
@@ -324,6 +340,41 @@ void main() {
       },
     );
   }
+  test('a page without structured data is unavailable, not malformed', () async {
+    const shell = '<html><head></head><body></body>'
+        '<script>var glb;glb._$jsvmprt=function(){};</script></html>';
+    final source = HongguoSource(fetch: (_) async => shell);
+    await expectLater(
+      source.rank('hot-drama'),
+      throwsA(
+        isA<HongguoStructureError>().having(
+          (e) => hongguoUnavailable(e),
+          'unavailable',
+          isTrue,
+        ),
+      ),
+    );
+    Object? detailError;
+    try {
+      await source.detail('123');
+    } catch (error) {
+      detailError = error;
+    }
+    expect(detailError, isA<HongguoStructureError>());
+    expect(hongguoUnavailable(detailError!), isTrue);
+    final first = (await HongguoSource(
+      fetch: (_) async => _html(_series()),
+    ).detail('123')).episodes.first;
+    Object? previewError;
+    try {
+      await source.resolve(first);
+    } catch (error) {
+      previewError = error;
+    }
+    expect(previewError, isA<HongguoStructureError>());
+    expect(hongguoUnavailable(previewError!), isTrue);
+  });
+
   test('never infer a media URL or accept a different identity', () async {
     final first = (await HongguoSource(
       fetch: (_) async => _html(_series()),
@@ -350,7 +401,10 @@ void main() {
       {..._video(), 'contentUrl': '$_content?variant=1'},
     ]) {
       final source = HongguoSource(fetch: (_) async => _html(bad));
-      await expectLater(source.resolve(first), throwsFormatException);
+      await expectLater(
+        source.resolve(first),
+        throwsA(isA<HongguoStructureError>()),
+      );
     }
   });
 }

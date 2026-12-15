@@ -306,6 +306,37 @@ void main() {
     expect(byKey('hg-100').hitTestable(), findsOneWidget);
   });
 
+  testWidgets('returning from a reordered or removed Hongguo title focuses the current card', (
+    t,
+  ) async {
+    final source = _Source();
+    source.respond = (slug) async {
+      if (slug != 'hot-drama') return const <HongguoCard>[];
+      final attempt = source.requests.where((item) => item == slug).length;
+      return switch (attempt) {
+        1 => const [_hot, _new],
+        2 => const [_new, _hot],
+        _ => const [_new],
+      };
+    };
+    await boot(t, source);
+    await tap(t, byKey('hg-100'));
+    final dynamic state = t.state(find.byType(Lounge));
+    await state.feed.load('hot-drama', refresh: true);
+    await t.pumpAndSettle();
+    await back(t);
+    expect(byKey('hg-100').hitTestable(), findsOneWidget);
+    expect(t.widget<TextButton>(byKey('hg-100')).focusNode!.hasFocus, isTrue);
+
+    await tap(t, byKey('hg-100'));
+    await state.feed.load('hot-drama', refresh: true);
+    await t.pumpAndSettle();
+    expect(byKey('hg-100'), findsNothing);
+    await back(t);
+    expect(byKey('hg-200').hitTestable(), findsOneWidget);
+    expect(t.widget<TextButton>(byKey('hg-200')).focusNode!.hasFocus, isTrue);
+  });
+
   testWidgets('existing local and Hongguo records survive a rank rotation', (
     t,
   ) async {

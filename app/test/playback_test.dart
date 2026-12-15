@@ -194,7 +194,7 @@ void main() {
         );
         await playback.select(preview);
         expect(playback.error, contains('返回详情前往红果官网'));
-        expect(playback.lookupError, isA<FormatException>());
+        expect(playback.lookupError, isA<HongguoStructureError>());
         expect(hongguoUnavailable(playback.lookupError!), isFalse);
         expect(requests, 1);
         expect(decoders, 0);

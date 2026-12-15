@@ -325,6 +325,17 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         : posterNodes[id];
   }
 
+  FocusNode? _mountedPoster(String id) {
+    final node = posterNodes[id];
+    if (node == null ||
+        node.parent == null ||
+        node.context?.mounted != true ||
+        !node.canRequestFocus) {
+      return null;
+    }
+    return node;
+  }
+
   void openDetail(Drama d, {int? index}) {
     rememberBrowseFocus(d.id, index);
     setState(() => detail = d);
@@ -385,15 +396,21 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     if (showingDetail) {
       final index = resultIndex;
       if (index != null && results.isNotEmpty) {
-        // A favorite or followed show can disappear while its detail is open.
-        final current = results.indexOf(detail?.id ?? 'hg-${hongguoDetail!.id}');
+        // A title may move or disappear while its detail is open. Resolve by
+        // stable ID first, then fall back to the nearest visible card.
+        final openedId = detail?.id ?? 'hg-${hongguoDetail!.id}';
+        final current = results.indexOf(openedId);
         final target = current >= 0
             ? current
             : index.clamp(0, results.length - 1);
         if (target >= visibleCards && hongguoDetail != null) {
           visibleCards = (target ~/ _cardBatch + 1) * _cardBatch;
         }
-        browseFocus = posterNodes[results[target]];
+        browseFocus = _mountedPoster(results[target]);
+        for (final id in results.take(visibleCards)) {
+          if (browseFocus != null) break;
+          browseFocus = _mountedPoster(id);
+        }
       }
       resultIndex = null;
       setState(() {
