@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -22,18 +23,45 @@ void main() {
     }
     expect(cards.map((card) => card.id), orderedEquals(ids));
     debugPrint('Eight ranks · ${cards.length} distinct series');
-    final input = hongguoDetailUri(cards.first.id).toString();
-    final drama = await source.detail(parseHongguoId(input)!);
-    expect(drama.title, cards.first.title);
-    final url = await source.resolve(drama.episodes.first);
-    expect(url.host, 'hongguoduanju.com');
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
-    addTearDown(() => client.close(force: true));
+    for (final card in cards.take(5)) {
+      var stage = 'detail';
+      try {
+        final input = hongguoDetailUri(card.id).toString();
+        final drama = await source.detail(parseHongguoId(input)!);
+        expect(drama.title, card.title);
+        stage = 'preview';
+        final url = await source.resolve(drama.episodes.first);
+        expect(url.host, 'hongguoduanju.com');
+        stage = 'MP4 range';
+        final range = await _verifyRange(url);
+        debugPrint(
+          '${drama.title} · ${drama.episodes.length} listed · first preview HTTP 206 · $range',
+        );
+        return;
+      } on HongguoNoEpisodes {
+        debugPrint('${card.title} · no episodes listed');
+      } on FormatException catch (error) {
+        debugPrint('${card.title} · $stage · ${error.message}');
+      } on IOException catch (error) {
+        debugPrint('${card.title} · $stage · $error');
+      } on TimeoutException {
+        debugPrint('${card.title} · $stage timed out');
+      }
+    }
+    fail('No public first-episode preview passed the range check');
+  }, timeout: const Timeout(Duration(minutes: 6)));
+}
+
+Future<String> _verifyRange(Uri url) async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  try {
     final request = await client.getUrl(url);
     request.followRedirects = false;
     request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-4095');
     final response = await request.close().timeout(const Duration(seconds: 20));
+    if (response.statusCode >= 400) {
+      throw HttpException('Preview unavailable (HTTP ${response.statusCode})');
+    }
     expect(response.statusCode, HttpStatus.partialContent);
     final range = response.headers.value(HttpHeaders.contentRangeHeader);
     expect(range, startsWith('bytes 0-4095/'));
@@ -45,8 +73,8 @@ void main() {
     }
     expect(bytes, hasLength(4096));
     expect(String.fromCharCodes(bytes, 4, 8), 'ftyp');
-    debugPrint(
-      '${drama.title} · ${drama.episodes.length} listed · first preview HTTP 206 · $range',
-    );
-  }, timeout: const Timeout(Duration(minutes: 2)));
+    return range!;
+  } finally {
+    client.close(force: true);
+  }
 }

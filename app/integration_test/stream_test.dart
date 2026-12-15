@@ -24,8 +24,9 @@ void main() {
       }
     });
 
-    Future<void> waitFor(Finder target) async {
+    Future<void> waitFor(Finder target, {Finder? unavailable}) async {
       for (var i = 0; i < 220 && target.evaluate().isEmpty; i++) {
+        if (unavailable != null && unavailable.evaluate().isNotEmpty) return;
         await t.pump(const Duration(milliseconds: 200));
       }
       expect(
@@ -107,19 +108,55 @@ void main() {
     await tap(find.text('返回发现'));
     await tap(find.byKey(const ValueKey('hongguoOpen')));
     await tap(find.byKey(const ValueKey('hgAllRanks')));
-    await tap(find.byKey(const ValueKey('hgCard-0')));
-    await waitFor(find.byKey(const ValueKey('hgOfficial')));
-    await tap(find.byKey(const ValueKey('hgPreview')));
-    await waitFor(find.textContaining('红果首集试看'));
-    await waitFor(ticking);
-    await tap(find.text('暂停'));
-    await waitFor(find.text('播放'));
-    await t.sendKeyEvent(LogicalKeyboardKey.escape);
-    await t.pump();
-    await waitFor(find.byKey(const ValueKey('hgPreview')));
-    await tap(find.text('返回榜单'));
+    final official = find.byKey(const ValueKey('hgOfficial'));
+    final preview = find.byKey(const ValueKey('hgPreview'));
+    final detailError = find.text('剧集加载失败');
+    final unavailable = find.textContaining(
+      RegExp(r'^(首集试看暂不可用|获取播放地址超时|片源无法播放)'),
+    );
     await waitFor(find.byKey(const ValueKey('hgCard-0')));
-    expect(find.text('搜索八个榜单的剧名'), findsOneWidget);
+    var played = false;
+    for (var i = 0; i < 5; i++) {
+      final card = find.byKey(ValueKey('hgCard-$i'));
+      if (card.evaluate().isEmpty) break;
+      final labels = find.descendant(of: card, matching: find.byType(Text));
+      final title = t.widgetList<Text>(labels).last.data!;
+      await tap(card);
+      await waitFor(official);
+      if (detailError.evaluate().isNotEmpty) {
+        debugPrint('Live: $title · detail failed, retrying');
+        await tap(find.text('重试'));
+        await waitFor(official);
+      }
+      if (detailError.evaluate().isNotEmpty) {
+        debugPrint('Live: $title · detail failed again');
+      } else if (find.textContaining('暂无首集试看').evaluate().isNotEmpty) {
+        expect(preview, findsNothing);
+        debugPrint('Live: $title · no preview listed');
+      } else {
+        expect(preview, findsOneWidget);
+        await tap(preview);
+        await waitFor(find.textContaining('红果首集试看'));
+        await waitFor(ticking, unavailable: unavailable);
+        if (unavailable.evaluate().isNotEmpty) {
+          debugPrint('Live: $title · ${t.widget<Text>(unavailable).data}');
+        } else {
+          expect(seconds(), inInclusiveRange(1, 4));
+          await tap(find.text('暂停'));
+          await waitFor(find.text('播放'));
+          played = true;
+          debugPrint('Live: $title · first preview advanced and paused');
+        }
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        await t.pump();
+        await waitFor(preview);
+      }
+      await tap(find.text('返回榜单'));
+      await waitFor(card);
+      expect(find.text('搜索八个榜单的剧名'), findsOneWidget);
+      if (played) break;
+    }
+    expect(played, isTrue, reason: 'No Hongguo preview advanced and paused');
     debugPrint('Live: Hongguo combined rankings restored after preview');
     await t.pumpWidget(const SizedBox.shrink());
     await persisted.load();

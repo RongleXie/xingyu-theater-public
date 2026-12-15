@@ -130,7 +130,7 @@ jobs:
         if: >-
           !cancelled() && steps.player.outcome == 'success' &&
           (inputs.live || contains(github.event.head_commit.message, '[live]'))
-        timeout-minutes: 4
+        timeout-minutes: 7
         run: flutter test --no-pub tool/live_hongguo_test.dart --reporter expanded
       - name: Exercise native HTTPS playback and resume
         if: >-
