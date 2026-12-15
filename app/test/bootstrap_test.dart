@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/main.dart';
@@ -73,6 +74,37 @@ void main() {
     expect(library.progress['lantern-1'], 6);
     expect(file.readAsStringSync(), original);
     expect(file.parent.listSync(), hasLength(1));
+  });
+
+  testWidgets('restart restores disk saves after a blocked lock', (
+    tester,
+  ) async {
+    file.parent.createSync(recursive: true);
+    const original =
+        '{"version":1,"favorites":["roof"],"reserved":[],"progress":{"tide-1":7}}';
+    file.writeAsStringSync(original);
+    final blocker = Directory('${file.path}.lock')..createSync();
+    final temporary = await launch(tester);
+    expect(find.textContaining('仅在本窗口有效'), findsOneWidget);
+    await temporary.saveProgress('tide-1', 15);
+    await temporary.setFavorite('roof', false);
+    expect(temporary.progress['tide-1'], 15);
+    expect(temporary.favorites, isEmpty);
+
+    blocker.deleteSync();
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(file.readAsStringSync(), original);
+    final recovered = await launch(tester);
+    expect(find.textContaining('仅在本窗口有效'), findsNothing);
+    expect(recovered.progress['tide-1'], 7);
+    expect(recovered.favorites, {'roof'});
+    await tester.runAsync(() => recovered.saveProgress('tide-1', 10));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final reopened = await launch(tester);
+    expect(find.textContaining('仅在本窗口有效'), findsNothing);
+    expect(reopened.progress['tide-1'], 10);
+    expect(reopened.favorites, {'roof'});
   });
 
   testWidgets('unavailable profile still opens with a temporary library', (
