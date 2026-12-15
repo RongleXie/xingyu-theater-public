@@ -226,10 +226,11 @@ class Preferences {
     this.gap = 31.4,
     this.backdrop = true,
     this.autoNext = false,
+    this.localOnly = false,
   });
   final int columns;
   final double gap;
-  final bool backdrop, autoNext;
+  final bool backdrop, autoNext, localOnly;
   factory Preferences.read(Object? raw) {
     if (raw is! _Json) return const Preferences();
     final columns = raw['columns'], gap = raw['gap'];
@@ -238,6 +239,7 @@ class Preferences {
       gap: gap is num && gap >= 8 && gap <= 42 ? gap.toDouble() : 31.4,
       backdrop: raw['backdrop'] != false,
       autoNext: raw['autoNext'] == true,
+      localOnly: raw['localOnly'] == true,
     );
   }
   Map<String, dynamic> toJson() => {
@@ -245,6 +247,7 @@ class Preferences {
     'gap': gap,
     'backdrop': backdrop,
     'autoNext': autoNext,
+    if (localOnly) 'localOnly': true,
   };
 }
 
@@ -411,8 +414,8 @@ class Library extends ChangeNotifier {
 
   String get _absolutePath => _file!.absolute.path;
 
-  Future<T> _enqueue<T>(Future<T> Function() run) {
-    final key = _session ?? _absolutePath;
+  Future<T> _enqueue<T>(Future<T> Function() run, {String? path}) {
+    final key = path ?? _session ?? _absolutePath;
     final next = (_queues[key] ?? Future<void>.value()).then((_) => run());
     final tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     _queues[key] = tail;
@@ -425,8 +428,8 @@ class Library extends ChangeNotifier {
   Future<void> flush() =>
       _queues[_session ?? _absolutePath] ?? Future<void>.value();
 
-  Future<RandomAccessFile> _acquireLock() async {
-    final file = File('$_absolutePath.lock');
+  Future<RandomAccessFile> _acquireLock(String path) async {
+    final file = File('$path.lock');
     // A timeout on a blocking OS lock would leave a pending acquisition.
     // Only retry acquisition, never replay the protected mutation.
     for (var attempt = 0; ; attempt++) {
@@ -446,18 +449,35 @@ class Library extends ChangeNotifier {
     }
   }
 
-  Future<T> _withFileLock<T>(Future<T> Function() action) async {
+  Future<T> _withFileLock<T>(
+    Future<T> Function() action, {
+    File? target,
+  }) async {
     if (_session != null) return action();
-    final file = File(_absolutePath);
+    final file = target ?? File(_absolutePath);
     await _LibraryOperation.directory.run(
       () => file.parent.create(recursive: true),
     );
-    final lock = await _acquireLock();
+    final lock = await _acquireLock(file.path);
     try {
       return await action();
     } finally {
       await _LibraryOperation.close.run(lock.close);
     }
+  }
+
+  File? get hongguoCacheFile =>
+      _file == null ? null : File('$_absolutePath.hongguo.json');
+
+  /// Cache updates across windows share a queue and lock separate from the
+  /// profile. A temporary library never has a disk cache.
+  Future<void> updateHongguoCache(Future<void> Function(File) update) {
+    final file = hongguoCacheFile;
+    if (file == null) return Future<void>.value();
+    return _enqueue(
+      () => _withFileLock(() => update(file), target: file),
+      path: file.path,
+    );
   }
 
   Future<_LibrarySnapshot> _readSnapshot() async {
@@ -658,12 +678,14 @@ class Library extends ChangeNotifier {
     double? gap,
     bool? backdrop,
     bool? autoNext,
+    bool? localOnly,
   }) => _save(
     preferences: (latest) => Preferences(
       columns: columns ?? latest.columns,
       gap: gap ?? latest.gap,
       backdrop: backdrop ?? latest.backdrop,
       autoNext: autoNext ?? latest.autoNext,
+      localOnly: localOnly ?? latest.localOnly,
     ),
   );
 

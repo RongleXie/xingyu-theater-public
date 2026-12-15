@@ -237,11 +237,14 @@ void main() {
       addTearDown(other.dispose);
       addTearDown(reopened.dispose);
       await Future.wait([library.load(), other.load()]);
-      await library.savePreferences(autoNext: true);
+      expect(library.preferences.localOnly, isFalse);
+      await library.savePreferences(autoNext: true, localOnly: true);
       expect(other.preferences.autoNext, isFalse);
+      expect(other.preferences.localOnly, isFalse);
       await other.savePreferences(columns: 4);
       await reopened.load();
       expect(reopened.preferences.autoNext, isTrue);
+      expect(reopened.preferences.localOnly, isTrue);
       expect(reopened.preferences.columns, 4);
       await Future.wait([
         library.savePreferences(gap: 12, columns: 5),
@@ -252,6 +255,13 @@ void main() {
       expect(reopened.preferences.columns, 8);
       expect(reopened.preferences.gap, 12);
       expect(reopened.preferences.backdrop, isFalse);
+      expect(reopened.preferences.localOnly, isTrue);
+      await library.savePreferences(localOnly: false);
+      await reopened.load();
+      expect(reopened.preferences.localOnly, isFalse);
+      expect(reopened.preferences.columns, 8);
+      expect(reopened.preferences.backdrop, isFalse);
+      expect(jsonDecode(await file.readAsString())['version'], 2);
     });
 
     test('an active window refreshes the latest committed progress', () async {
@@ -460,6 +470,7 @@ void main() {
         expect(library.preferences.gap, 12);
         expect(library.preferences.backdrop, isFalse);
         expect(library.preferences.autoNext, isTrue);
+        expect(library.preferences.localOnly, isFalse);
         expect(library.history, ['潮汐', '长街']);
         expect(library.following, {'roof'});
         expect(library.favorites, {'tide'});

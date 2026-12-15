@@ -142,15 +142,11 @@ void main() {
   });
 
   test(
-    'verified metadata survives missing, empty or invalid episode links',
+    'verified metadata survives missing or empty episode lists',
     () async {
       for (final node in [
         _series()..remove('episode'),
         {..._series(), 'episode': []},
-        {
-          ..._series(),
-          'episode': [_entry(1, '$_base/player/456')],
-        },
       ]) {
         final source = HongguoSource(
           fetch: (_) async => _html({
@@ -228,6 +224,17 @@ void main() {
       );
       await expectLater(bad.rank('hot-drama'), throwsFormatException);
       await expectLater(bad.detail('123'), throwsFormatException);
+      for (final value in [
+        'invalid',
+        [_entry(1, '$_base/player/456')],
+        [_entry(1, '$_base/player/456'), _entry(2, '$_first/v1_second')],
+        [{'unexpected': 'entry'}],
+      ]) {
+        final wrong = HongguoSource(
+          fetch: (_) async => _html({..._series(), 'episode': value}),
+        );
+        await expectLater(wrong.detail('123'), throwsFormatException);
+      }
       final other = HongguoSource(
         fetch: (_) async =>
             _html(_series()) +
@@ -317,8 +324,14 @@ void main() {
     final first = (await HongguoSource(
       fetch: (_) async => _html(_series()),
     ).detail('123')).episodes.first;
+    final missing = HongguoSource(
+      fetch: (_) async => _html(_video()..remove('contentUrl')),
+    );
+    await expectLater(missing.resolve(first), throwsA(isA<HongguoNoPreview>()));
     for (final bad in [
-      _video()..remove('contentUrl'),
+      <String, Object>{},
+      {..._video(), 'contentUrl': false},
+      {..._video(), 'name': '其他剧 第1集'}..remove('contentUrl'),
       {..._video(), 'name': '示例 第2集'},
       {..._video(), 'url': '$_base/player/456/v1_first'},
       {

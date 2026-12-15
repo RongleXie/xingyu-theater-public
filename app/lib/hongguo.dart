@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -93,6 +94,31 @@ class HongguoNoEpisodes implements Exception {
   final Uri? posterUrl;
 }
 
+/// The page identifies the requested episode but does not publish a preview.
+class HongguoNoPreview implements Exception {
+  const HongguoNoPreview();
+}
+
+class HongguoHttpError implements Exception {
+  const HongguoHttpError(this.status);
+  final int status;
+
+  @override
+  String toString() => '红果页面不可用（HTTP $status）';
+}
+
+/// Only absence and known upstream failures allow another live candidate.
+/// Malformed pages, wrong identities and unexpected errors must stay visible.
+bool hongguoUnavailable(Object error) => switch (error) {
+  HongguoNoEpisodes() ||
+  HongguoNoPreview() ||
+  TimeoutException() ||
+  SocketException() => true,
+  HongguoHttpError(:final status) =>
+    const {404, 408, 410, 429}.contains(status) || status >= 500 && status < 600,
+  _ => false,
+};
+
 typedef _Json = Map<String, dynamic>;
 
 /// Read only structured data published on Hongguo's public pages.
@@ -117,7 +143,7 @@ class HongguoSource {
     r'^p[0-9]+-(?:novel\.byteimg\.com|reading-sign\.fqnovelpic\.com)$',
   );
 
-  static Uri? _image(Object? value) {
+  static Uri? poster(Object? value) {
     if (value is! String) return null;
     final uri = Uri.tryParse(value);
     if (uri == null ||
@@ -138,9 +164,11 @@ class HongguoSource {
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptHeader, 'text/html');
       final response = await request.close();
-      if (response.statusCode != HttpStatus.ok ||
-          response.headers.contentType?.mimeType != 'text/html') {
-        throw HttpException('红果页面不可用（HTTP ${response.statusCode}）');
+      if (response.statusCode != HttpStatus.ok) {
+        throw HongguoHttpError(response.statusCode);
+      }
+      if (response.headers.contentType?.mimeType != 'text/html') {
+        throw const FormatException('红果页面类型不正确');
       }
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in response) {
@@ -200,7 +228,7 @@ class HongguoSource {
             HongguoCard(
               id: id,
               title: title.trim(),
-              posterUrl: _image(item['image']),
+              posterUrl: poster(item['image']),
             ),
           );
         }
@@ -221,10 +249,17 @@ class HongguoSource {
       }
       final title = node['name'], items = node['episode'];
       if (title is! String || title.trim().isEmpty) continue;
+      if (node.containsKey('episode') && items is! List) {
+        throw const FormatException('红果分集列表结构不正确');
+      }
       final total = int.tryParse('${node['numberOfEpisodes']}');
       final entries = <int, Episode>{};
       final seen = <String>{};
+      var rejectedFirst = false;
       for (final item in items is List ? items : const []) {
+        if (item is _Json && item['episodeNumber']?.toString() == '1') {
+          rejectedFirst = true;
+        }
         if (item case {
           '@type': 'TVEpisode',
           'episodeNumber': int n,
@@ -253,7 +288,10 @@ class HongguoSource {
         }
       }
       final description = node['description'], genres = node['genre'];
-      final posterUrl = _image(node['image']);
+      if (rejectedFirst && !entries.containsKey(1)) {
+        throw const FormatException('红果首集与当前剧目不匹配');
+      }
+      final posterUrl = poster(node['image']);
       final summary = [
         if (total != null && total > 0) '全剧 $total 集',
         '官网列出 ${entries.length} 集',
@@ -261,6 +299,9 @@ class HongguoSource {
           description.trim(),
       ].join(' · ');
       if (entries.isEmpty) {
+        if (items is List && items.isNotEmpty) {
+          throw const FormatException('红果分集与当前剧目不匹配');
+        }
         empty ??= HongguoNoEpisodes(
           title: title.trim(),
           summary: summary,
@@ -277,7 +318,7 @@ class HongguoSource {
           : null;
       return Drama.online(
         id: 'hg-$seriesId',
-        title: title,
+        title: title.trim(),
         genre: genre ?? '红果短剧',
         pinyin: 'hong guo',
         posterUrl: posterUrl,
@@ -296,12 +337,12 @@ class HongguoSource {
         episode.sourceUrl?.toString() != '$_origin/player/$id') {
       throw const FormatException('请前往红果官网观看此集');
     }
+    var missing = false;
     for (final node in _nodes(await _fetch(episode.sourceUrl!))) {
       if (node case {
         '@type': 'VideoObject',
         'url': String url,
         'name': String name,
-        'contentUrl': String content,
         'about': {'@type': 'TVEpisode', '@id': String about},
       }) {
         final match = _link.firstMatch(url);
@@ -312,11 +353,19 @@ class HongguoSource {
             !name.endsWith('第1集')) {
           continue;
         }
-        if (content == '$_origin/video/public/${match[2]}/360p.mp4') {
+        if (!node.containsKey('contentUrl')) {
+          missing = true;
+          continue;
+        }
+        final content = node['contentUrl'];
+        if (content is String &&
+            content == '$_origin/video/public/${match[2]}/360p.mp4') {
           return Uri.parse(content);
         }
+        throw const FormatException('红果首集试看地址与分集不匹配');
       }
     }
-    throw const FormatException('红果未提供首集公开试看地址');
+    if (missing) throw const HongguoNoPreview();
+    throw const FormatException('红果首集页面结构或剧目信息不匹配');
   }
 }
