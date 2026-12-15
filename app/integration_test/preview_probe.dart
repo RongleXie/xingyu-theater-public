@@ -1,3 +1,5 @@
+import 'package:xingyu/hongguo.dart';
+
 // A null result is reserved for an unavailable upstream candidate. Never
 // catch a decoder, navigation or assertion failure to try another title.
 Future<PreviewCheckpoint> verifyPreviews(
@@ -10,12 +12,15 @@ Future<PreviewCheckpoint> verifyPreviews(
   throw StateError('No Hongguo preview advanced and paused');
 }
 
-bool previewUnavailable(String? error) {
-  if (error == null) return false;
-  if (error == '首集试看暂不可用，请重试或返回详情前往红果官网' || error == '获取播放地址超时，请检查网络后重试') {
-    return true;
+bool previewUnavailable(Object? lookupError, {String? playbackError}) {
+  if (lookupError != null) {
+    if (hongguoUnavailable(lookupError)) return true;
+    throw StateError('Preview lookup failed: ${lookupError.runtimeType}');
   }
-  throw StateError('Preview playback failed: $error');
+  if (playbackError != null) {
+    throw StateError('Preview playback failed: $playbackError');
+  }
+  return false;
 }
 
 class PreviewCheckpoint {

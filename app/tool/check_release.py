@@ -99,7 +99,9 @@ def check(process, profile, previous_owner=0, resume=0):
 
 
 def play_and_close(exe, profile, previous_owner=0, resume=0):
-    app = subprocess.Popen([str(exe)], cwd=exe.parent, env=dict(os.environ, APPDATA=str(profile)))
+    # Exercise the same bundled episode even when public rankings are reachable.
+    app = subprocess.Popen([str(exe), '--local'], cwd=exe.parent,
+                           env=dict(os.environ, APPDATA=str(profile)))
     try:
         owner, checkpoint = check(app, profile, previous_owner, resume)
     finally:

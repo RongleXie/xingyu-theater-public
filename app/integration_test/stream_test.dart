@@ -4,7 +4,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart' show TextButton, TextField;
 import 'package:xingyu/catalog.dart';
+import 'package:xingyu/hongguo.dart';
+import 'package:xingyu/hongguo_panel.dart';
 import 'package:xingyu/main.dart';
 import 'package:xingyu/playback.dart';
 
@@ -53,8 +56,20 @@ void main() {
     const second = 'blender-7b2eff2a-35f2-4403-9d88-d0dd6e4b5ba1';
     final ticking = find.textContaining(RegExp(r'^0:0[1-4]$'));
     final advanced = find.textContaining(RegExp(r'^0:(0[6-9]|1[0-2])$'));
+    final recommendations = find.byWidgetPredicate(
+      (w) {
+        final key = w.key;
+        return w is TextButton &&
+            key is ValueKey<String> &&
+            RegExp(r'^hg-[0-9]+$').hasMatch(key.value);
+      },
+    );
     Future<void> openCollection() async {
       await t.pumpWidget(Theater(libraryFile: file));
+      await waitFor(recommendations);
+      expect(find.byKey(const ValueKey('spotlight-detail')), findsOneWidget);
+      expect(find.text('热门剧'), findsOneWidget);
+      debugPrint('Live: Hongguo recommendations on discovery by default');
       await tap(find.byKey(const ValueKey('onlineOpen')));
       await tap(find.byKey(const ValueKey('blender-friends')));
       await waitFor(find.byKey(const ValueKey(second)));
@@ -108,53 +123,75 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     await tap(find.text('返回发现'));
-    await tap(find.byKey(const ValueKey('hongguoOpen')));
-    await tap(find.byKey(const ValueKey('hgAllRanks')));
+    await waitFor(recommendations);
     final official = find.byKey(const ValueKey('hgOfficial'));
     final preview = find.byKey(const ValueKey('hgPreview'));
-    final detailError = find.text('剧集加载失败');
-    await waitFor(find.byKey(const ValueKey('hgCard-0')));
+    final details = find.byType(HongguoDetails);
+    Playback activePlayer() => t
+        .widgetList<ListenableBuilder>(find.byType(ListenableBuilder))
+        .map((builder) => builder.listenable)
+        .whereType<Playback>()
+        .first;
+
+    Future<Object?> checkedDetails(String title) async {
+      await waitFor(details);
+      final state = t.state<HongguoDetailsState>(details);
+      for (var j = 0; j < 220 && state.loading; j++) {
+        await t.pump(const Duration(milliseconds: 200));
+      }
+      expect(state.loading, isFalse, reason: title);
+      expect(official, findsOneWidget);
+      final error = state.lookupError;
+      if (error != null) {
+        final stage = state.checkingPreview ? 'preview' : 'detail';
+        debugPrint('Live: $title · $stage · ${error.runtimeType}');
+        previewUnavailable(error);
+        if (error is HongguoNoEpisodes) expect(error.title, title);
+      }
+      return error;
+    }
+
+    String? verifiedTitle;
     final checkpoint = await verifyPreviews((i) async {
       PreviewCheckpoint? played;
-      final card = find.byKey(ValueKey('hgCard-$i'));
+      final key = t.widget<TextButton>(recommendations.at(i)).key! as ValueKey<String>;
+      final card = find.byKey(key);
       expect(card, findsOneWidget);
       final labels = find.descendant(of: card, matching: find.byType(Text));
       final title = t.widgetList<Text>(labels).last.data!;
       await tap(card);
-      await waitFor(official);
-      if (detailError.evaluate().isNotEmpty) {
-        debugPrint('Live: $title · detail failed, retrying');
+      var error = await checkedDetails(title);
+      if (error != null && error is! HongguoNoEpisodes && error is! HongguoNoPreview) {
         await tap(find.text('重试'));
-        await waitFor(official);
+        error = await checkedDetails(title);
       }
-      if (detailError.evaluate().isNotEmpty) {
-        debugPrint('Live: $title · detail failed again');
-      } else if (find.textContaining('暂无首集试看').evaluate().isNotEmpty) {
+      if (error != null) {
         expect(preview, findsNothing);
-        debugPrint('Live: $title · no preview listed');
       } else {
+        expect(find.text(title), findsWidgets);
         expect(preview, findsOneWidget);
         await tap(preview);
         await waitFor(find.textContaining('红果首集试看'));
-        final player = t
-            .widgetList<ListenableBuilder>(find.byType(ListenableBuilder))
-            .map((builder) => builder.listenable)
-            .whereType<Playback>()
-            .first;
+        final player = activePlayer();
         final id = player.episode!.id;
-        expect(id, matches(RegExp(r'^hg-[0-9]+-1$')));
+        expect(id, '${key.value}-1');
         debugPrint('Live: $title · starting $id');
         for (var j = 0; j < 220 && player.position == 0; j++) {
           if (player.error != null) break;
           await t.pump(const Duration(milliseconds: 200));
         }
-        if (previewUnavailable(player.error)) {
-          debugPrint('Live: $title · ${player.error}');
-        } else {
+        if (player.error != null) {
+          debugPrint('Live: $title · playback · ${player.lookupError?.runtimeType} · ${player.error}');
+        }
+        if (!previewUnavailable(player.lookupError, playbackError: player.error)) {
           expect(player.playing, isTrue);
           expect(player.position, inInclusiveRange(1, 4));
           await tap(find.text('暂停'));
           await waitFor(find.text('播放'));
+          if (player.duration > 15) {
+            await tap(find.text('进 5 秒'));
+            await waitFor(advanced);
+          }
           await t.pump(const Duration(milliseconds: 250));
           final paused = player.position;
           expect(paused, greaterThan(0));
@@ -165,6 +202,7 @@ void main() {
             expect(player.position, paused);
           }
           played = PreviewCheckpoint(id, paused);
+          verifiedTitle = title;
           debugPrint('Live: $title · $id paused at $paused s for 1.5 s');
         }
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -172,15 +210,61 @@ void main() {
         await waitFor(preview);
         expect(find.byKey(ValueKey(id)), findsOneWidget);
       }
-      await tap(find.text('返回榜单'));
+      await tap(find.descendant(of: details, matching: find.text('返回')));
       await waitFor(card);
-      expect(find.text('搜索八个榜单的剧名'), findsOneWidget);
       return played;
     });
-    debugPrint('Live: Hongguo combined rankings restored after preview');
     await t.pumpWidget(const SizedBox.shrink());
     await persisted.load();
     checkpoint.verify(persisted.progress);
+    await t.pumpWidget(Theater(libraryFile: file));
+    await waitFor(recommendations);
+    await tap(find.byKey(const ValueKey('hongguoOpen')));
+    await tap(find.byKey(const ValueKey('hgAllRanks')));
+    final search = find.byKey(const ValueKey('hgSearch'));
+    await t.enterText(search, verifiedTitle!);
+    await t.pump();
+    final seriesId = checkpoint.episode.split('-')[1];
+    final ranked = find.byKey(ValueKey('hgRank-$seriesId'));
+    await tap(ranked);
+    expect(await checkedDetails(verifiedTitle!), isNull);
+    expect(find.byKey(ValueKey(checkpoint.episode)), findsOneWidget);
+    expect(preview, findsOneWidget);
+    await tap(preview);
+    await waitFor(find.textContaining('红果首集试看'));
+    await waitFor(find.text('暂停'));
+    final resumedPlayer = activePlayer();
+    expect(resumedPlayer.episode?.id, checkpoint.episode);
+    for (var i = 0; i < 4 && resumedPlayer.position == 0; i++) {
+      await t.pump(const Duration(milliseconds: 150));
+    }
+    final restored = resumedPlayer.position;
+    expect(restored, greaterThan(0));
+    expect(restored, inInclusiveRange(checkpoint.seconds - 1, checkpoint.seconds + 2));
+    for (var i = 0; i < 15 && resumedPlayer.position <= restored; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    expect(resumedPlayer.position, greaterThan(restored));
+    await tap(find.text('暂停'));
+    await waitFor(find.text('播放'));
+    await t.pump(const Duration(milliseconds: 250));
+    final resumedCheckpoint = PreviewCheckpoint(checkpoint.episode, resumedPlayer.position);
+    debugPrint('Live: ${checkpoint.episode} resumed at $restored s after remount');
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    await waitFor(preview);
+    await tap(find.text('返回榜单'));
+    await waitFor(ranked);
+    final field = t.widget<TextField>(search);
+    expect(field.decoration?.hintText, '搜索八个榜单的剧名');
+    expect(field.controller?.text, verifiedTitle);
+    await t.pump();
+    final button = find.descendant(of: ranked, matching: find.byType(TextButton));
+    expect(t.widget<TextButton>(button).focusNode!.hasFocus, isTrue);
+    debugPrint('Live: Hongguo combined rankings restored after preview');
+    await t.pumpWidget(const SizedBox.shrink());
+    await persisted.load();
+    resumedCheckpoint.verify(persisted.progress);
     debugPrint(
       'Live: Hongguo official preview advanced and returned to details',
     );

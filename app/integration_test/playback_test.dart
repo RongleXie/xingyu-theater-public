@@ -33,7 +33,7 @@ void main() {
       expect(persisted.progress['lantern-1'], inInclusiveRange(6, 9));
     }
 
-    await t.pumpWidget(Theater(libraryFile: file));
+    await t.pumpWidget(Theater(libraryFile: file, localOnly: true));
     Future<void> waitFor(Finder target) async {
       for (int i = 0; i < 150 && target.evaluate().isEmpty; i++) {
         await t.pump(const Duration(milliseconds: 150));
@@ -79,7 +79,7 @@ void main() {
     await waitFor(find.text('返回片库'));
     await waitFor(find.textContaining(RegExp(r'^续播 0:0[6-9]$')));
     await unmountAndCheckProgress();
-    await t.pumpWidget(Theater(libraryFile: file));
+    await t.pumpWidget(Theater(libraryFile: file, localOnly: true));
     await tap('详情');
     await waitFor(find.textContaining(RegExp(r'^续播 0:0[6-9]$')));
     await waitFor(episode);

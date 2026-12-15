@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -28,8 +27,12 @@ void main() {
       try {
         final input = hongguoDetailUri(card.id).toString();
         final drama = await source.detail(parseHongguoId(input)!);
+        expect(drama.id, 'hg-${card.id}');
         expect(drama.title, card.title);
         stage = 'preview';
+        if (drama.episodes.first.id != 'hg-${card.id}-1') {
+          throw const HongguoNoPreview();
+        }
         final url = await source.resolve(drama.episodes.first);
         expect(url.host, 'hongguoduanju.com');
         stage = 'MP4 range';
@@ -38,14 +41,10 @@ void main() {
           '${drama.title} · ${drama.episodes.length} listed · first preview HTTP 206 · $range',
         );
         return;
-      } on HongguoNoEpisodes {
-        debugPrint('${card.title} · no episodes listed');
-      } on FormatException catch (error) {
-        debugPrint('${card.title} · $stage · ${error.message}');
-      } on IOException catch (error) {
-        debugPrint('${card.title} · $stage · $error');
-      } on TimeoutException {
-        debugPrint('${card.title} · $stage timed out');
+      } catch (error) {
+        debugPrint('${card.title} · $stage · ${error.runtimeType}');
+        if (!hongguoUnavailable(error)) rethrow;
+        if (error is HongguoNoEpisodes) expect(error.title, card.title);
       }
     }
     fail('No public first-episode preview passed the range check');
@@ -60,7 +59,7 @@ Future<String> _verifyRange(Uri url) async {
     request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-4095');
     final response = await request.close().timeout(const Duration(seconds: 20));
     if (response.statusCode >= 400) {
-      throw HttpException('Preview unavailable (HTTP ${response.statusCode})');
+      throw HongguoHttpError(response.statusCode);
     }
     expect(response.statusCode, HttpStatus.partialContent);
     final range = response.headers.value(HttpHeaders.contentRangeHeader);
