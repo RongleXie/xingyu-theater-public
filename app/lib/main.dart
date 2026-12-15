@@ -180,19 +180,19 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     }
   }
 
-  void saveSettings() {
-    unawaited(
-      persist(
-        library.savePreferences(
-          Preferences(
-            columns: columns,
-            gap: posterGap,
-            backdrop: showBackdrop,
-            autoNext: player.autoNext,
-          ),
-        ),
-      ),
+  void saveSettings({
+    int? columns,
+    double? gap,
+    bool? backdrop,
+    bool? autoNext,
+  }) {
+    final write = library.savePreferences(
+      columns: columns,
+      gap: gap,
+      backdrop: backdrop,
+      autoNext: autoNext,
     );
+    unawaited(persist(write));
   }
 
   void revealControls() {

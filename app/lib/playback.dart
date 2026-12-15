@@ -128,6 +128,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   String? _error;
   String? _saveError;
   final _unsaved = <String, _PendingProgress>{};
+  final _writing = <String, Future<void>>{};
   // Once detached, an episode remains in memory for this window. Keep disk
   // retries separate, as both stores may issue the same revision number.
   Library? _temporary;
@@ -148,21 +149,110 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   static const speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
   double _speed = 1;
   double get speed => _speed;
-  bool _speedBusy = false;
+  double _desiredSpeed = 1;
+  bool _restoringSpeed = false;
+  bool _starting = false;
+  bool _speedPending = false;
+  bool _resumeAfterSpeed = false;
+  bool get speedPending => _speedPending;
+  String? _speedNotice;
+  String? get speedNotice =>
+      _speedNotice ?? (_resumeAfterSpeed ? '倍速确认后继续播放' : null);
+
   Future<void> changeSpeed(double speed) async {
-    if (!speeds.contains(speed) || _speedBusy || _disposed) return;
-    final backend = _backend;
-    if (backend != null && _loading) return;
-    _speedBusy = true;
-    try {
-      await backend?.setSpeed(speed).timeout(_deadline);
-      if (!_disposed && backend == _backend) {
-        _speed = speed;
-        notifyListeners();
-      }
-    } finally {
-      _speedBusy = false;
+    if (!speeds.contains(speed) || _speedPending || _disposed || _loading) {
+      return;
     }
+    final backend = _backend;
+    _restoringSpeed = false;
+    if (backend == null || _starting || !backend.value.isPlaying) {
+      _desiredSpeed = speed;
+      _speedNotice = speed == _speed ? null : '恢复播放后应用 $speed×';
+      notifyListeners();
+      return;
+    }
+    await _setSpeed(backend, speed, restoring: false);
+  }
+
+  // video_player applies a cached speed inside play(). Start a new decoder
+  // at 1x and keep unconfirmed requests out of the native play operation.
+  Future<void> _start(PlaybackBackend backend) async {
+    if (_speedPending) {
+      _resumeAfterSpeed = !playing;
+      return;
+    }
+    _starting = true;
+    try {
+      await backend.play();
+    } finally {
+      if (_backend == backend) _starting = false;
+    }
+  }
+
+  Future<void> _applyDesiredSpeed(int token) async {
+    final backend = _backend;
+    if (!_current(token) ||
+        backend == null ||
+        _starting ||
+        !playing ||
+        _speedPending ||
+        _desiredSpeed == _speed) {
+      return;
+    }
+    await _setSpeed(backend, _desiredSpeed, restoring: _restoringSpeed);
+  }
+
+  Future<void> _setSpeed(
+    PlaybackBackend backend,
+    double speed, {
+    required bool restoring,
+  }) {
+    final token = _generation;
+    bool active() => _current(token) && _backend == backend;
+    void finish(String? notice) {
+      final resume = _resumeAfterSpeed;
+      _resumeAfterSpeed = false;
+      _speedPending = false;
+      _speedNotice = notice;
+      notifyListeners();
+      if (resume && active() && _autoplay && !_hidden && !playing) {
+        unawaited(play());
+      }
+    }
+
+    _speedPending = true;
+    _speedNotice = null;
+    notifyListeners();
+    // A timeout does not cancel the plugin call. Keep its eventual answer
+    // tied to this decoder and avoid displaying an unconfirmed rate.
+    final result = Future<void>.sync(() => backend.setSpeed(speed)).then<void>(
+      (_) {
+        if (!active()) return;
+        _speed = _desiredSpeed = speed;
+        finish(null);
+      },
+      onError: (Object _) async {
+        if (!active()) return;
+        // The plugin publishes the requested speed before the native result.
+        // Reset its cache too, or a later play() retries the rejected rate.
+        _desiredSpeed = _speed;
+        try {
+          await backend.setSpeed(_speed);
+        } catch (_) {
+          // A failed rate change must not tear down a working decoder.
+        }
+        if (!active()) return;
+        finish(restoring ? '倍速恢复失败，请重新选择' : '当前播放器不支持此倍速');
+      },
+    );
+    return result.timeout(
+      _deadline,
+      onTimeout: () {
+        if (!active()) return;
+        _speedNotice = '倍速设置超时，正在等待播放器确认';
+        notifyListeners();
+      },
+    );
   }
 
   bool autoNext = false;
@@ -224,34 +314,52 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _writeProgress(String id, int seconds, int revision) {
-    final pending = _PendingProgress(seconds, revision);
-    _unsaved[id] = pending;
-    _saving = _library
-        .saveProgressForSession(id, seconds, revision)
-        .then<void>(
-          (saved) {
-            if (!identical(_unsaved[id], pending)) return;
-            _unsaved.remove(id);
-            if (!saved) {
-              _saveError = '此剧集已由其他窗口接管，请重新打开以读取最新进度';
-            } else if (_unsaved.isEmpty && _saveError != null) {
-              _saveError = null;
-            }
-            if (!_disposed) notifyListeners();
-          },
-          onError: (Object error) {
-            if (!_disposed && identical(_unsaved[id], pending)) {
-              _saveError = switch (error) {
-                FileSystemException() =>
-                  '观看进度保存失败，${libraryFailureMessage(error)}',
-                NewerLibraryVersion() => error.message,
-                _ => '观看进度保存失败，请检查存储空间',
-              };
-              notifyListeners();
-            }
-          },
-        );
-    return _saving;
+    final last = _unsaved[id];
+    if (last?.seconds != seconds || last?.revision != revision) {
+      _unsaved[id] = _PendingProgress(seconds, revision);
+    }
+    final write = _writing[id] ??= _drainProgress(id);
+    return _saving = write;
+  }
+
+  // One write in flight per episode. A new checkpoint replaces only the
+  // queued value, including an explicit rewind or end-of-episode reset.
+  Future<void> _drainProgress(String id) async {
+    try {
+      while (true) {
+        final pending = _unsaved[id];
+        if (pending == null) return;
+        bool saved;
+        try {
+          saved = await Future<bool>.sync(
+            () => _library.saveProgressForSession(
+              id,
+              pending.seconds,
+              pending.revision,
+            ),
+          );
+        } catch (error) {
+          _saveError = switch (error) {
+            FileSystemException() => '观看进度保存失败，${libraryFailureMessage(error)}',
+            NewerLibraryVersion() => error.message,
+            _ => '观看进度保存失败，请检查存储空间',
+          };
+          if (identical(_unsaved[id], pending)) return;
+          if (!_disposed) notifyListeners();
+          continue;
+        }
+        if (!identical(_unsaved[id], pending)) continue;
+        _unsaved.remove(id);
+        if (!saved) {
+          _saveError = '此剧集已由其他窗口接管，请重新打开以读取最新进度';
+        } else if (_unsaved.isEmpty) {
+          _saveError = null;
+        }
+      }
+    } finally {
+      _writing.remove(id);
+      if (!_disposed) notifyListeners();
+    }
   }
 
   void _onEvent() {
@@ -284,6 +392,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<bool> _release() {
+    _resumeAfterSpeed = false;
     // A timeout ends a caller's wait, never the underlying disposal.
     final inFlight = _releasing;
     if (inFlight != null) return inFlight;
@@ -315,8 +424,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<ProgressSession?> _beginProgress(String id, int token) async {
+    bool isCurrent() => _current(token);
     if (_temporaryNotices.containsKey(id)) {
-      return _temporary!.beginProgressSession(id);
+      return _temporary!.beginProgressSession(id, isCurrent: isCurrent);
     }
     final previous = _unsaved[id];
     if (previous != null) {
@@ -332,7 +442,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       seconds = pending.seconds;
     } else {
       try {
-        return await _library.beginProgressSession(id);
+        return await _library.beginProgressSession(id, isCurrent: isCurrent);
       } on FileSystemException catch (error) {
         if (!_current(token)) return null;
         reason = libraryFailureMessage(error);
@@ -353,7 +463,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _temporaryNotices[id] = '$reason。该集进度仅在本窗口有效';
     if (seconds != null) await memory.saveProgress(id, seconds);
     if (!_current(token)) return null;
-    return memory.beginProgressSession(id);
+    return memory.beginProgressSession(id, isCurrent: isCurrent);
   }
 
   Future<void> select(Episode e) async {
@@ -366,6 +476,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _loading = true;
     _autoplay = !_hidden;
     _error = null;
+    _speed = 1;
+    _restoringSpeed = true;
+    _starting = false;
+    _speedPending = false;
+    _speedNotice = null;
     _lastCheckpoint = 0;
     _wasComplete = false;
     notifyListeners();
@@ -408,6 +523,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       final started = await _beginProgress(e.id, token);
       if (started == null) return;
       session = started;
+    } on ProgressSessionCancelled {
+      return;
     } catch (error, stack) {
       assert(() {
         debugPrint(
@@ -449,16 +566,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         if (!_current(token) || _backend != backend) return;
         _lastCheckpoint = resume;
       }
-      if (_speed != 1) {
-        try {
-          await backend.setSpeed(_speed).timeout(_deadline);
-        } catch (_) {
-          if (_current(token)) _speed = 1;
-        }
-        if (!_current(token) || _backend != backend) return;
-      }
       _loading = false;
-      if (_autoplay && !_hidden) await backend.play().timeout(_deadline);
+      if (_autoplay && !_hidden) {
+        await _start(backend).timeout(_deadline);
+        await _applyDesiredSpeed(token);
+      }
       if (_current(token)) notifyListeners();
     } catch (error, stack) {
       assert(() {
@@ -471,14 +583,14 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _run(
-    Future<void> Function(PlaybackBackend backend) operation,
-  ) async {
+    Future<void> Function(PlaybackBackend backend) operation, {
+    bool save = false,
+  }) async {
     final backend = _backend;
     if (_disposed || _loading || backend == null) return;
     final token = _generation;
     try {
       await operation(backend).timeout(_deadline);
-      if (_current(token)) notifyListeners();
     } catch (error, stack) {
       assert(() {
         debugPrint("Native player operation failed: $error");
@@ -486,13 +598,19 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         return true;
       }());
       _fail(token);
+      return;
     }
+    if (!_current(token) || _backend != backend) return;
+    final saved = save ? _save() : null;
+    notifyListeners();
+    await saved;
   }
 
   Future<void> play() async {
     final current = episode;
     if (current == null || _disposed || _hidden) return;
     if (_error != null) return select(current);
+    final token = _generation;
     _autoplay = true;
     await _run((backend) async {
       if (backend.value.isCompleted ||
@@ -500,26 +618,22 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         await backend.seekTo(Duration.zero);
         if (_backend == backend) _lastCheckpoint = 0;
       }
-      if (_backend == backend && _autoplay && !_hidden) await backend.play();
+      if (_backend == backend && _autoplay && !_hidden) await _start(backend);
     });
+    await _applyDesiredSpeed(token);
   }
 
   Future<void> pause() async {
     _autoplay = false;
-    await _run((backend) async {
-      await backend.pause();
-      if (_backend == backend) await _save();
-    });
+    _resumeAfterSpeed = false;
+    await _run((backend) => backend.pause(), save: true);
   }
 
   Future<void> seek(int seconds) => _run((backend) async {
     final target = seconds.clamp(0, duration).toInt();
     await backend.seekTo(Duration(seconds: target));
-    if (_backend == backend) {
-      _lastCheckpoint = target;
-      await _save();
-    }
-  });
+    if (_backend == backend) _lastCheckpoint = target;
+  }, save: true);
 
   Future<void> next() async {
     final current = episode;
@@ -553,6 +667,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _sessionRevision = null;
     _loading = _autoplay = false;
     _error = null;
+    _speedPending = false;
+    _speedNotice = null;
     notifyListeners();
     await saved;
     await released.timeout(_deadline, onTimeout: () => false);

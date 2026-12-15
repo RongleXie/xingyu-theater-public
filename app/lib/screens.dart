@@ -7,6 +7,42 @@ const _heading = TextStyle(
 );
 String _time(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
 
+class _SeekBar extends StatefulWidget {
+  const _SeekBar(this.player, {super.key});
+  final Playback player;
+
+  @override
+  State<_SeekBar> createState() => _SeekBarState();
+}
+
+class _SeekBarState extends State<_SeekBar> {
+  double? _drag;
+
+  @override
+  Widget build(BuildContext context) {
+    final player = widget.player;
+    final duration = player.duration;
+    final seconds = (_drag ?? player.position).clamp(0, duration);
+    return Row(
+      children: [
+        Text(_time(seconds.round())),
+        Expanded(
+          child: Slider(
+            value: seconds.toDouble(),
+            max: duration.toDouble(),
+            onChanged: duration == 0 ? null : (v) => setState(() => _drag = v),
+            onChangeEnd: (v) {
+              setState(() => _drag = null);
+              unawaited(player.seek(v.round()));
+            },
+          ),
+        ),
+        Text(_time(duration)),
+      ],
+    );
+  }
+}
+
 extension _Screens on _LoungeState {
   Widget link(
     String label,
@@ -222,29 +258,23 @@ extension _Screens on _LoungeState {
   );
   Widget speedControl() => PopupMenuButton<double>(
     tooltip: '播放倍速',
-    initialValue: player.speed,
-    onSelected: (speed) async {
-      try {
-        await player.changeSpeed(speed);
-      } catch (_) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('当前播放器不支持此倍速')));
-        }
-      }
-    },
+    enabled: !player.loading && !player.speedPending,
+    initialValue: player.speedNotice == null ? player.speed : null,
+    onSelected: player.changeSpeed,
     itemBuilder: (_) => [
       for (final speed in Playback.speeds)
         CheckedPopupMenuItem(
           value: speed,
-          checked: player.speed == speed,
+          checked: player.speedNotice == null && player.speed == speed,
           child: Text('$speed×'),
         ),
     ],
     child: Padding(
       padding: const EdgeInsets.all(12),
       child: Text(
-        '倍速  ${player.speed}×',
+        player.speedPending || player.speedNotice != null
+            ? '倍速'
+            : '倍速  ${player.speed}×',
         style: const TextStyle(fontSize: 16, color: Colors.white),
       ),
     ),
@@ -316,23 +346,12 @@ extension _Screens on _LoungeState {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Row(
-                          children: [
-                            Text(_time(player.position)),
-                            Expanded(
-                              child: Slider(
-                                value: player.position
-                                    .clamp(0, player.duration)
-                                    .toDouble(),
-                                max: player.duration.toDouble(),
-                                onChanged: player.duration == 0
-                                    ? null
-                                    : (v) => player.seek(v.round()),
-                              ),
-                            ),
-                            Text(_time(player.duration)),
-                          ],
-                        ),
+                        if (player.speedNotice case final notice?)
+                          Text(
+                            notice,
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        _SeekBar(player, key: ValueKey(player.generation)),
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           primary: false,

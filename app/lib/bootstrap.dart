@@ -36,7 +36,10 @@ class _BootstrapState extends State<_Bootstrap> {
           widget.libraryFile ??
           File.fromUri((await supportDirectory()).uri.resolve('library.json'));
       library = Library(file);
-      await library.loadOrQuarantine();
+      final backup = await library.loadOrQuarantine();
+      storageNotice = backup == null
+          ? null
+          : '个人片库损坏，已启用空片库。原文件已备份到片库目录，请保留 $backup 以便恢复。';
       return (catalog, library, page);
     } on Exception catch (error) {
       // An OS exception may contain the user's profile path or file contents.

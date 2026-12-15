@@ -86,12 +86,10 @@ void main() {
       () async {
         await Future.wait([
           library.savePreferences(
-            const Preferences(
-              columns: 4,
-              gap: 12,
-              backdrop: false,
-              autoNext: true,
-            ),
+            columns: 4,
+            gap: 12,
+            backdrop: false,
+            autoNext: true,
           ),
           for (int i = 0; i < 10; i++) library.remember('词$i'),
           library.remember(' 词4 '),
@@ -233,6 +231,29 @@ void main() {
       expect(library.history, ['潮汐']);
     });
 
+    test('stale windows merge only the settings they changed', () async {
+      final other = Library(file);
+      final reopened = Library(file);
+      addTearDown(other.dispose);
+      addTearDown(reopened.dispose);
+      await Future.wait([library.load(), other.load()]);
+      await library.savePreferences(autoNext: true);
+      expect(other.preferences.autoNext, isFalse);
+      await other.savePreferences(columns: 4);
+      await reopened.load();
+      expect(reopened.preferences.autoNext, isTrue);
+      expect(reopened.preferences.columns, 4);
+      await Future.wait([
+        library.savePreferences(gap: 12, columns: 5),
+        other.savePreferences(backdrop: false, columns: 8),
+      ]);
+      await reopened.load();
+      expect(reopened.preferences.autoNext, isTrue);
+      expect(reopened.preferences.columns, 8);
+      expect(reopened.preferences.gap, 12);
+      expect(reopened.preferences.backdrop, isFalse);
+    });
+
     test('an active window refreshes the latest committed progress', () async {
       final other = Library(file);
       addTearDown(other.dispose);
@@ -281,6 +302,46 @@ void main() {
         expect(resumed.progress['tide-1'], 12);
       },
     );
+
+    test('cancelled selection cannot take over after waiting', () async {
+      final other = Library(file);
+      addTearDown(other.dispose);
+      const id = 'tide-1';
+      final owner = await library.beginProgressSession(id);
+      var active = true;
+      // Cancel from the preceding queued operation before the next lock.
+      library.addListener(() => active = false);
+      final saving = library.saveProgressForSession(id, 5, owner.revision);
+      final selecting = other.beginProgressSession(id, isCurrent: () => active);
+      await expectLater(selecting, throwsA(isA<ProgressSessionCancelled>()));
+      expect(await saving, isTrue);
+      final saved = jsonDecode(await file.readAsString());
+      expect(saved['progressSessionSequence'], owner.revision);
+      expect(saved['progressSessionOwners'], {id: owner.revision});
+      final ok = await library.saveProgressForSession(id, 9, owner.revision);
+      expect(ok, isTrue);
+      await other.load();
+      expect(other.progress[id], 9);
+    });
+
+    test('a cancelled temporary write cannot replace the library', () async {
+      final owner = await library.beginProgressSession('tide-1');
+      final original = await file.readAsBytes();
+      final temp = File('${file.path}.tmp');
+      await expectLater(
+        library.beginProgressSession(
+          'tide-1',
+          isCurrent: () => !temp.existsSync(),
+        ),
+        throwsA(isA<ProgressSessionCancelled>()),
+      );
+      expect(await file.readAsBytes(), original);
+      expect(await temp.exists(), isFalse);
+      expect(
+        await library.saveProgressForSession('tide-1', 7, owner.revision),
+        isTrue,
+      );
+    });
 
     test('explicit collection states are idempotent across windows', () async {
       final other = Library(file);

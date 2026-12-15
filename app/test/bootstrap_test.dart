@@ -39,9 +39,32 @@ void main() {
   ) async {
     final library = await launch(tester);
     expect(find.textContaining('仅在本窗口有效'), findsNothing);
+    expect(find.textContaining('已备份'), findsNothing);
     expect(library.favorites, isEmpty);
     expect(file.parent.existsSync(), isTrue);
     expect(file.existsSync(), isFalse);
+  });
+
+  testWidgets('damaged library shows its backup name', (tester) async {
+    file.parent.createSync(recursive: true);
+    const original = [0xff, 0xfe, 0, 42];
+    file.writeAsBytesSync(original);
+    final library = await launch(tester);
+    final backup = file.parent
+        .listSync()
+        .where((item) => item.path.startsWith('${file.path}.invalid-'))
+        .single;
+    expect(File(backup.path).readAsBytesSync(), original);
+    expect(find.textContaining('原文件已备份'), findsOneWidget);
+    expect(find.textContaining(backup.uri.pathSegments.last), findsOneWidget);
+    expect(find.textContaining(profile.path), findsNothing);
+    expect(find.textContaining('仅在本窗口有效'), findsNothing);
+    await tester.runAsync(() => library.setFavorite('roof', true));
+    await tester.pumpWidget(const SizedBox.shrink());
+    final reopened = await launch(tester);
+    expect(reopened.favorites, {'roof'});
+    expect(find.textContaining('已备份'), findsNothing);
+    expect(File(backup.path).readAsBytesSync(), original);
   });
 
   testWidgets('a blocked lock still allows temporary playback and resume', (
@@ -128,6 +151,7 @@ void main() {
     file.writeAsStringSync(original);
     final library = await launch(tester);
     expect(find.textContaining('片库版本较新'), findsOneWidget);
+    expect(find.textContaining('已备份'), findsNothing);
     expect(find.textContaining('仅在本窗口有效'), findsOneWidget);
     await library.setFollowing('tide', true);
     expect(library.following, {'tide'});

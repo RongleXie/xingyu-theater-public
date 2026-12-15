@@ -312,6 +312,10 @@ class ProgressSession {
   final int seconds;
 }
 
+class ProgressSessionCancelled implements Exception {
+  const ProgressSessionCancelled();
+}
+
 class _LibrarySnapshot {
   _LibrarySnapshot({
     required this.version,
@@ -537,12 +541,20 @@ class Library extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> _writeSnapshot(_LibrarySnapshot snapshot) async {
+  Future<void> _writeSnapshot(
+    _LibrarySnapshot snapshot, {
+    bool Function()? isCurrent,
+  }) async {
     if (_session != null) return;
     final temp = File('$_absolutePath.tmp');
     await _LibraryOperation.write.run(
       () => temp.writeAsString(jsonEncode(snapshot.toJson()), flush: true),
     );
+    // The selection can change during the flush. Rename commits the new owner.
+    if (isCurrent != null && !isCurrent()) {
+      await _LibraryOperation.write.run(temp.delete);
+      throw const ProgressSessionCancelled();
+    }
     await _LibraryOperation.replace.run(() => temp.rename(_absolutePath));
   }
 
@@ -552,9 +564,11 @@ class Library extends ChangeNotifier {
 
   /// Only at startup, keep the same lock from diagnosis through quarantine.
   /// A second window may otherwise replace the damaged file before the rename.
-  Future<void> loadOrQuarantine() => _enqueue(
+  /// Return only the backup filename so the UI never exposes a profile path.
+  Future<String?> loadOrQuarantine() => _enqueue(
     () => _withFileLock(() async {
       late final _LibrarySnapshot snapshot;
+      String? backupName;
       try {
         snapshot = await _readSnapshot();
       } on NewerLibraryVersion {
@@ -568,17 +582,19 @@ class Library extends ChangeNotifier {
             FileSystemEntityType.notFound) {
           backup = '$base-${++suffix}';
         }
-        await _LibraryOperation.quarantine.run(
+        final saved = await _LibraryOperation.quarantine.run(
           () => File(_absolutePath).rename(backup),
         );
+        backupName = saved.uri.pathSegments.last;
         snapshot = _LibrarySnapshot.empty();
       }
       _publishSnapshot(snapshot);
+      return backupName;
     }),
   );
 
   Future<void> _save({
-    Preferences? preferences,
+    Preferences Function(Preferences)? preferences,
     String? query,
     String? follow,
     bool? followSelected,
@@ -593,7 +609,7 @@ class Library extends ChangeNotifier {
       final latest = await _readSnapshot();
       var changed = latest.version < 2;
       if (preferences != null) {
-        latest.preferences = preferences;
+        latest.preferences = preferences(latest.preferences);
         changed = true;
       }
       if (query != null) {
@@ -637,7 +653,20 @@ class Library extends ChangeNotifier {
     return selected ? values.add(id) : values.remove(id);
   }
 
-  Future<void> savePreferences(Preferences value) => _save(preferences: value);
+  Future<void> savePreferences({
+    int? columns,
+    double? gap,
+    bool? backdrop,
+    bool? autoNext,
+  }) => _save(
+    preferences: (latest) => Preferences(
+      columns: columns ?? latest.columns,
+      gap: gap ?? latest.gap,
+      backdrop: backdrop ?? latest.backdrop,
+      autoNext: autoNext ?? latest.autoNext,
+    ),
+  );
+
   Future<void> clearHistory() => _save(query: '');
   Future<void> remember(String text) {
     final query = text.trim();
@@ -660,17 +689,23 @@ class Library extends ChangeNotifier {
     return _save(episode: _id(episodeId), seconds: seconds);
   }
 
-  Future<ProgressSession> beginProgressSession(String episodeId) {
+  Future<ProgressSession> beginProgressSession(
+    String episodeId, {
+    bool Function()? isCurrent,
+  }) {
     final id = _id(episodeId);
     return _enqueue(
       () => _withFileLock(() async {
         final latest = await _readSnapshot();
+        if (isCurrent != null && !isCurrent()) {
+          throw const ProgressSessionCancelled();
+        }
         if (latest.progressSessionSequence == 0x7fffffffffffffff) {
           throw StateError('播放会话序号已达上限');
         }
         latest.progressSessionSequence++;
         latest.progressSessionOwners[id] = latest.progressSessionSequence;
-        await _writeSnapshot(latest);
+        await _writeSnapshot(latest, isCurrent: isCurrent);
         _publishSnapshot(latest);
         return ProgressSession(
           revision: latest.progressSessionSequence,

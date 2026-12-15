@@ -14,8 +14,13 @@ class _WidgetLibrary extends Library {
   _WidgetLibrary() : super(File('unused.json'));
   int revision = 0;
   @override
-  Future<ProgressSession> beginProgressSession(String episodeId) async =>
-      ProgressSession(revision: ++revision, seconds: 0);
+  Future<ProgressSession> beginProgressSession(
+    String episodeId, {
+    bool Function()? isCurrent,
+  }) async {
+    if (isCurrent?.call() == false) throw const ProgressSessionCancelled();
+    return ProgressSession(revision: ++revision, seconds: 0);
+  }
 }
 
 class _ExitingLibrary extends _WidgetLibrary {

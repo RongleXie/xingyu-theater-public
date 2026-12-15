@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show Slider;
 import 'package:video_player/video_player.dart';
 
 import 'package:xingyu/catalog.dart';
@@ -32,10 +33,22 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   bool closed = false;
   bool broken = false;
   int plays = 0;
+  int seeks = 0;
   double rate = 1;
+  bool rejectSpeed = false;
+  Completer<void>? settingSpeed;
   @override
   Future<void> setSpeed(double speed) async {
-    rate = speed;
+    // Match video_player: update the cached rate first and defer application
+    // while paused. A rejected value stays cached until explicitly replaced.
+    value = value.copyWith(playbackSpeed: speed);
+    if (value.isPlaying) await _applyRate(speed);
+  }
+
+  Future<void> _applyRate(double speed) async {
+    if (rejectSpeed) throw UnsupportedError('speed');
+    if (settingSpeed != null) await settingSpeed!.future;
+    if (!closed) rate = speed;
   }
 
   @override
@@ -50,6 +63,7 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   Future<void> play() async {
     plays++;
     value = value.copyWith(isPlaying: true);
+    if (value.playbackSpeed != rate) await _applyRate(value.playbackSpeed);
   }
 
   @override
@@ -57,6 +71,7 @@ class _Player extends ValueNotifier<VideoPlayerValue>
 
   @override
   Future<void> seekTo(Duration position) async {
+    seeks++;
     value = value.copyWith(position: position, isCompleted: false);
   }
 
@@ -100,12 +115,24 @@ class _MemoryLibrary extends Library {
   _MemoryLibrary() : super(File('unused.json'));
   bool fail = false;
   final positions = <String, int>{};
+  Completer<void>? starting;
+  Completer<void>? writing;
+  final writes = <int>[];
   @override
-  Future<ProgressSession> beginProgressSession(String id) async =>
-      ProgressSession(revision: ++revision, seconds: positions[id] ?? 0);
+  Future<ProgressSession> beginProgressSession(
+    String id, {
+    bool Function()? isCurrent,
+  }) async {
+    if (starting != null) await starting!.future;
+    if (isCurrent?.call() == false) throw const ProgressSessionCancelled();
+    return ProgressSession(revision: ++revision, seconds: positions[id] ?? 0);
+  }
+
   int revision = 0;
   @override
   Future<bool> saveProgressForSession(String id, int seconds, int owner) async {
+    writes.add(seconds);
+    if (writing != null) await writing!.future;
     if (fail) throw const FileSystemException('write failed');
     if (owner != revision) return false;
     positions[id] = seconds;
@@ -450,6 +477,108 @@ void main() {
     await playback.close();
     expect(library.progress[episode.id], 2);
   });
+  for (final switchEpisode in [false, true]) {
+    test('cancel a queued session, switch = $switchEpisode', () async {
+      final l = _MemoryLibrary();
+      final p = Playback(l, catalog, factory: (_) => _Player());
+      addTearDown(l.dispose);
+      addTearDown(p.dispose);
+      final id = episodes.first.id;
+      final owner = await l.beginProgressSession(id);
+      final gate = l.starting = Completer<void>();
+      final selecting = p.select(episodes.first);
+      await Future<void>.delayed(Duration.zero);
+      expect(p.loading, isTrue);
+      final cancel = switchEpisode ? p.next() : p.close();
+      gate.complete();
+      await Future.wait([selecting, cancel]);
+      expect(p.error, isNull);
+      expect(l.revision, switchEpisode ? 2 : 1);
+      if (switchEpisode) {
+        expect(p.episode, episodes[1]);
+      } else {
+        expect(await l.saveProgressForSession(id, 4, owner.revision), isTrue);
+      }
+    });
+  }
+  testWidgets('slow saves cannot time out a seek or pause', (t) async {
+    final l = _MemoryLibrary()..writing = Completer<void>();
+    final backend = _Player();
+    final p = Playback(l, catalog, factory: (_) => backend);
+    addTearDown(l.dispose);
+    addTearDown(p.dispose);
+    final episode = episodes.first;
+    await p.select(episode);
+    final commands = [p.seek(3)];
+    await t.pump();
+    for (var i = 4; i <= 15; i++) {
+      commands.add(p.seek(i));
+      await t.pump();
+    }
+    commands.add(p.seek(2));
+    commands.add(p.pause());
+    await t.pump();
+    await t.pump(const Duration(seconds: 16));
+    expect(p.phase, 'paused');
+    expect(backend.closed, isFalse);
+    expect(l.writes, [3]);
+    await p.play();
+    expect(p.playing, isTrue);
+    final closing = p.close();
+    l.writing!.complete();
+    await Future.wait([...commands, closing]);
+    expect(l.writes, [3, 2]);
+    expect(l.positions[episode.id], 2);
+    expect(p.canRetrySave, isFalse);
+  });
+  testWidgets('slider previews changes and seeks once on release', (t) async {
+    final l = _MemoryLibrary();
+    final backend = _Player();
+    final p = Playback(l, catalog, factory: (_) => backend);
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(catalog: catalog, library: l, html: '', player: p),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('播放'));
+    await t.pumpAndSettle();
+    final slider = t.widget<Slider>(find.byType(Slider));
+    slider.onChanged!(10);
+    slider.onChanged!(12);
+    await t.pump();
+    expect(find.text('0:12'), findsOneWidget);
+    expect(backend.seeks, 0);
+    expect(l.writes, isEmpty);
+    slider.onChangeEnd!(12);
+    await t.pumpAndSettle();
+    expect(backend.seeks, 1);
+    expect(p.position, 12);
+    expect(l.positions[p.episode!.id], 12);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('a failed write retries the latest checkpoint', (t) async {
+    final l = _MemoryLibrary()
+      ..writing = Completer<void>()
+      ..fail = true;
+    final p = Playback(l, catalog, factory: (_) => _Player());
+    addTearDown(l.dispose);
+    addTearDown(p.dispose);
+    await p.select(episodes.first);
+    final first = p.seek(4);
+    await t.pump();
+    final last = p.seek(1);
+    await t.pump();
+    l.writing!.complete();
+    await Future.wait([first, last]);
+    expect(p.saveError, contains('保存失败'));
+    expect(p.playing, isTrue);
+    l.fail = false;
+    await p.retrySaves();
+    expect(p.saveError, isNull);
+    expect(l.positions[episodes.first.id], 1);
+    await p.close();
+  });
   test('active windows resume latest progress and ignore late saves', () async {
     final other = Library(File('${directory.path}/library.json'));
     addTearDown(other.dispose);
@@ -645,6 +774,152 @@ void main() {
     await playback.changeSpeed(-2);
     expect(playback.speed, 1.5);
   });
+  test('a rejected paused change cannot break resume', () async {
+    final backend = queue.first;
+    await playback.select(episodes.first);
+    await playback.changeSpeed(1.25);
+    await playback.pause();
+    backend.rejectSpeed = true;
+    await playback.changeSpeed(1.5);
+    expect(backend.value.playbackSpeed, 1.25);
+    expect(playback.speedNotice, contains('恢复播放后'));
+    await playback.play();
+    expect(playback.playing, isTrue);
+    expect(playback.speedNotice, contains('不支持'));
+    expect(playback.speed, 1.25);
+    expect(backend.value.playbackSpeed, 1.25);
+    expect(backend.rate, 1.25);
+    expect(backend.closed, isFalse);
+    await playback.pause();
+    await playback.play();
+    expect(playback.playing, isTrue);
+    backend.rejectSpeed = false;
+    await playback.changeSpeed(1.5);
+    expect(backend.rate, 1.5);
+    expect(playback.speedNotice, isNull);
+  });
+  testWidgets('slow rate change is outside the resume timeout', (t) async {
+    final l = _MemoryLibrary();
+    final backend = _Player();
+    final p = Playback(l, catalog, factory: (_) => backend);
+    addTearDown(l.dispose);
+    addTearDown(p.dispose);
+    await p.select(episodes.first);
+    await p.pause();
+    await p.changeSpeed(1.5);
+    final gate = backend.settingSpeed = Completer<void>();
+    final resume = p.play();
+    await t.pump();
+    await t.pump(const Duration(seconds: 16));
+    await resume;
+    expect(p.playing, isTrue);
+    expect(p.speedNotice, contains('超时'));
+    expect(p.speed, 1);
+    gate.complete();
+    await t.pump();
+    expect(p.speed, 1.5);
+    expect(p.speedNotice, isNull);
+    await p.close();
+  });
+  for (final outcome in ['resume', 'reject', 'pause', 'switch']) {
+    testWidgets('resume during a pending speed change: $outcome', (t) async {
+      final l = _MemoryLibrary();
+      final first = queue.first;
+      final second = queue[1];
+      final p = Playback(l, catalog, factory: (_) => queue.removeAt(0));
+      addTearDown(l.dispose);
+      addTearDown(p.dispose);
+      await p.select(episodes.first);
+      final gate = first.settingSpeed = Completer<void>();
+      final changing = p.changeSpeed(1.5);
+      await p.pause();
+      final resume = p.play();
+      await t.pump();
+      expect(first.plays, 1);
+      expect(p.speedNotice, contains('继续播放'));
+      await t.pump(const Duration(seconds: 16));
+      await Future.wait([changing, resume]);
+      expect(p.phase, 'paused');
+      expect(first.closed, isFalse);
+      expect(p.speedNotice, contains('超时'));
+      if (outcome == 'pause') await p.pause();
+      if (outcome == 'switch') await p.next();
+      if (outcome == 'reject') {
+        gate.completeError(UnsupportedError('speed'));
+      } else {
+        gate.complete();
+      }
+      await t.pump();
+      expect(p.error, isNull);
+      expect(p.speedPending, isFalse);
+      expect(p.playing, outcome != 'pause');
+      if (outcome == 'switch') {
+        expect(first.plays, 1);
+        expect(second.plays, 1);
+        expect(p.episode, episodes[1]);
+        expect(p.speed, 1);
+      } else {
+        expect(first.plays, outcome == 'pause' ? 1 : 2);
+        expect(p.speed, outcome == 'reject' ? 1 : 1.5);
+        expect(first.value.playbackSpeed, p.speed);
+      }
+      expect(p.speedNotice, outcome == 'reject' ? contains('不支持') : isNull);
+      await p.close();
+    });
+  }
+  testWidgets('failed speed restore is visible and recoverable', (t) async {
+    final l = _MemoryLibrary();
+    final p = Playback(l, catalog, factory: (_) => queue.removeAt(0));
+    queue[1].rejectSpeed = true;
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(catalog: catalog, library: l, html: '', player: p),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('播放'));
+    await t.pumpAndSettle();
+    await p.changeSpeed(1.5);
+    await p.next();
+    await t.pumpAndSettle();
+    expect(p.playing, isTrue);
+    expect(p.speed, 1);
+    expect(find.textContaining('倍速恢复失败'), findsOneWidget);
+    await p.next();
+    await p.changeSpeed(1.25);
+    await t.pumpAndSettle();
+    expect(p.speed, 1.25);
+    expect(find.textContaining('倍速恢复失败'), findsNothing);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  for (final switchEpisode in [false, true]) {
+    testWidgets('late speed reply, switch = $switchEpisode', (t) async {
+      final l = _MemoryLibrary();
+      final p = Playback(l, catalog, factory: (_) => queue.removeAt(0));
+      addTearDown(l.dispose);
+      addTearDown(p.dispose);
+      final gate = queue[1].settingSpeed = Completer<void>();
+      await p.select(episodes.first);
+      await p.changeSpeed(1.5);
+      final next = p.next();
+      await t.pump();
+      await t.pump(const Duration(seconds: 16));
+      await next;
+      expect(p.playing, isTrue);
+      expect(p.speedNotice, contains('超时'));
+      expect(p.speedPending, isTrue);
+      if (switchEpisode) {
+        await p.next();
+        await p.changeSpeed(1.25);
+      }
+      gate.complete();
+      await t.pump();
+      expect(p.speedPending, isFalse);
+      expect(p.speedNotice, isNull);
+      expect(p.speed, switchEpisode ? 1.25 : 1.5);
+      await p.close();
+    });
+  }
   test(
     'pause, switch, resume and close persist episode-specific progress',
     () async {

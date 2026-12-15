@@ -780,7 +780,7 @@ extension _Discover on _LoungeState {
                                   value: player.autoNext,
                                   onChanged: (v) {
                                     refresh(() => player.autoNext = v);
-                                    saveSettings();
+                                    saveSettings(autoNext: v);
                                   },
                                 ),
                                 ListTile(
@@ -791,7 +791,8 @@ extension _Discover on _LoungeState {
                                     max: 8,
                                     divisions: 4,
                                     label: '$columns',
-                                    onChangeEnd: (_) => saveSettings(),
+                                    onChangeEnd: (v) =>
+                                        saveSettings(columns: v.round()),
                                     onChanged: (v) =>
                                         refresh(() => columns = v.round()),
                                   ),
@@ -803,7 +804,7 @@ extension _Discover on _LoungeState {
                                     value: posterGap,
                                     min: 8,
                                     max: 42,
-                                    onChangeEnd: (_) => saveSettings(),
+                                    onChangeEnd: (v) => saveSettings(gap: v),
                                     onChanged: (v) =>
                                         refresh(() => posterGap = v),
                                   ),
@@ -814,7 +815,7 @@ extension _Discover on _LoungeState {
                                   value: showBackdrop,
                                   onChanged: (v) {
                                     refresh(() => showBackdrop = v);
-                                    saveSettings();
+                                    saveSettings(backdrop: v);
                                   },
                                 ),
                                 link('手机遥控', pairing, icon: Icons.phonelink),
