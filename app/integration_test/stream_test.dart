@@ -6,6 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/main.dart';
+import 'package:xingyu/playback.dart';
+
+import 'preview_probe.dart';
 
 // Deliberately separate from the offline suite. Both the catalog and the
 // native video backend must communicate with the production content source.
@@ -24,9 +27,8 @@ void main() {
       }
     });
 
-    Future<void> waitFor(Finder target, {Finder? unavailable}) async {
+    Future<void> waitFor(Finder target) async {
       for (var i = 0; i < 220 && target.evaluate().isEmpty; i++) {
-        if (unavailable != null && unavailable.evaluate().isNotEmpty) return;
         await t.pump(const Duration(milliseconds: 200));
       }
       expect(
@@ -111,14 +113,11 @@ void main() {
     final official = find.byKey(const ValueKey('hgOfficial'));
     final preview = find.byKey(const ValueKey('hgPreview'));
     final detailError = find.text('剧集加载失败');
-    final unavailable = find.textContaining(
-      RegExp(r'^(首集试看暂不可用|获取播放地址超时|片源无法播放)'),
-    );
     await waitFor(find.byKey(const ValueKey('hgCard-0')));
-    var played = false;
-    for (var i = 0; i < 5; i++) {
+    final checkpoint = await verifyPreviews((i) async {
+      PreviewCheckpoint? played;
       final card = find.byKey(ValueKey('hgCard-$i'));
-      if (card.evaluate().isEmpty) break;
+      expect(card, findsOneWidget);
       final labels = find.descendant(of: card, matching: find.byType(Text));
       final title = t.widgetList<Text>(labels).last.data!;
       await tap(card);
@@ -137,35 +136,51 @@ void main() {
         expect(preview, findsOneWidget);
         await tap(preview);
         await waitFor(find.textContaining('红果首集试看'));
-        await waitFor(ticking, unavailable: unavailable);
-        if (unavailable.evaluate().isNotEmpty) {
-          debugPrint('Live: $title · ${t.widget<Text>(unavailable).data}');
+        final player = t
+            .widgetList<ListenableBuilder>(find.byType(ListenableBuilder))
+            .map((builder) => builder.listenable)
+            .whereType<Playback>()
+            .first;
+        final id = player.episode!.id;
+        expect(id, matches(RegExp(r'^hg-[0-9]+-1$')));
+        debugPrint('Live: $title · starting $id');
+        for (var j = 0; j < 220 && player.position == 0; j++) {
+          if (player.error != null) break;
+          await t.pump(const Duration(milliseconds: 200));
+        }
+        if (previewUnavailable(player.error)) {
+          debugPrint('Live: $title · ${player.error}');
         } else {
-          expect(seconds(), inInclusiveRange(1, 4));
+          expect(player.playing, isTrue);
+          expect(player.position, inInclusiveRange(1, 4));
           await tap(find.text('暂停'));
           await waitFor(find.text('播放'));
-          played = true;
-          debugPrint('Live: $title · first preview advanced and paused');
+          await t.pump(const Duration(milliseconds: 250));
+          final paused = player.position;
+          expect(paused, greaterThan(0));
+          for (var sample = 0; sample < 6; sample++) {
+            await t.pump(const Duration(milliseconds: 250));
+            expect(player.phase, 'paused');
+            expect(player.episode?.id, id);
+            expect(player.position, paused);
+          }
+          played = PreviewCheckpoint(id, paused);
+          debugPrint('Live: $title · $id paused at $paused s for 1.5 s');
         }
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
         await t.pump();
         await waitFor(preview);
+        expect(find.byKey(ValueKey(id)), findsOneWidget);
       }
       await tap(find.text('返回榜单'));
       await waitFor(card);
       expect(find.text('搜索八个榜单的剧名'), findsOneWidget);
-      if (played) break;
-    }
-    expect(played, isTrue, reason: 'No Hongguo preview advanced and paused');
+      return played;
+    });
     debugPrint('Live: Hongguo combined rankings restored after preview');
     await t.pumpWidget(const SizedBox.shrink());
     await persisted.load();
-    expect(
-      persisted.progress.entries.any(
-        (e) => e.key.startsWith('hg-') && e.value > 0,
-      ),
-      isTrue,
-    );
+    checkpoint.verify(persisted.progress);
     debugPrint(
       'Live: Hongguo official preview advanced and returned to details',
     );
