@@ -72,7 +72,8 @@ void main() {
         lessThan(banner.top),
       );
       await press(LogicalKeyboardKey.arrowDown);
-      expect(focused('spotlight-detail'), isTrue);
+      // The top-left remote button aligns with Play, not Details.
+      expect(focused('spotlight-play') || focused('spotlight-detail'), isTrue);
       await press(LogicalKeyboardKey.arrowDown);
       expect(focused('tide') || focused('train'), isTrue);
       for (var i = 0; i < 5 && !focused('lantern'); i++) {

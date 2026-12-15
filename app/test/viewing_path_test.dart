@@ -51,11 +51,7 @@ void main() {
   final longSeries = items.firstWhere((item) => item['id'] == 'roof');
   longSeries['episodes'] = [
     for (var i = 1; i <= 79; i++)
-      {
-        'id': 'roof-$i',
-        'title': '剧集 $i',
-        'asset': 'assets/media/dawn.mp4',
-      },
+      {'id': 'roof-$i', 'title': '剧集 $i', 'asset': 'assets/media/dawn.mp4'},
   ];
   final catalog = Catalog.parse(jsonEncode(data));
 
