@@ -402,16 +402,18 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         // stable ID first, then fall back to the nearest visible card.
         final openedId = detail?.id ?? 'hg-${hongguoDetail!.id}';
         final current = results.indexOf(openedId);
-        final target = current >= 0
-            ? current
-            : index.clamp(0, results.length - 1);
-        if (target >= visibleCards && hongguoDetail != null) {
-          visibleCards = (target ~/ _cardBatch + 1) * _cardBatch;
-        }
-        browseFocus = _mountedPoster(results[target]);
-        for (final id in results.take(visibleCards)) {
-          if (browseFocus != null) break;
-          browseFocus = _mountedPoster(id);
+        if (current >= 0) {
+          if (current >= visibleCards && hongguoDetail != null) {
+            visibleCards = (current ~/ _cardBatch + 1) * _cardBatch;
+          }
+          browseFocus = posterNodes[openedId];
+        } else {
+          final target = index.clamp(0, results.length - 1);
+          browseFocus = _mountedPoster(results[target]);
+          for (final id in results.take(visibleCards)) {
+            if (browseFocus != null) break;
+            browseFocus = _mountedPoster(id);
+          }
         }
       }
       resultIndex = null;
