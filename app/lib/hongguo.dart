@@ -173,10 +173,27 @@ class HongguoSource {
 
   static Future<String> _get(Uri uri) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
-    Future<String> read() async {
-      final request = await client.getUrl(uri);
+    Future<String> read(int attempt) async {
+      final requestUri = attempt == 0
+          ? uri
+          : uri.replace(
+              queryParameters: {
+                ...uri.queryParameters,
+                '_retry': DateTime.now().microsecondsSinceEpoch.toString(),
+              },
+            );
+      final request = await client.getUrl(requestUri);
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptHeader, 'text/html');
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+        'AppleWebKit/537.36 Chrome/124 Safari/537.36',
+      );
+      request.headers.set(HttpHeaders.acceptLanguageHeader, 'zh-CN,zh;q=0.9');
+      if (attempt > 0) {
+        request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
+      }
       final response = await request.close();
       if (response.statusCode != HttpStatus.ok) {
         throw HongguoHttpError(response.statusCode);
@@ -195,7 +212,15 @@ class HongguoSource {
     }
 
     try {
-      return await read().timeout(const Duration(seconds: 12));
+      var html = '';
+      for (var attempt = 0; attempt < 3; attempt++) {
+        html = await read(attempt).timeout(const Duration(seconds: 12));
+        if (html.contains('application/ld+json')) return html;
+        if (attempt < 2) {
+          await Future<void>.delayed(Duration(milliseconds: 250 * (attempt + 1)));
+        }
+      }
+      return html;
     } finally {
       client.close(force: true);
     }

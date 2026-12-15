@@ -233,7 +233,12 @@ void main() {
     final seriesId = checkpoint.episode.split('-')[1];
     final ranked = find.byKey(ValueKey('hgRank-$seriesId'));
     await tap(ranked);
-    expect(await checkedDetails(verifiedTitle!), isNull);
+    var resumedError = await checkedDetails(verifiedTitle!);
+    if (resumedError != null && hongguoUnavailable(resumedError)) {
+      await tap(find.text('重试'));
+      resumedError = await checkedDetails(verifiedTitle!);
+    }
+    expect(resumedError, isNull);
     expect(find.byKey(ValueKey(checkpoint.episode)), findsOneWidget);
     expect(preview, findsOneWidget);
     await tap(preview);
