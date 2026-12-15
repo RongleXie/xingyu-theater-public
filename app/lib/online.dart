@@ -77,7 +77,13 @@ class BlenderSource implements OnlineSource {
     }
     final films = <String, ({Episode episode, Uri? poster})>{};
     for (final item in response['data'] as List) {
+      // List metadata can omit the state. An explicitly unpublished film
+      // must not appear even if its previous listing was public.
       if (item is! Map<String, dynamic> || !_eligible(item)) continue;
+      final state = item['state'];
+      if (item.containsKey('state') && (state is! Map || state['id'] != 1)) {
+        continue;
+      }
       final id = item['uuid'],
           name = item['name'],
           preview = item['previewPath'];

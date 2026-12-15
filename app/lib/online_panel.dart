@@ -20,8 +20,8 @@ extension _OnlinePanel on _LoungeState {
     try {
       final shows = await widget.source.load();
       if (!mounted || request != catalogRequest) return;
-      // A paired phone can start a film while the directory is refreshing.
-      // Keep the active collection stable until the user returns to browsing.
+      // A viewer can open a cached film here or on a paired phone while
+      // refreshing. Keep its episode IDs available to the shared player.
       if (detail == null) {
         final updated = widget.catalog.mergeOnline(shows);
         player.updateCatalog(updated);
@@ -79,15 +79,16 @@ extension _OnlinePanel on _LoungeState {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Blender Open Movies  ·  署名许可 CC BY',
+                'Blender Open Movies  ·  完整短片  ·  署名许可 CC BY',
                 style: TextStyle(color: Color(0xffffdcb5)),
               ),
               const SizedBox(height: 20),
               if (onlineLoading) ...[
                 const LinearProgressIndicator(),
                 const SizedBox(height: 16),
-                const Text('加载中'),
-              ] else ...[
+                Text(all.isEmpty ? '加载中' : '正在刷新，可继续浏览上次获取的片单'),
+              ],
+              if (!onlineLoading || all.isNotEmpty) ...[
                 if (onlineFailed)
                   Text(
                     all.isEmpty ? '暂时无法连接在线片库' : '刷新失败，仍显示上次获取的片单',

@@ -93,6 +93,34 @@ void main() {
   final official = find.byKey(const ValueKey('hgOfficial'));
   final search = find.byKey(const ValueKey('hgSearch'));
 
+  testWidgets('direct lookup works when all ranks time out', (t) async {
+    await boot(t, const Size(640, 360));
+    source.ranks.single.complete(cards);
+    await t.pumpAndSettle();
+    expect(find.textContaining('部分剧目可在应用内试看首集'), findsOneWidget);
+    await tap(t, find.byKey(const ValueKey('hgAllRanks')));
+    for (var i = 1; i <= hongguoRanks.length; i++) {
+      source.ranks[i].completeError(TimeoutException('timeout'));
+      await t.pump();
+    }
+    await t.pumpAndSettle();
+    expect(find.textContaining('所有榜单暂不可用'), findsOneWidget);
+    expect(find.text('暂无剧目'), findsNothing);
+    expect(find.text('重试'), findsOneWidget);
+    await tap(t, direct);
+    await t.pumpAndSettle();
+    await t.enterText(input, '123');
+    await tap(t, submit);
+    await t.pump();
+    expect(source.requests.last, '123');
+    source.details.single.complete(show());
+    await t.pumpAndSettle();
+    await tap(t, preview);
+    expect(previews, ['hg-123-1']);
+    expect(official, findsOneWidget);
+    expect(find.byKey(const ValueKey('hg-123-2')), findsOneWidget);
+  });
+
   testWidgets(
     'search across ranks, keep successes and retry failed rank only',
     (t) async {

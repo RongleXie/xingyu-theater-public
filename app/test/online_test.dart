@@ -34,6 +34,10 @@ const _denied = [
     'privacy': {'id': 2},
   },
   {'isLocal': false},
+  {
+    'state': {'id': 2},
+  },
+  {'state': null},
   {'isLive': true},
   {'nsfw': true},
   {

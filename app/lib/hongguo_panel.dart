@@ -205,6 +205,11 @@ class HongguoPanelState extends State<HongguoPanel> {
                 ),
               ],
             ),
+            const SizedBox(height: 6),
+            const Text(
+              '部分剧目可在应用内试看首集，更多分集请前往红果官网。',
+              style: TextStyle(color: _gold),
+            ),
             const SizedBox(height: 14),
             Wrap(
               spacing: 8,
@@ -284,7 +289,9 @@ class HongguoPanelState extends State<HongguoPanel> {
                             ),
                           ],
                         ),
-                      if (data.failed.length != hongguoRanks.length)
+                      if (data.failed.length == hongguoRanks.length)
+                        const Text('所有榜单暂不可用，请重试或按剧号、官网链接查剧。')
+                      else
                         _results(data.cards),
                     ],
                   );

@@ -73,6 +73,7 @@ void main() {
       final source = await boot(t, const Size(1280, 720));
       source.loads.single.complete([show]);
       await t.pumpAndSettle();
+      expect(find.textContaining('完整短片'), findsOneWidget);
       await t.enterText(find.byType(TextField), 'unknown');
       await t.pumpAndSettle();
       expect(find.text('没有找到匹配的在线短片'), findsOneWidget);
@@ -117,6 +118,12 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('onlineReload')));
       await t.pump();
+      expect(find.textContaining('正在刷新'), findsOneWidget);
+      expect(find.byKey(ValueKey(show.id)), findsOneWidget);
+      expect(
+        t.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Spring',
+      );
       source.loads.last.completeError(const SocketException('offline'));
       await t.pumpAndSettle();
       expect(find.text('刷新失败，仍显示上次获取的片单'), findsOneWidget);
@@ -132,6 +139,25 @@ void main() {
       expect(find.text('当前没有可播放的在线短片'), findsOneWidget);
       expect(find.byKey(ValueKey(show.id)), findsNothing);
       expect(source.loads, hasLength(3));
+    },
+  );
+
+  testWidgets(
+    'opening cached collection during refresh keeps the selected episode stable',
+    (t) async {
+      final source = await boot(t, const Size(1280, 720));
+      source.loads.single.complete([show]);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('onlineReload')));
+      await t.pump();
+      await t.tap(find.byKey(ValueKey(show.id)));
+      await t.pump();
+      source.loads.last.complete([]);
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('blender-spring')), findsOneWidget);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      expect(find.byKey(ValueKey(show.id)), findsOneWidget);
     },
   );
 

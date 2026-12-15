@@ -254,6 +254,35 @@ void main() {
       },
     );
 
+    for (final staleError in [false, true]) {
+      test('rapid online change, stale error = $staleError', () async {
+        final pending = Completer<Uri>();
+        final started = Completer<void>();
+        useSource((e) {
+          if (e == second) return Future.value(nextFile);
+          started.complete();
+          return pending.future;
+        });
+        final owner = await library.beginProgressSession(first.id);
+        final selecting = playback.select(first);
+        await started.future;
+        await playback.select(second);
+        if (staleError) {
+          pending.completeError(const SocketException('offline'));
+        } else {
+          pending.complete(file);
+        }
+        await selecting;
+        expect(opened, [nextFile]);
+        expect(playback.episode, second);
+        expect(playback.phase, 'playing');
+        expect(
+          await library.saveProgressForSession(first.id, 5, owner.revision),
+          isTrue,
+        );
+      });
+    }
+
     test(
       'a late address cannot replace a subsequent offline selection',
       () async {

@@ -50,10 +50,14 @@ void main() {
     const second = 'blender-7b2eff2a-35f2-4403-9d88-d0dd6e4b5ba1';
     final ticking = find.textContaining(RegExp(r'^0:0[1-4]$'));
     final advanced = find.textContaining(RegExp(r'^0:(0[6-9]|1[0-2])$'));
-    await t.pumpWidget(Theater(libraryFile: file));
-    await tap(find.byKey(const ValueKey('onlineOpen')));
-    await tap(find.byKey(const ValueKey('blender-friends')));
-    await waitFor(find.byKey(const ValueKey(second)));
+    Future<void> openCollection() async {
+      await t.pumpWidget(Theater(libraryFile: file));
+      await tap(find.byKey(const ValueKey('onlineOpen')));
+      await tap(find.byKey(const ValueKey('blender-friends')));
+      await waitFor(find.byKey(const ValueKey(second)));
+    }
+
+    await openCollection();
     await tap(find.byKey(const ValueKey(first)));
     await waitFor(ticking);
     await tap(find.text('暂停'));
@@ -69,12 +73,30 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     await waitFor(find.byKey(const ValueKey(first)));
+    // Discard both the existing playback session and the in-memory catalog.
+    await t.pumpWidget(const SizedBox.shrink());
     await persisted.load();
     expect(persisted.progress[first], inInclusiveRange(6, 12));
     expect(persisted.progress[second], greaterThan(0));
+    final saved = persisted.progress[first]!;
+    await openCollection();
     await tap(find.byKey(const ValueKey(first)));
     await waitFor(find.text('暂停'));
-    await waitFor(advanced);
+    // Do not wait six seconds for a new stream starting at zero to catch up.
+    final clock = find.textContaining(RegExp(r'^0:[0-9]{2}$'));
+    int seconds() => int.parse(t.widget<Text>(clock.first).data!.substring(2));
+    for (var i = 0; i < 10 && seconds() == 0; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    final resumed = seconds();
+    expect(resumed, inInclusiveRange(saved - 1, saved + 3));
+    for (var i = 0; i < 15 && seconds() <= resumed; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    expect(seconds(), greaterThan(resumed));
+    debugPrint(
+      'Live: remounted, saved $saved s, resumed $resumed s and advanced',
+    );
     await tap(find.text('暂停'));
     await waitFor(find.text('播放'));
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
