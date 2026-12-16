@@ -139,11 +139,6 @@ void main() {
     source.respond = (_) => gate.future;
     final library = await Library.temporary();
     final player = Playback(library, catalog, hongguo: source);
-    addTearDown(() async {
-      await t.pumpWidget(const SizedBox.shrink());
-      await library.flush();
-      library.dispose();
-    });
     await t.pumpWidget(
       Theater(
         home: Lounge(
