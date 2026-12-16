@@ -427,24 +427,21 @@ void main() {
       },
     );
 
-    test(
-      'failed native play does not take another window’s session',
-      () async {
-        final other = Library(File('${directory.path}/library.json'));
-        addTearDown(other.dispose);
-        await library.saveProgress(first.id, 4);
-        final owner = await other.beginProgressSession(first.id);
-        final backend = _Player()..failPlay = true;
-        final failed = Playback(library, catalog, factory: (_) => backend);
-        addTearDown(failed.dispose);
-        await failed.select(first);
-        expect(failed.phase, 'failed');
-        expect(
-          await other.saveProgressForSession(first.id, 5, owner.revision),
-          isTrue,
-        );
-      },
-    );
+    test('failed native play does not take another window’s session', () async {
+      final other = Library(File('${directory.path}/library.json'));
+      addTearDown(other.dispose);
+      await library.saveProgress(first.id, 4);
+      final owner = await other.beginProgressSession(first.id);
+      final backend = _Player()..failPlay = true;
+      final failed = Playback(library, catalog, factory: (_) => backend);
+      addTearDown(failed.dispose);
+      await failed.select(first);
+      expect(failed.phase, 'failed');
+      expect(
+        await other.saveProgressForSession(first.id, 5, owner.revision),
+        isTrue,
+      );
+    });
 
     test('lookup timeout fails closed and ignores a late URL', () async {
       final pending = Completer<Uri>();
