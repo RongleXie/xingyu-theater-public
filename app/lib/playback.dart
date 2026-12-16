@@ -312,7 +312,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _lastCheckpoint = seconds;
     if (_temporaryNotices.containsKey(id)) {
       return _saving = _temporary!
-          .saveProgressForSession(id, seconds, revision)
+          .saveProgressForSession(
+            id,
+            seconds,
+            revision,
+            preserveOrder: true,
+          )
           .then<void>((_) {});
     }
     return _writeProgress(id, seconds, revision);
