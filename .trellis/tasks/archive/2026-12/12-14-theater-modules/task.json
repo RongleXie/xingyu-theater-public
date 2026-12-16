@@ -1,0 +1,31 @@
+{
+  "id": "theater-modules",
+  "name": "theater-modules",
+  "title": "模块边界整理",
+  "description": "分离入口、局域网控制和界面，保持播放器和片库唯一。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "Rong",
+  "assignee": "Rong",
+  "createdAt": "2026-12-14",
+  "completedAt": "2026-12-14",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "5ade85c3304a20020b1956e183e586b9958ea99b",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-13-starfruit-cross-platform-source-build",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "verificationRun": "49193042167",
+    "implementationCommits": [
+      "b66c136"
+    ]
+  }
+}

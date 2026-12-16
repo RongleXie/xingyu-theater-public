@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Review persistence, playback and remote interactions"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Review persistence, playback and remote interactions"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Trace changes across layers"}
+{"file": ".trellis/tasks/12-13-starfruit-cross-platform-source-build/optimization-roadmap.md", "reason": "Baseline and stage acceptance"}

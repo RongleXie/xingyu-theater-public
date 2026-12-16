@@ -1,0 +1,31 @@
+{
+  "id": "episode-grid",
+  "name": "episode-grid",
+  "title": "长剧集与焦点",
+  "description": "1000 集按视口构建，短剧保留三列与默认续播位置。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "Rong",
+  "assignee": "Rong",
+  "createdAt": "2026-12-14",
+  "completedAt": "2026-12-14",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "5ade85c3304a20020b1956e183e586b9958ea99b",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-13-starfruit-cross-platform-source-build",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "verificationRun": "49193042167",
+    "implementationCommits": [
+      "b66c136"
+    ]
+  }
+}

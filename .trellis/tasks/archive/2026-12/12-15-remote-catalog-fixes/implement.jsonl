@@ -1,0 +1,4 @@
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"在线片库与遥控焦点回归"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"手机命令与目录身份"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"检查异步状态与跨层契约"}
+{"file":".trellis/tasks/12-15-xingyu-version-review/review.md","reason":"本轮缺陷触发条件与定位"}

@@ -1,0 +1,32 @@
+{
+  "id": "xingyu-next",
+  "name": "xingyu-next",
+  "title": "星屿剧场下一阶段优化",
+  "description": "规划界面对齐、授权内容播放、Windows 存储与双平台回归的优先级、依赖和验收条件。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "Rong",
+  "assignee": "Rong",
+  "createdAt": "2026-12-15",
+  "completedAt": "2026-12-15",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-15-tv-home-diff",
+    "12-15-tv-viewing-path",
+    "12-15-source-playback",
+    "12-15-win-storage-matrix",
+    "12-15-release-regression"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

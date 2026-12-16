@@ -1,0 +1,30 @@
+{
+  "id": "xingyu-review-fixes",
+  "name": "xingyu-review-fixes",
+  "title": "星屿剧场八项审查问题修复与双端回归",
+  "description": "基于 143b67a 的完整审查，修复八项问题，核对私有 CI 和新版交付包。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "Rong",
+  "assignee": "Rong",
+  "createdAt": "2026-12-15",
+  "completedAt": "2026-12-15",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-15-player-library-fixes",
+    "12-15-remote-catalog-fixes",
+    "12-15-preview-ci-fixes"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

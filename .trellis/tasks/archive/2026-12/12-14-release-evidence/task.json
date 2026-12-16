@@ -1,0 +1,32 @@
+{
+  "id": "release-evidence",
+  "name": "release-evidence",
+  "title": "发布与内容验收",
+  "description": "验证内测包身份、依赖与资产，区分可构建和设备验收。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P0",
+  "creator": "Rong",
+  "assignee": "Rong",
+  "createdAt": "2026-12-14",
+  "completedAt": "2026-12-14",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "5ade85c3304a20020b1956e183e586b9958ea99b",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-13-starfruit-cross-platform-source-build",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "verificationRun": "49193042167",
+    "implementationCommits": [
+      "b66c136",
+      "5ade85c"
+    ]
+  }
+}

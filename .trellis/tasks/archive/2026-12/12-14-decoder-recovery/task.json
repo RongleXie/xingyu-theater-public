@@ -1,0 +1,32 @@
+{
+  "id": "decoder-recovery",
+  "name": "decoder-recovery",
+  "title": "播放器释放恢复",
+  "description": "失败后可重试，等待中的释放不能被绕过。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P0",
+  "creator": "Rong",
+  "assignee": "Rong",
+  "createdAt": "2026-12-14",
+  "completedAt": "2026-12-14",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "5ade85c3304a20020b1956e183e586b9958ea99b",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-13-starfruit-cross-platform-source-build",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "verificationRun": "49193042167",
+    "implementationCommits": [
+      "b66c136",
+      "5ade85c"
+    ]
+  }
+}
