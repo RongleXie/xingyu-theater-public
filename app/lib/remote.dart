@@ -245,8 +245,13 @@ class RemoteServer {
     final episode = body['episode'];
     if (generation is! int ||
         action is! String ||
-        !const {'select', 'play', 'pause', 'next', 'cancelSpeed'}
-            .contains(action) ||
+        !const {
+          'select',
+          'play',
+          'pause',
+          'next',
+          'cancelSpeed',
+        }.contains(action) ||
         (action == 'select'
             ? episode is! String || body.length != 3
             : body.length != 2)) {

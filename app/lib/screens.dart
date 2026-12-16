@@ -32,7 +32,9 @@ class _SeekBarState extends State<_SeekBar> {
           child: Slider(
             value: seconds.toDouble(),
             max: duration.toDouble(),
-            onChangeStart: duration == 0 ? null : (_) => widget.onDragStart?.call(),
+            onChangeStart: duration == 0
+                ? null
+                : (_) => widget.onDragStart?.call(),
             onChanged: duration == 0 ? null : (v) => setState(() => _drag = v),
             onChangeEnd: (v) {
               setState(() => _drag = null);
