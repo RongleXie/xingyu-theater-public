@@ -139,6 +139,7 @@ void main() {
     source.respond = (_) => gate.future;
     final library = await Library.temporary();
     addTearDown(() async {
+      await t.pumpWidget(const SizedBox.shrink());
       await library.flush();
       library.dispose();
     });
@@ -221,7 +222,9 @@ void main() {
     expect(library.preferences.localOnly, isTrue);
     await tap(t, byKey('tide'));
     pending.complete([_hot]);
-    await t.pumpAndSettle();
+    for (var i = 0; i < 8; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
     expect(find.text('返回片库'), findsOneWidget);
     await back(t);
     expect(byKey('hg-100'), findsNothing);
