@@ -50,7 +50,11 @@ void main() {
           state['episode'] = episode ?? 'two';
           state['generation'] = generation + 1;
         }
-        state['playing'] = action != 'pause';
+        if (action == 'cancelSpeed') {
+          state['speedPending'] = false;
+          state['speedNotice'] = '已取消倍速操作';
+        }
+        state['playing'] = action != 'pause' && action != 'cancelSpeed';
       },
     );
     addTearDown(server.stop);
@@ -140,6 +144,20 @@ void main() {
       await post('pair', body: {'pin': oldLink.fragment}, status: 401);
     },
   );
+  test('cancel speed is an explicit valid command', () async {
+    await start();
+    await pair();
+    state['episode'] = 'one';
+    state['generation'] = 1;
+    state['speedPending'] = true;
+    final result = await post(
+      'command',
+      body: {'action': 'cancelSpeed', 'generation': 1},
+    );
+    expect(result['speedPending'], isFalse);
+    expect(result['speedNotice'], '已取消倍速操作');
+    expect(actions, ['cancelSpeed']);
+  });
 
   test('expired pairing is not advertised', () async {
     await start(expiredPin: true);

@@ -178,7 +178,13 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   }
 
   bool wasPlaying = false;
+  String? lastSpeedNotice;
   void playbackChanged() {
+    final notice = player.speedNotice;
+    if (notice != lastSpeedNotice && notice != null && watching && !showRemote) {
+      revealControls();
+    }
+    lastSpeedNotice = notice;
     if (wasPlaying == player.playing) return;
     wasPlaying = player.playing;
     if (wasPlaying && watching && !showRemote) revealControls();
@@ -191,6 +197,15 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    } on FormatException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('个人片库内容已损坏，当前操作未保存。请重启应用以隔离并恢复片库。'),
+            duration: Duration(seconds: 6),
+          ),
+        );
       }
     } on FileSystemException catch (error) {
       if (mounted) {
@@ -229,6 +244,13 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         setState(() => controlsVisible = false);
       }
     });
+  }
+
+  void holdControls() {
+    hideTimer?.cancel();
+    if (mounted && watching && !controlsVisible) {
+      setState(() => controlsVisible = true);
+    }
   }
 
   KeyEventResult hiddenControls(FocusNode node, KeyEvent event) {

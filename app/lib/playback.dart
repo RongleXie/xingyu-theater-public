@@ -159,7 +159,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool _starting = false;
   bool _speedPending = false;
   bool _resumeAfterSpeed = false;
+  int _speedRequest = 0;
   bool get speedPending => _speedPending;
+  bool get canCancelSpeed => _speedPending || _resumeAfterSpeed;
   String? _speedNotice;
   String? get speedNotice =>
       _speedNotice ?? (_resumeAfterSpeed ? '倍速确认后继续播放' : null);
@@ -213,7 +215,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     required bool restoring,
   }) {
     final token = _generation;
-    bool active() => _current(token) && _backend == backend;
+    final request = ++_speedRequest;
+    bool active() =>
+        _current(token) && _backend == backend && request == _speedRequest;
     void finish(String? notice) {
       final resume = _resumeAfterSpeed;
       _resumeAfterSpeed = false;
@@ -312,7 +316,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _lastCheckpoint = seconds;
     if (_temporaryNotices.containsKey(id)) {
       return _saving = _temporary!
-          .saveProgressForSession(id, seconds, revision, preserveOrder: true)
+          .saveProgressForSession(
+            id,
+            seconds,
+            revision,
+            preserveOrder: true,
+          )
           .then<void>((_) {});
     }
     return _writeProgress(id, seconds, revision);
@@ -678,6 +687,16 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _autoplay = false;
     _resumeAfterSpeed = false;
     await _run((backend) => backend.pause(), save: true);
+  }
+
+  void cancelSpeedChange() {
+    if (!_speedPending && !_resumeAfterSpeed) return;
+    _speedRequest++;
+    _resumeAfterSpeed = false;
+    _speedPending = false;
+    _autoplay = false;
+    _speedNotice = '已取消倍速操作';
+    notifyListeners();
   }
 
   Future<void> seek(int seconds) => _run((backend) async {

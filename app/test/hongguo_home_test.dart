@@ -131,6 +131,36 @@ void main() {
     expect(source.details, ['100']);
   });
 
+  testWidgets('cold Hongguo loading and failure expose stable visual states', (
+    t,
+  ) async {
+    final source = _Source();
+    final gate = Completer<List<HongguoCard>>();
+    source.respond = (_) => gate.future;
+    final library = await Library.temporary();
+    addTearDown(library.dispose);
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(
+          catalog: catalog,
+          library: library,
+          html: '',
+          enableHongguo: true,
+          player: Playback(library, catalog, hongguo: source),
+          hongguo: source,
+        ),
+      ),
+    );
+    await t.pump();
+    expect(byKey('hongguoLoading'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    gate.completeError(const SocketException('offline'));
+    await t.pumpAndSettle();
+    expect(byKey('hongguoStatus'), findsOneWidget);
+    expect(find.textContaining('红果榜单暂时不可用'), findsOneWidget);
+    expect(byKey('retryHongguo'), findsOneWidget);
+  });
+
   testWidgets('phone retries and controls the same Hongguo preview', (t) async {
     final source = _Source();
     var attempts = 0;

@@ -23,6 +23,12 @@ class _WidgetLibrary extends Library {
   }
 }
 
+class _CorruptingLibrary extends _WidgetLibrary {
+  @override
+  Future<void> setFavorite(String id, bool selected) =>
+      Future<void>.error(const FormatException('invalid profile'));
+}
+
 class _ExitingLibrary extends _WidgetLibrary {
   final writes = Completer<void>();
   int flushes = 0;
@@ -166,6 +172,34 @@ void main() {
     expect(find.text('热门剧'), findsOneWidget);
     await press(LogicalKeyboardKey.enter);
     expect(find.text('返回片库'), findsOneWidget);
+  });
+  testWidgets('runtime profile corruption is shown and can be recovered', (
+    t,
+  ) async {
+    final library = _CorruptingLibrary();
+    final player = Playback(
+      library,
+      catalog,
+      factory: (_) => throw StateError('test missing decoder'),
+    );
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(
+          catalog: catalog,
+          library: library,
+          html: '',
+          player: player,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('tide')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('收藏本剧'));
+    await t.pump();
+    expect(find.textContaining('个人片库内容已损坏'), findsOneWidget);
+    expect(find.textContaining('当前操作未保存'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('five way keys cycle the banner and open the selected title', (
     t,

@@ -84,11 +84,38 @@ extension _HongguoHome on _LoungeState {
     key: const ValueKey('hongguoLoading'),
     width: 1143 * s,
     height: 246 * s,
-    decoration: _glass(15 * s),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(15 * s),
+      border: Border.all(color: const Color(0x42ffffff)),
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0x2affffff), Color(0x0dffffff)],
+      ),
+    ),
     alignment: Alignment.center,
-    child: Text(
-      '正在加载红果综合热播榜…',
-      style: TextStyle(fontSize: 24 * s, fontWeight: FontWeight.w600),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 22 * s,
+          height: 22 * s,
+          child: CircularProgressIndicator(
+            strokeWidth: 2.4 * s,
+            color: Colors.white.withValues(alpha: .82),
+          ),
+        ),
+        SizedBox(height: 14 * s),
+        Text(
+          '正在加载红果综合热播榜…',
+          style: TextStyle(
+            fontSize: 21 * s,
+            height: 1.35,
+            fontWeight: FontWeight.w600,
+            color: Colors.white.withValues(alpha: .92),
+          ),
+        ),
+      ],
     ),
   );
 
@@ -113,19 +140,40 @@ extension _HongguoHome on _LoungeState {
     );
   }
 
-  Widget feedNotice(String message, VoidCallback? retry) => Wrap(
-    crossAxisAlignment: WrapCrossAlignment.center,
-    spacing: 12,
-    children: [
-      Text(message, style: const TextStyle(color: Color(0xffffdcb5))),
-      if (retry != null)
-        link(
-          '重试',
-          retry,
-          icon: Icons.refresh,
-          key: const ValueKey('retryHongguo'),
+  Widget feedNotice(String message, VoidCallback? retry) => Container(
+    key: const ValueKey('hongguoStatus'),
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    decoration: BoxDecoration(
+      color: const Color(0x18ffdcb5),
+      border: Border.all(color: const Color(0x38ffdcb5)),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 10,
+      children: [
+        Icon(
+          retry == null ? Icons.sync_rounded : Icons.info_outline_rounded,
+          size: 18,
+          color: const Color(0xffffdcb5),
         ),
-    ],
+        Text(
+          message,
+          style: const TextStyle(
+            color: Color(0xffffdcb5),
+            fontSize: 14,
+            height: 1.3,
+          ),
+        ),
+        if (retry != null)
+          link(
+            '重试',
+            retry,
+            icon: Icons.refresh,
+            key: const ValueKey('retryHongguo'),
+          ),
+      ],
+    ),
   );
 
   Widget homeSources(double s) {
