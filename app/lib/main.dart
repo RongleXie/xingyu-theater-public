@@ -181,7 +181,10 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   String? lastSpeedNotice;
   void playbackChanged() {
     final notice = player.speedNotice;
-    if (notice != lastSpeedNotice && notice != null && watching && !showRemote) {
+    if (notice != lastSpeedNotice &&
+        notice != null &&
+        watching &&
+        !showRemote) {
       revealControls();
     }
     lastSpeedNotice = notice;

@@ -427,24 +427,21 @@ void main() {
       },
     );
 
-    test(
-      'failed native play does not take another window’s session',
-      () async {
-        final other = Library(File('${directory.path}/library.json'));
-        addTearDown(other.dispose);
-        await library.saveProgress(first.id, 4);
-        final owner = await other.beginProgressSession(first.id);
-        final backend = _Player()..failPlay = true;
-        final failed = Playback(library, catalog, factory: (_) => backend);
-        addTearDown(failed.dispose);
-        await failed.select(first);
-        expect(failed.phase, 'failed');
-        expect(
-          await other.saveProgressForSession(first.id, 5, owner.revision),
-          isTrue,
-        );
-      },
-    );
+    test('failed native play does not take another window’s session', () async {
+      final other = Library(File('${directory.path}/library.json'));
+      addTearDown(other.dispose);
+      await library.saveProgress(first.id, 4);
+      final owner = await other.beginProgressSession(first.id);
+      final backend = _Player()..failPlay = true;
+      final failed = Playback(library, catalog, factory: (_) => backend);
+      addTearDown(failed.dispose);
+      await failed.select(first);
+      expect(failed.phase, 'failed');
+      expect(
+        await other.saveProgressForSession(first.id, 5, owner.revision),
+        isTrue,
+      );
+    });
 
     test('lookup timeout fails closed and ignores a late URL', () async {
       final pending = Completer<Uri>();
@@ -935,31 +932,30 @@ void main() {
     expect(p.speedNotice, isNull);
     await p.close();
   });
-  testWidgets(
-    'cancelled pending speed change does not resume playback',
-    (t) async {
-      final l = _MemoryLibrary();
-      final backend = _Player();
-      final p = Playback(l, catalog, factory: (_) => backend);
-      addTearDown(l.dispose);
-      addTearDown(p.dispose);
-      await p.select(episodes.first);
-      final gate = backend.settingSpeed = Completer<void>();
-      final changing = p.changeSpeed(1.5);
-      final resume = p.play();
-      await t.pump();
-      expect(p.speedPending, isTrue);
-      p.cancelSpeedChange();
-      expect(p.speedNotice, contains('取消'));
-      gate.complete();
-      await changing;
-      await resume;
-      await t.pump();
-      expect(p.playing, isFalse);
-      expect(p.speedPending, isFalse);
-      await p.close();
-    },
-  );
+  testWidgets('cancelled pending speed change does not resume playback', (
+    t,
+  ) async {
+    final l = _MemoryLibrary();
+    final backend = _Player();
+    final p = Playback(l, catalog, factory: (_) => backend);
+    addTearDown(l.dispose);
+    addTearDown(p.dispose);
+    await p.select(episodes.first);
+    final gate = backend.settingSpeed = Completer<void>();
+    final changing = p.changeSpeed(1.5);
+    final resume = p.play();
+    await t.pump();
+    expect(p.speedPending, isTrue);
+    p.cancelSpeedChange();
+    expect(p.speedNotice, contains('取消'));
+    gate.complete();
+    await changing;
+    await resume;
+    await t.pump();
+    expect(p.playing, isFalse);
+    expect(p.speedPending, isFalse);
+    await p.close();
+  });
   for (final outcome in ['resume', 'reject', 'pause', 'switch']) {
     testWidgets('resume during a pending speed change: $outcome', (t) async {
       final l = _MemoryLibrary();

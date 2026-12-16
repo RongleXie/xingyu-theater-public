@@ -88,13 +88,13 @@ void main() {
         ),
       ),
     );
-    await t.pumpAndSettle();
+    await t.pump(const Duration(milliseconds: 100));
     return player;
   }
 
   Future<void> tap(WidgetTester t, Finder target) async {
     await t.ensureVisible(target);
-    await t.pumpAndSettle();
+    await t.pump(const Duration(milliseconds: 100));
     await t.tap(target);
     await t.pumpAndSettle();
   }
