@@ -138,7 +138,10 @@ void main() {
     final gate = Completer<List<HongguoCard>>();
     source.respond = (_) => gate.future;
     final library = await Library.temporary();
-    addTearDown(library.dispose);
+    addTearDown(() async {
+      await library.flush();
+      library.dispose();
+    });
     await t.pumpWidget(
       Theater(
         home: Lounge(
@@ -152,6 +155,7 @@ void main() {
       ),
     );
     await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
     expect(byKey('hongguoLoading'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     gate.completeError(const SocketException('offline'));

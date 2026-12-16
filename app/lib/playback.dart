@@ -696,6 +696,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _speedPending = false;
     _autoplay = false;
     _speedNotice = '已取消倍速操作';
+    final backend = _backend;
+    if (backend != null && backend.value.isPlaying) {
+      unawaited(backend.pause());
+    }
     notifyListeners();
   }
 
