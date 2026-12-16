@@ -32,6 +32,7 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   int disposalAttempts = 0;
   bool closed = false;
   bool broken = false;
+  bool failPlay = false;
   int plays = 0;
   int seeks = 0;
   double rate = 1;
@@ -62,6 +63,7 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   @override
   Future<void> play() async {
     plays++;
+    if (failPlay) throw StateError('native playback did not start');
     value = value.copyWith(isPlaying: true);
     if (value.playbackSpeed != rate) await _applyRate(value.playbackSpeed);
   }
@@ -415,6 +417,25 @@ void main() {
         final owner = await other.beginProgressSession(first.id);
         final broken = _Player()..broken = true;
         final failed = Playback(library, catalog, factory: (_) => broken);
+        addTearDown(failed.dispose);
+        await failed.select(first);
+        expect(failed.phase, 'failed');
+        expect(
+          await other.saveProgressForSession(first.id, 5, owner.revision),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'failed native play does not take another window’s session',
+      () async {
+        final other = Library(File('${directory.path}/library.json'));
+        addTearDown(other.dispose);
+        await library.saveProgress(first.id, 4);
+        final owner = await other.beginProgressSession(first.id);
+        final backend = _Player()..failPlay = true;
+        final failed = Playback(library, catalog, factory: (_) => backend);
         addTearDown(failed.dispose);
         await failed.select(first);
         expect(failed.phase, 'failed');

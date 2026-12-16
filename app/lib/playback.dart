@@ -574,6 +574,21 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         _fail(token);
         return;
       }
+      final resumeHint = _temporaryNotices.containsKey(e.id)
+          ? _temporary!.progress[e.id] ?? 0
+          : _library.progress[e.id] ?? 0;
+      if (resumeHint > 0 && resumeHint < duration) {
+        await backend.seekTo(Duration(seconds: resumeHint)).timeout(_deadline);
+        if (!_current(token) || _backend != backend) return;
+        _lastCheckpoint = resumeHint;
+      }
+      if (_autoplay && !_hidden) {
+        await _start(backend).timeout(_deadline);
+        if (!_current(token) || _backend != backend) return;
+        if (!backend.value.isPlaying) {
+          throw StateError('播放器未能开始播放');
+        }
+      }
       late ProgressSession session;
       try {
         final started = await _beginProgress(e.id, token);
@@ -603,14 +618,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       _sessionRevision = session.revision;
       if (_unsaved.isEmpty) _saveError = null;
       final resume = session.seconds;
-      if (resume > 0 && resume < duration) {
+      if (resume != resumeHint && resume >= 0 && resume < duration) {
         await backend.seekTo(Duration(seconds: resume)).timeout(_deadline);
         if (!_current(token) || _backend != backend) return;
-        _lastCheckpoint = resume;
       }
+      _lastCheckpoint = resume;
       _loading = false;
       if (_autoplay && !_hidden) {
-        await _start(backend).timeout(_deadline);
         await _applyDesiredSpeed(token);
       }
       if (_current(token)) notifyListeners();
