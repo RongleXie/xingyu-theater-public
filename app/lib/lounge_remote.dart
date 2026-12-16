@@ -1,0 +1,125 @@
+part of 'main.dart';
+
+extension _LoungeRemote on _LoungeState {
+  bool get connected => remote.paired || remote.acceptingPair;
+  Map<String, dynamic> snapshot() => {
+    'generation': player.generation,
+    'episode': player.episode?.id,
+    'playing': player.playing,
+    'phase': player.phase,
+    'error': player.error,
+    'position': player.position,
+    'duration': player.duration,
+    'boards': {
+      for (final entry in catalog.boards.entries)
+        entry.key: entry.value.map((d) => d.id).toList(),
+    },
+    'items': [
+      if (preview case final d?)
+        {
+          'id': d.id,
+          'title': d.title,
+          'summary': '红果官网公开试看',
+          'genre': d.genre,
+          'pinyin': d.pinyin,
+          'favorite': false,
+          'reserved': false,
+          'episodes': [
+            {'id': d.episodes.first.id, 'title': '首集试看'},
+          ],
+        },
+      for (final d in catalog.items)
+        {
+          'id': d.id,
+          'title': d.title,
+          'summary': d.summary,
+          'genre': d.genre,
+          'pinyin': d.pinyin,
+          'favorite': library.favorites.contains(d.id),
+          'reserved': library.reserved.contains(d.id),
+          'episodes': [
+            for (final e in d.episodes) {'id': e.id, 'title': e.title},
+          ],
+        },
+    ],
+  };
+  Future<void> command(String action, String? id, int generation) async {
+    if (!mounted || _exitRequest != null || generation != player.generation) {
+      return;
+    }
+    switch (action) {
+      case 'select':
+        final current = preview;
+        if (current != null && current.episodes.first.id == id) {
+          await watch(current, current.episodes.first, isPreview: true);
+          return;
+        }
+        final d = catalog.items.firstWhere(
+          (d) => d.episodes.any((e) => e.id == id),
+        );
+        await watch(d, d.episodes.firstWhere((e) => e.id == id));
+      case 'next':
+        await player.next();
+      case 'play':
+        await player.play();
+      case 'pause':
+        await player.pause();
+    }
+  }
+
+  Future<void> disconnect() async {
+    tick?.cancel();
+    await remote.stop();
+    if (mounted) refresh(() => pairingError = null);
+  }
+
+  Future<void> pairing() async {
+    if (!showRemote) remoteFocus = FocusManager.instance.primaryFocus;
+    refresh(() {
+      showRemote = true;
+      interfaces = null;
+      pairingError = null;
+    });
+    try {
+      final list = await NetworkInterface.list(type: InternetAddressType.IPv4);
+      if (mounted) {
+        refresh(
+          () => interfaces = list
+              .expand((i) => i.addresses)
+              .where((a) => !a.isLoopback && RemoteServer.isLocal(a))
+              .toList(),
+        );
+      }
+    } on SocketException {
+      if (mounted) refresh(() => pairingError = '无法读取本机网络');
+    }
+  }
+
+  Future<void> bind(InternetAddress address) async {
+    try {
+      await remote.stop();
+      if (!mounted) return;
+      await remote.start(address);
+      if (!mounted) {
+        await remote.stop();
+        return;
+      }
+      tick?.cancel();
+      tick = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (!mounted) {
+          t.cancel();
+          return;
+        }
+        if (!connected) {
+          t.cancel();
+          unawaited(remote.stop());
+          pairingError = '配对已结束，请重新开启';
+        }
+        if (showRemote || !connected) refresh(() {});
+      });
+      refresh(() => pairingError = null);
+    } on SocketException {
+      if (mounted) refresh(() => pairingError = '当前网络不可用，请更换网络');
+    }
+  }
+}

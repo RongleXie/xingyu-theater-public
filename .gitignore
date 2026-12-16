@@ -1,0 +1,14 @@
+/.toolchain/
+/.omx/
+/*.exe
+/*.apk
+*.jks
+*.keystore
+*.pfx
+*.log
+/dist/
+**/local.properties
+**/key.properties
+**/__pycache__/
+/app/build/
+/app/.dart_tool/

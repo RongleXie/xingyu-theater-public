@@ -1,0 +1,748 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:video_player/video_player.dart';
+
+import 'catalog.dart';
+import 'hongguo.dart';
+import 'online.dart';
+
+/// The native player boundary is also the injection point for deterministic tests.
+abstract interface class PlaybackBackend {
+  VideoPlayerValue get value;
+  Widget get surface;
+  void addListener(VoidCallback callback);
+  void removeListener(VoidCallback callback);
+  Future<void> initialize();
+  Future<void> play();
+  Future<void> pause();
+  Future<void> seekTo(Duration position);
+  Future<void> setSpeed(double speed);
+  Future<void> dispose();
+}
+
+@visibleForTesting
+PlaybackBackend videoBackendForTesting(VideoPlayerController controller) =>
+    _VideoBackend.withController(controller);
+
+class _VideoBackend implements PlaybackBackend {
+  _VideoBackend(Episode episode) : _controller = _open(episode.asset);
+  _VideoBackend.network(Uri url)
+    : _controller = VideoPlayerController.networkUrl(
+        url,
+        videoPlayerOptions: _options,
+      );
+  _VideoBackend.withController(this._controller);
+
+  final VideoPlayerController _controller;
+  // video_player marks itself disposed before awaiting native teardown. A
+  // second call can succeed without actually retrying a failed native release.
+  late final Future<void> _disposal = _controller.dispose();
+
+  // Playback owns app lifecycle pauses for both local and online media.
+  static final _options = VideoPlayerOptions(allowBackgroundPlayback: true);
+
+  static VideoPlayerController _open(String asset) {
+    if (Platform.isWindows) {
+      // video_player_win is registered by Flutter's generated plugin registrant.
+      final root = File(Platform.resolvedExecutable).parent.path;
+      final file = File('$root/data/flutter_assets/$asset');
+      assert(() {
+        debugPrint('Native player input: $asset (${file.lengthSync()} bytes)');
+        return true;
+      }());
+      return VideoPlayerController.file(file, videoPlayerOptions: _options);
+    }
+    return VideoPlayerController.asset(asset, videoPlayerOptions: _options);
+  }
+
+  @override
+  VideoPlayerValue get value => _controller.value;
+  @override
+  Widget get surface => Center(
+    child: AspectRatio(
+      aspectRatio: value.aspectRatio,
+      child: VideoPlayer(_controller, key: ObjectKey(_controller)),
+    ),
+  );
+  @override
+  void addListener(VoidCallback callback) => _controller.addListener(callback);
+  @override
+  void removeListener(VoidCallback callback) =>
+      _controller.removeListener(callback);
+  @override
+  Future<void> initialize() => _controller.initialize();
+  @override
+  Future<void> play() => _controller.play();
+  @override
+  Future<void> pause() => _controller.pause();
+  @override
+  Future<void> seekTo(Duration position) => _controller.seekTo(position);
+  @override
+  Future<void> setSpeed(double speed) => _controller.setPlaybackSpeed(speed);
+  @override
+  Future<void> dispose() => _disposal;
+}
+
+class _PendingProgress {
+  const _PendingProgress(this.seconds, this.revision, this.preserveOrder);
+
+  final int seconds;
+  final int revision;
+  final bool preserveOrder;
+}
+
+/// The TV and its paired remote both operate this one playback session.
+class Playback extends ChangeNotifier with WidgetsBindingObserver {
+  Playback(
+    this._library,
+    this._catalog, {
+    PlaybackBackend Function(Episode)? factory,
+    OnlineSource? source,
+    HongguoSource? hongguo,
+    PlaybackBackend Function(Uri)? networkFactory,
+  }) : _factory = factory ?? _VideoBackend.new,
+       _source = source ?? const BlenderSource(),
+       _hongguo = hongguo ?? const HongguoSource(),
+       _networkFactory = networkFactory ?? _VideoBackend.network {
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  final Library _library;
+  Catalog _catalog;
+  final OnlineSource _source;
+  final HongguoSource _hongguo;
+  final PlaybackBackend Function(Episode) _factory;
+  final PlaybackBackend Function(Uri) _networkFactory;
+
+  void updateCatalog(Catalog catalog) => _catalog = catalog;
+
+  static const _deadline = Duration(seconds: 15);
+  PlaybackBackend? _backend;
+  Episode? _episode;
+  int _generation = 0;
+  bool _disposed = false;
+  bool _hidden = false;
+  bool _loading = false;
+  bool _autoplay = false;
+  String? _error;
+  Object? _lookupError;
+  Object? get lookupError => _lookupError;
+  String? _saveError;
+  final _unsaved = <String, _PendingProgress>{};
+  final _writing = <String, Future<void>>{};
+  // Once detached, an episode remains in memory for this window. Keep disk
+  // retries separate, as both stores may issue the same revision number.
+  Library? _temporary;
+  final _temporaryNotices = <String, String>{};
+  int? _sessionRevision;
+  PlaybackBackend? _releaseFailed;
+  Future<bool>? _releasing;
+  String get phase => _error != null
+      ? 'failed'
+      : _loading
+      ? 'loading'
+      : episode == null
+      ? 'idle'
+      : playing
+      ? 'playing'
+      : 'paused';
+  int _lastCheckpoint = 0;
+  int? _seekBarrier;
+  DateTime? _seekBarrierAt;
+  static const speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
+  double _speed = 1;
+  double get speed => _speed;
+  double _desiredSpeed = 1;
+  bool _restoringSpeed = false;
+  bool _starting = false;
+  bool _speedPending = false;
+  bool _resumeAfterSpeed = false;
+  bool get speedPending => _speedPending;
+  String? _speedNotice;
+  String? get speedNotice =>
+      _speedNotice ?? (_resumeAfterSpeed ? '倍速确认后继续播放' : null);
+
+  Future<void> changeSpeed(double speed) async {
+    if (!speeds.contains(speed) || _speedPending || _disposed || _loading) {
+      return;
+    }
+    final backend = _backend;
+    _restoringSpeed = false;
+    if (backend == null || _starting || !backend.value.isPlaying) {
+      _desiredSpeed = speed;
+      _speedNotice = speed == _speed ? null : '恢复播放后应用 $speed×';
+      notifyListeners();
+      return;
+    }
+    await _setSpeed(backend, speed, restoring: false);
+  }
+
+  // video_player applies a cached speed inside play(). Start a new decoder
+  // at 1x and keep unconfirmed requests out of the native play operation.
+  Future<void> _start(PlaybackBackend backend) async {
+    if (_speedPending) {
+      _resumeAfterSpeed = !playing;
+      return;
+    }
+    _starting = true;
+    try {
+      await backend.play();
+    } finally {
+      if (_backend == backend) _starting = false;
+    }
+  }
+
+  Future<void> _applyDesiredSpeed(int token) async {
+    final backend = _backend;
+    if (!_current(token) ||
+        backend == null ||
+        _starting ||
+        !playing ||
+        _speedPending ||
+        _desiredSpeed == _speed) {
+      return;
+    }
+    await _setSpeed(backend, _desiredSpeed, restoring: _restoringSpeed);
+  }
+
+  Future<void> _setSpeed(
+    PlaybackBackend backend,
+    double speed, {
+    required bool restoring,
+  }) {
+    final token = _generation;
+    bool active() => _current(token) && _backend == backend;
+    void finish(String? notice) {
+      final resume = _resumeAfterSpeed;
+      _resumeAfterSpeed = false;
+      _speedPending = false;
+      _speedNotice = notice;
+      notifyListeners();
+      if (resume && active() && _autoplay && !_hidden && !playing) {
+        unawaited(play());
+      }
+    }
+
+    _speedPending = true;
+    _speedNotice = null;
+    notifyListeners();
+    // A timeout does not cancel the plugin call. Keep its eventual answer
+    // tied to this decoder and avoid displaying an unconfirmed rate.
+    final result = Future<void>.sync(() => backend.setSpeed(speed)).then<void>(
+      (_) {
+        if (!active()) return;
+        _speed = _desiredSpeed = speed;
+        finish(null);
+      },
+      onError: (Object _) async {
+        if (!active()) return;
+        // The plugin publishes the requested speed before the native result.
+        // Reset its cache too, or a later play() retries the rejected rate.
+        _desiredSpeed = _speed;
+        try {
+          await backend.setSpeed(_speed);
+        } catch (_) {
+          // A failed rate change must not tear down a working decoder.
+        }
+        if (!active()) return;
+        finish(restoring ? '倍速恢复失败，请重新选择' : '当前播放器不支持此倍速');
+      },
+    );
+    return result.timeout(
+      _deadline,
+      onTimeout: () {
+        if (!active()) return;
+        _speedNotice = '倍速设置超时，正在等待播放器确认';
+        notifyListeners();
+      },
+    );
+  }
+
+  bool autoNext = false;
+  bool _wasComplete = false;
+  Future<void> _saving = Future.value();
+
+  Episode? get episode => _episode;
+  bool get playing => _error == null && (_backend?.value.isPlaying ?? false);
+  bool get loading => _loading;
+  String? get error => _error;
+  String? get saveError => _saveError;
+  String? get temporaryNotice => _temporaryNotices[episode?.id];
+  bool get canRetrySave => _unsaved.isNotEmpty;
+  int get generation => _generation;
+  int get position => _backend?.value.position.inSeconds ?? 0;
+  int get duration => _backend?.value.duration.inSeconds ?? 0;
+  Widget get surface => _loading || _backend == null || _error != null
+      ? const SizedBox.shrink()
+      : _backend!.surface;
+
+  bool _current(int token) => !_disposed && token == _generation;
+
+  Future<void> _save() {
+    final id = episode?.id;
+    final revision = _sessionRevision;
+    final value = _backend?.value;
+    if (id == null ||
+        revision == null ||
+        value == null ||
+        !value.isInitialized ||
+        _loading ||
+        value.hasError) {
+      return _saving;
+    }
+    // A native clock sample may briefly precede the completed seek. Only an
+    // explicit rewind, restart or completion may lower the saved checkpoint.
+    final seconds = value.isCompleted
+        ? 0
+        : position.clamp(_lastCheckpoint, duration);
+    if (value.isCompleted) {
+      _seekBarrier = null;
+      _seekBarrierAt = null;
+    }
+    if (_seekBarrier case final target?) {
+      final started = _seekBarrierAt;
+      final elapsed = started == null
+          ? 0
+          : DateTime.now().difference(started).inSeconds;
+      final allowed = value.isPlaying ? target + elapsed + 1 : target + 1;
+      if (seconds < target || seconds > allowed) return _saving;
+    }
+    _lastCheckpoint = seconds;
+    if (_temporaryNotices.containsKey(id)) {
+      return _saving = _temporary!
+          .saveProgressForSession(
+            id,
+            seconds,
+            revision,
+            preserveOrder: true,
+          )
+          .then<void>((_) {});
+    }
+    return _writeProgress(id, seconds, revision);
+  }
+
+  Future<void> retrySaves() async {
+    for (final entry in _unsaved.entries.toList()) {
+      if (identical(_unsaved[entry.key], entry.value)) {
+        await _writeProgress(
+          entry.key,
+          entry.value.seconds,
+          entry.value.revision,
+          preserveOrder: true,
+        );
+      }
+    }
+  }
+
+  Future<void> _writeProgress(
+    String id,
+    int seconds,
+    int revision, {
+    bool preserveOrder = false,
+  }) {
+    final last = _unsaved[id];
+    if (last?.seconds != seconds ||
+        last?.revision != revision ||
+        last?.preserveOrder != preserveOrder) {
+      _unsaved[id] = _PendingProgress(seconds, revision, preserveOrder);
+    }
+    final write = _writing[id] ??= _drainProgress(id);
+    return _saving = write;
+  }
+
+  // One write in flight per episode. A new checkpoint replaces only the
+  // queued value, including an explicit rewind or end-of-episode reset.
+  Future<void> _drainProgress(String id) async {
+    try {
+      while (true) {
+        final pending = _unsaved[id];
+        if (pending == null) return;
+        bool saved;
+        try {
+          saved = await Future<bool>.sync(
+            () => _library.saveProgressForSession(
+              id,
+              pending.seconds,
+              pending.revision,
+              preserveOrder: pending.preserveOrder,
+            ),
+          );
+        } catch (error) {
+          _saveError = switch (error) {
+            FileSystemException() => '观看进度保存失败，${libraryFailureMessage(error)}',
+            NewerLibraryVersion() => error.message,
+            _ => '观看进度保存失败，请检查存储空间',
+          };
+          if (identical(_unsaved[id], pending)) return;
+          if (!_disposed) notifyListeners();
+          continue;
+        }
+        if (!identical(_unsaved[id], pending)) continue;
+        _unsaved.remove(id);
+        if (!saved) {
+          _saveError = '此剧集已由其他窗口接管，请重新打开以读取最新进度';
+        } else if (_unsaved.isEmpty) {
+          _saveError = null;
+        }
+      }
+    } finally {
+      _writing.remove(id);
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  void _onEvent() {
+    final value = _backend?.value;
+    if (_disposed || value == null) return;
+    if (value.hasError) {
+      assert(() {
+        debugPrint("Native playback failure: ${value.errorDescription}");
+        return true;
+      }());
+      _fail(_generation);
+      return;
+    }
+    if (_loading || !value.isInitialized) return;
+    final completedNow = !_wasComplete && value.isCompleted;
+    _wasComplete = value.isCompleted;
+    if (completedNow ||
+        (!value.isCompleted && (position - _lastCheckpoint).abs() >= 5)) {
+      unawaited(_save());
+    }
+    notifyListeners();
+    if (completedNow && autoNext && !_hidden && _autoplay) {
+      final token = _generation;
+      scheduleMicrotask(() {
+        if (_current(token) && _autoplay && !_hidden && autoNext) {
+          unawaited(next());
+        }
+      });
+    }
+  }
+
+  Future<bool> _release() {
+    _resumeAfterSpeed = false;
+    // A timeout ends a caller's wait, never the underlying disposal.
+    final inFlight = _releasing;
+    if (inFlight != null) return inFlight;
+    final backend = _backend ?? _releaseFailed;
+    if (backend == null) return Future.value(true);
+    if (_backend != null) backend.removeListener(_onEvent);
+    _backend = null;
+    _releaseFailed = null;
+    return _releasing = Future<void>.microtask(backend.dispose)
+        .then(
+          (_) => true,
+          onError: (Object _) {
+            _releaseFailed = backend;
+            return false;
+          },
+        )
+        .whenComplete(() {
+          _releasing = null;
+        });
+  }
+
+  void _fail(int token, [String message = '片源无法播放，请重试或更换剧集']) {
+    if (!_current(token) || _error != null) return;
+    _error = message;
+    _loading = false;
+    _autoplay = false;
+    _release().ignore();
+    notifyListeners();
+  }
+
+  Future<ProgressSession?> _beginProgress(String id, int token) async {
+    bool isCurrent() => _current(token);
+    if (_temporaryNotices.containsKey(id)) {
+      return _temporary!.beginProgressSession(id, isCurrent: isCurrent);
+    }
+    final previous = _unsaved[id];
+    if (previous != null) {
+      await _writeProgress(
+        id,
+        previous.seconds,
+        previous.revision,
+        preserveOrder: true,
+      );
+      if (!_current(token)) return null;
+    }
+    final pending = _unsaved[id];
+    String reason;
+    int? seconds;
+    if (pending != null) {
+      // Reopening must not replace an outstanding disk retry with a new owner.
+      reason = '上次进度尚未保存';
+      seconds = pending.seconds;
+    } else {
+      try {
+        return await _library.beginProgressSession(id, isCurrent: isCurrent);
+      } on FileSystemException catch (error) {
+        if (!_current(token)) return null;
+        reason = libraryFailureMessage(error);
+        // If only the lock or write failed, another window may have committed
+        // a fresher checkpoint than the one visible at startup.
+        final snapshot = await Library.temporary(source: _library);
+        seconds = snapshot.progress[id] ?? _library.progress[id];
+        snapshot.dispose();
+      }
+    }
+    if (!_current(token)) return null;
+    final memory = _temporary ?? await Library.temporary();
+    if (!_current(token)) {
+      if (!identical(memory, _temporary)) memory.dispose();
+      return null;
+    }
+    _temporary = memory;
+    _temporaryNotices[id] = '$reason。该集进度仅在本窗口有效';
+    if (seconds != null) await memory.saveProgress(id, seconds);
+    if (!_current(token)) return null;
+    return memory.beginProgressSession(id, isCurrent: isCurrent);
+  }
+
+  Future<void> select(Episode e) async {
+    if (_disposed) return;
+    final token = ++_generation;
+    final saved = _save();
+    final released = _release();
+    _episode = e;
+    _sessionRevision = null;
+    _loading = true;
+    _autoplay = !_hidden;
+    _error = null;
+    _lookupError = null;
+    _speed = 1;
+    _restoringSpeed = true;
+    _starting = false;
+    _speedPending = false;
+    _speedNotice = null;
+    _lastCheckpoint = 0;
+    _seekBarrier = null;
+    _seekBarrierAt = null;
+    _wasComplete = false;
+    notifyListeners();
+    await saved;
+    final ready = await released.timeout(_deadline, onTimeout: () => false);
+    if (!_current(token)) return;
+    if (!ready) {
+      _loading = _autoplay = false;
+      _error = _releaseFailed is _VideoBackend
+          ? '播放器释放失败，请重启应用'
+          : '上一集未能释放，请稍后重试或重启应用';
+      notifyListeners();
+      return;
+    }
+    // Resolve afresh on every selection (including retry). A failed or stale
+    // lookup must never take over another window's progress or start a decoder.
+    Uri? url;
+    if (e.remoteId != null) {
+      try {
+        final resolving = e.id.startsWith('hg-')
+            ? _hongguo.resolve(e)
+            : _source.resolve(e);
+        url = await resolving.timeout(_deadline);
+      } catch (error) {
+        if (!_current(token)) return;
+        _lookupError = error;
+        final message = switch (error) {
+          TimeoutException() => '获取播放地址超时，请检查网络后重试',
+          _ when !e.id.startsWith('hg-') => '在线片源暂不可用，请重试或刷新片库',
+          _ when hongguoUnavailable(error) => '首集试看暂不可用，请重试或返回详情前往红果官网',
+          _ => '无法核实首集试看信息，请返回详情前往红果官网',
+        };
+        _fail(token, message);
+        return;
+      }
+      if (!_current(token)) return;
+    }
+    try {
+      final backend = url == null ? _factory(e) : _networkFactory(url);
+      _backend = backend;
+      backend.addListener(_onEvent);
+      await backend.initialize().timeout(_deadline);
+      if (!_current(token) || _backend != backend) return;
+      final initial = backend.value;
+      if (!initial.isInitialized ||
+          initial.hasError ||
+          initial.duration <= Duration.zero) {
+        assert(() {
+          debugPrint('Invalid native player initialization: $initial');
+          return true;
+        }());
+        _fail(token);
+        return;
+      }
+      final resumeHint = _temporaryNotices.containsKey(e.id)
+          ? _temporary!.progress[e.id] ?? 0
+          : _library.progress[e.id] ?? 0;
+      if (resumeHint > 0 && resumeHint < duration) {
+        await backend.seekTo(Duration(seconds: resumeHint)).timeout(_deadline);
+        if (!_current(token) || _backend != backend) return;
+        _lastCheckpoint = resumeHint;
+      }
+      if (_autoplay && !_hidden) {
+        await _start(backend).timeout(_deadline);
+        if (!_current(token) || _backend != backend) return;
+        if (!backend.value.isPlaying) {
+          throw StateError('播放器未能开始播放');
+        }
+      }
+      late ProgressSession session;
+      try {
+        final started = await _beginProgress(e.id, token);
+        if (started == null) return;
+        session = started;
+      } on ProgressSessionCancelled {
+        return;
+      } catch (error, stack) {
+        assert(() {
+          debugPrint(
+            'Unable to begin playback progress session: ${error.runtimeType}',
+          );
+          debugPrintStack(stackTrace: stack);
+          return true;
+        }());
+        if (_current(token)) {
+          _loading = _autoplay = false;
+          _error = error is NewerLibraryVersion
+              ? error.message
+              : '观看进度读取失败，请重试';
+          _release().ignore();
+          notifyListeners();
+        }
+        return;
+      }
+      if (!_current(token)) return;
+      _sessionRevision = session.revision;
+      if (_unsaved.isEmpty) _saveError = null;
+      final resume = session.seconds;
+      if (resume != resumeHint && resume >= 0 && resume < duration) {
+        await backend.seekTo(Duration(seconds: resume)).timeout(_deadline);
+        if (!_current(token) || _backend != backend) return;
+      }
+      _lastCheckpoint = resume;
+      _loading = false;
+      if (_autoplay && !_hidden) {
+        await _applyDesiredSpeed(token);
+      }
+      if (_current(token)) notifyListeners();
+    } catch (error, stack) {
+      assert(() {
+        debugPrint("Native player operation failed: $error");
+        debugPrintStack(stackTrace: stack);
+        return true;
+      }());
+      _fail(token);
+    }
+  }
+
+  Future<void> _run(
+    Future<void> Function(PlaybackBackend backend) operation, {
+    bool save = false,
+  }) async {
+    final backend = _backend;
+    if (_disposed || _loading || backend == null) return;
+    final token = _generation;
+    try {
+      await operation(backend).timeout(_deadline);
+    } catch (error, stack) {
+      assert(() {
+        debugPrint("Native player operation failed: $error");
+        debugPrintStack(stackTrace: stack);
+        return true;
+      }());
+      _fail(token);
+      return;
+    }
+    if (!_current(token) || _backend != backend) return;
+    final saved = save ? _save() : null;
+    notifyListeners();
+    await saved;
+  }
+
+  Future<void> play() async {
+    final current = episode;
+    if (current == null || _disposed || _hidden) return;
+    if (_error != null) return select(current);
+    final token = _generation;
+    _autoplay = true;
+    await _run((backend) async {
+      if (backend.value.isCompleted ||
+          backend.value.position >= backend.value.duration) {
+        await backend.seekTo(Duration.zero);
+        if (_backend == backend) _lastCheckpoint = 0;
+      }
+      if (_backend == backend && _autoplay && !_hidden) await _start(backend);
+    });
+    await _applyDesiredSpeed(token);
+  }
+
+  Future<void> pause() async {
+    _autoplay = false;
+    _resumeAfterSpeed = false;
+    await _run((backend) => backend.pause(), save: true);
+  }
+
+  Future<void> seek(int seconds) => _run((backend) async {
+    final target = seconds.clamp(0, duration).toInt();
+    if (_backend == backend) {
+      _lastCheckpoint = target;
+      _seekBarrier = target;
+      _seekBarrierAt = DateTime.now();
+    }
+    await backend.seekTo(Duration(seconds: target));
+  }, save: true);
+
+  Future<void> next() async {
+    final current = episode;
+    if (current == null) return;
+    for (final show in _catalog.items) {
+      final index = show.episodes.indexWhere((e) => e.id == current.id);
+      if (index < 0) continue;
+      if (index + 1 < show.episodes.length) {
+        await select(show.episodes[index + 1]);
+      }
+      return;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _hidden = false;
+    } else if (state != AppLifecycleState.inactive) {
+      _hidden = true;
+      unawaited(pause());
+    }
+  }
+
+  Future<void> close() async {
+    if (_disposed) return;
+    _generation++;
+    final saved = _save();
+    final released = _release();
+    _episode = null;
+    _sessionRevision = null;
+    _loading = _autoplay = false;
+    _error = null;
+    _lookupError = null;
+    _speedPending = false;
+    _speedNotice = null;
+    notifyListeners();
+    await saved;
+    await released.timeout(_deadline, onTimeout: () => false);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _disposed = true;
+    _generation++;
+    unawaited(_save());
+    _temporary?.dispose();
+    _release().ignore();
+    super.dispose();
+  }
+}
