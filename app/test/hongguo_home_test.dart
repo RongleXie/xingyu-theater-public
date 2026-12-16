@@ -138,8 +138,10 @@ void main() {
     final gate = Completer<List<HongguoCard>>();
     source.respond = (_) => gate.future;
     final library = await Library.temporary();
+    final player = Playback(library, catalog, hongguo: source);
     addTearDown(() async {
       await t.pumpWidget(const SizedBox.shrink());
+      player.dispose();
       await library.flush();
       library.dispose();
     });
@@ -150,7 +152,7 @@ void main() {
           library: library,
           html: '',
           enableHongguo: true,
-          player: Playback(library, catalog, hongguo: source),
+          player: player,
           hongguo: source,
         ),
       ),
