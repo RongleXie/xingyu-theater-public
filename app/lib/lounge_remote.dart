@@ -7,6 +7,8 @@ extension _LoungeRemote on _LoungeState {
     'episode': player.episode?.id,
     'playing': player.playing,
     'phase': player.phase,
+    'speedPending': player.speedPending,
+    'speedNotice': player.speedNotice,
     'error': player.error,
     'position': player.position,
     'duration': player.duration,
@@ -64,6 +66,8 @@ extension _LoungeRemote on _LoungeState {
         await player.play();
       case 'pause':
         await player.pause();
+      case 'cancelSpeed':
+        player.cancelSpeedChange();
     }
   }
 

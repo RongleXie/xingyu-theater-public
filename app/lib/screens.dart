@@ -8,8 +8,10 @@ const _heading = TextStyle(
 String _time(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
 
 class _SeekBar extends StatefulWidget {
-  const _SeekBar(this.player, {super.key});
+  const _SeekBar(this.player, {this.onDragStart, this.onDragEnd, super.key});
   final Playback player;
+  final VoidCallback? onDragStart;
+  final VoidCallback? onDragEnd;
 
   @override
   State<_SeekBar> createState() => _SeekBarState();
@@ -30,9 +32,11 @@ class _SeekBarState extends State<_SeekBar> {
           child: Slider(
             value: seconds.toDouble(),
             max: duration.toDouble(),
+            onChangeStart: duration == 0 ? null : (_) => widget.onDragStart?.call(),
             onChanged: duration == 0 ? null : (v) => setState(() => _drag = v),
             onChangeEnd: (v) {
               setState(() => _drag = null);
+              widget.onDragEnd?.call();
               unawaited(player.seek(v.round()));
             },
           ),
@@ -351,7 +355,12 @@ extension _Screens on _LoungeState {
                             notice,
                             style: const TextStyle(color: Colors.white),
                           ),
-                        _SeekBar(player, key: ValueKey(player.generation)),
+                        _SeekBar(
+                          player,
+                          onDragStart: holdControls,
+                          onDragEnd: revealControls,
+                          key: ValueKey(player.generation),
+                        ),
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           primary: false,
@@ -363,12 +372,16 @@ extension _Screens on _LoungeState {
                                 () => player.seek(player.position - 5),
                               ),
                               link(
-                                player.error != null
+                                player.speedPending
+                                    ? '取消倍速'
+                                    : player.error != null
                                     ? '重试'
                                     : player.playing
                                     ? '暂停'
                                     : '播放',
-                                togglePlay,
+                                player.speedPending
+                                    ? player.cancelSpeedChange
+                                    : togglePlay,
                                 icon: player.playing
                                     ? Icons.pause_rounded
                                     : Icons.play_arrow_rounded,

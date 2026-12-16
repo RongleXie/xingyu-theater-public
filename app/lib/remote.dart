@@ -36,6 +36,8 @@ class RemoteServer {
   int _commands = 0;
   int _active = 0;
   bool _busy = false;
+  int _operation = 0;
+  Duration? _busySince;
 
   bool get paired => _session != null && _clock.elapsed < _deadline;
   bool get acceptingPair => _pin.isNotEmpty && _clock.elapsed < pairLifetime;
@@ -230,13 +232,21 @@ class RemoteServer {
       return {'images': images ?? <String, String>{}};
     }
     if (++_commands > 6) throw const _Problem(429, '操作太快，请稍后再试');
+    if (_busy &&
+        _busySince != null &&
+        _clock.elapsed - _busySince! > const Duration(seconds: 45)) {
+      _busy = false;
+      _busySince = null;
+      _operation++;
+    }
     if (_busy) throw const _Problem(409, '正在切换，请稍后再试');
     final action = body['action'];
     final generation = body['generation'];
     final episode = body['episode'];
     if (generation is! int ||
         action is! String ||
-        !const {'select', 'play', 'pause', 'next'}.contains(action) ||
+        !const {'select', 'play', 'pause', 'next', 'cancelSpeed'}
+            .contains(action) ||
         (action == 'select'
             ? episode is! String || body.length != 3
             : body.length != 2)) {
@@ -255,13 +265,18 @@ class RemoteServer {
     } else if (state['episode'] == null) {
       throw const _Problem(409, '请先选择剧集');
     }
+    final operation = ++_operation;
     _busy = true;
+    _busySince = _clock.elapsed;
     try {
       await command(action, episode as String?, generation);
       if (epoch != _epoch || !paired) throw const _Problem(401, '会话已关闭');
       return snapshot();
     } finally {
-      _busy = false;
+      if (_operation == operation) {
+        _busy = false;
+        _busySince = null;
+      }
     }
   }
 }

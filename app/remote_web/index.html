@@ -210,7 +210,7 @@ function render(data) {
   const phase = data.phase || (data.playing ? 'playing' : 'paused');
   el('mode').textContent = !show ? '电视遥控' : ({loading:'电视正在加载',failed:'播放失败',playing:'电视正在播放',paused:'播放已暂停'})[phase];
   if (phase === 'failed') el('subtitle').textContent = data.error || '请重试或切换剧集';
-  el('toggle').textContent = ({failed:'重试',loading:'加载中',playing:'暂停'})[phase] || '播放';
+  el('toggle').textContent = data.speedPending ? '取消倍速' : (({failed:'重试',loading:'加载中',playing:'暂停'})[phase] || '播放');
   el('next').dataset.last = show && show.episodes[show.episodes.length-1].id === data.episode ? 'yes' : 'no';
   el('bar').max = data.duration || 1;
   el('bar').value = data.position || 0;
@@ -270,7 +270,7 @@ async function issue(action, episode) {
   finally { busy = false; controls(); schedule(); }
 }
 el('query').oninput = filter;
-el('toggle').onclick = () => issue((model.phase ? model.phase === 'playing' : model.playing) ? 'pause' : 'play');
+el('toggle').onclick = () => issue(model.speedPending ? 'cancelSpeed' : ((model.phase ? model.phase === 'playing' : model.playing) ? 'pause' : 'play'));
 el('next').onclick = () => issue('next');
 el('retry').onclick = sync;
 el('disconnect').onclick = async () => {

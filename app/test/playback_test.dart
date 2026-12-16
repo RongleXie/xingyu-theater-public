@@ -887,6 +887,7 @@ void main() {
     await playback.changeSpeed(-2);
     expect(playback.speed, 1.5);
   });
+
   test('a rejected paused change cannot break resume', () async {
     final backend = queue.first;
     await playback.select(episodes.first);
@@ -932,6 +933,28 @@ void main() {
     await t.pump();
     expect(p.speed, 1.5);
     expect(p.speedNotice, isNull);
+    await p.close();
+  });
+  testWidgets('cancelled pending speed change does not resume playback', (t) async {
+    final l = _MemoryLibrary();
+    final backend = _Player();
+    final p = Playback(l, catalog, factory: (_) => backend);
+    addTearDown(l.dispose);
+    addTearDown(p.dispose);
+    await p.select(episodes.first);
+    await p.pause();
+    final gate = backend.settingSpeed = Completer<void>();
+    await p.changeSpeed(1.5);
+    final resume = p.play();
+    await t.pump();
+    expect(p.speedPending, isTrue);
+    p.cancelSpeedChange();
+    expect(p.speedNotice, contains('取消'));
+    gate.complete();
+    await resume;
+    await t.pump();
+    expect(p.playing, isFalse);
+    expect(p.speedPending, isFalse);
     await p.close();
   });
   for (final outcome in ['resume', 'reject', 'pause', 'switch']) {
