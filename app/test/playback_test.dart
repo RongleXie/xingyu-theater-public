@@ -118,6 +118,7 @@ class _MemoryLibrary extends Library {
   Completer<void>? starting;
   Completer<void>? writing;
   final writes = <int>[];
+  final orderModes = <bool>[];
   @override
   Future<ProgressSession> beginProgressSession(
     String id, {
@@ -130,8 +131,14 @@ class _MemoryLibrary extends Library {
 
   int revision = 0;
   @override
-  Future<bool> saveProgressForSession(String id, int seconds, int owner) async {
+  Future<bool> saveProgressForSession(
+    String id,
+    int seconds,
+    int owner, {
+    bool preserveOrder = false,
+  }) async {
     writes.add(seconds);
+    orderModes.add(preserveOrder);
     if (writing != null) await writing!.future;
     if (fail) throw const FileSystemException('write failed');
     if (owner != revision) return false;
@@ -399,6 +406,25 @@ void main() {
       },
     );
 
+    test(
+      'failed native initialization does not take another window’s session',
+      () async {
+        final other = Library(File('${directory.path}/library.json'));
+        addTearDown(other.dispose);
+        await library.saveProgress(first.id, 4);
+        final owner = await other.beginProgressSession(first.id);
+        final broken = _Player()..broken = true;
+        final failed = Playback(library, catalog, factory: (_) => broken);
+        addTearDown(failed.dispose);
+        await failed.select(first);
+        expect(failed.phase, 'failed');
+        expect(
+          await other.saveProgressForSession(first.id, 5, owner.revision),
+          isTrue,
+        );
+      },
+    );
+
     test('lookup timeout fails closed and ignores a late URL', () async {
       final pending = Completer<Uri>();
       useSource((e) => pending.future);
@@ -521,6 +547,27 @@ void main() {
     await playback.close();
     expect(library.progress[episode.id], 2);
   });
+
+  test('late forward clock samples cannot undo an explicit rewind', () async {
+    final episode = episodes.first;
+    final backend = queue.first;
+    await playback.select(episode);
+    backend.value = backend.value.copyWith(
+      position: const Duration(seconds: 12),
+    );
+    await playback.seek(2);
+    expect(library.progress[episode.id], 2);
+    backend.value = backend.value.copyWith(
+      position: const Duration(seconds: 12),
+    );
+    await playback.pause();
+    expect(library.progress[episode.id], 2);
+    await playback.close();
+    final reopened = Library(File('${directory.path}/library.json'));
+    addTearDown(reopened.dispose);
+    await reopened.load();
+    expect(reopened.progress[episode.id], 2);
+  });
   for (final switchEpisode in [false, true]) {
     test('cancel a queued session, switch = $switchEpisode', () async {
       final l = _MemoryLibrary();
@@ -621,6 +668,7 @@ void main() {
     await p.retrySaves();
     expect(p.saveError, isNull);
     expect(l.positions[episodes.first.id], 1);
+    expect(l.orderModes.last, isTrue);
     await p.close();
   });
   test('active windows resume latest progress and ignore late saves', () async {

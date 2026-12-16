@@ -86,10 +86,11 @@ class _VideoBackend implements PlaybackBackend {
 }
 
 class _PendingProgress {
-  const _PendingProgress(this.seconds, this.revision);
+  const _PendingProgress(this.seconds, this.revision, this.preserveOrder);
 
   final int seconds;
   final int revision;
+  final bool preserveOrder;
 }
 
 /// The TV and its paired remote both operate this one playback session.
@@ -148,6 +149,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       ? 'playing'
       : 'paused';
   int _lastCheckpoint = 0;
+  int? _seekBarrier;
+  DateTime? _seekBarrierAt;
   static const speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
   double _speed = 1;
   double get speed => _speed;
@@ -294,6 +297,18 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final seconds = value.isCompleted
         ? 0
         : position.clamp(_lastCheckpoint, duration);
+    if (value.isCompleted) {
+      _seekBarrier = null;
+      _seekBarrierAt = null;
+    }
+    if (_seekBarrier case final target?) {
+      final started = _seekBarrierAt;
+      final elapsed = started == null
+          ? 0
+          : DateTime.now().difference(started).inSeconds;
+      final allowed = value.isPlaying ? target + elapsed + 1 : target + 1;
+      if (seconds < target || seconds > allowed) return _saving;
+    }
     _lastCheckpoint = seconds;
     if (_temporaryNotices.containsKey(id)) {
       return _saving = _temporary!
@@ -310,15 +325,23 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
           entry.key,
           entry.value.seconds,
           entry.value.revision,
+          preserveOrder: true,
         );
       }
     }
   }
 
-  Future<void> _writeProgress(String id, int seconds, int revision) {
+  Future<void> _writeProgress(
+    String id,
+    int seconds,
+    int revision, {
+    bool preserveOrder = false,
+  }) {
     final last = _unsaved[id];
-    if (last?.seconds != seconds || last?.revision != revision) {
-      _unsaved[id] = _PendingProgress(seconds, revision);
+    if (last?.seconds != seconds ||
+        last?.revision != revision ||
+        last?.preserveOrder != preserveOrder) {
+      _unsaved[id] = _PendingProgress(seconds, revision, preserveOrder);
     }
     final write = _writing[id] ??= _drainProgress(id);
     return _saving = write;
@@ -338,6 +361,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
               id,
               pending.seconds,
               pending.revision,
+              preserveOrder: pending.preserveOrder,
             ),
           );
         } catch (error) {
@@ -432,7 +456,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     }
     final previous = _unsaved[id];
     if (previous != null) {
-      await _writeProgress(id, previous.seconds, previous.revision);
+      await _writeProgress(
+        id,
+        previous.seconds,
+        previous.revision,
+        preserveOrder: true,
+      );
       if (!_current(token)) return null;
     }
     final pending = _unsaved[id];
@@ -485,6 +514,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _speedPending = false;
     _speedNotice = null;
     _lastCheckpoint = 0;
+    _seekBarrier = null;
+    _seekBarrierAt = null;
     _wasComplete = false;
     notifyListeners();
     await saved;
@@ -521,31 +552,6 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       }
       if (!_current(token)) return;
     }
-    late ProgressSession session;
-    try {
-      final started = await _beginProgress(e.id, token);
-      if (started == null) return;
-      session = started;
-    } on ProgressSessionCancelled {
-      return;
-    } catch (error, stack) {
-      assert(() {
-        debugPrint(
-          'Unable to begin playback progress session: ${error.runtimeType}',
-        );
-        debugPrintStack(stackTrace: stack);
-        return true;
-      }());
-      if (_current(token)) {
-        _loading = _autoplay = false;
-        _error = error is NewerLibraryVersion ? error.message : '观看进度读取失败，请重试';
-        notifyListeners();
-      }
-      return;
-    }
-    if (!_current(token)) return;
-    _sessionRevision = session.revision;
-    if (_unsaved.isEmpty) _saveError = null;
     try {
       final backend = url == null ? _factory(e) : _networkFactory(url);
       _backend = backend;
@@ -563,6 +569,34 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         _fail(token);
         return;
       }
+      late ProgressSession session;
+      try {
+        final started = await _beginProgress(e.id, token);
+        if (started == null) return;
+        session = started;
+      } on ProgressSessionCancelled {
+        return;
+      } catch (error, stack) {
+        assert(() {
+          debugPrint(
+            'Unable to begin playback progress session: ${error.runtimeType}',
+          );
+          debugPrintStack(stackTrace: stack);
+          return true;
+        }());
+        if (_current(token)) {
+          _loading = _autoplay = false;
+          _error = error is NewerLibraryVersion
+              ? error.message
+              : '观看进度读取失败，请重试';
+          _release().ignore();
+          notifyListeners();
+        }
+        return;
+      }
+      if (!_current(token)) return;
+      _sessionRevision = session.revision;
+      if (_unsaved.isEmpty) _saveError = null;
       final resume = session.seconds;
       if (resume > 0 && resume < duration) {
         await backend.seekTo(Duration(seconds: resume)).timeout(_deadline);
@@ -634,8 +668,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> seek(int seconds) => _run((backend) async {
     final target = seconds.clamp(0, duration).toInt();
+    if (_backend == backend) {
+      _lastCheckpoint = target;
+      _seekBarrier = target;
+      _seekBarrierAt = DateTime.now();
+    }
     await backend.seekTo(Duration(seconds: target));
-    if (_backend == backend) _lastCheckpoint = target;
   }, save: true);
 
   Future<void> next() async {

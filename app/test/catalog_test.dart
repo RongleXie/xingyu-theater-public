@@ -313,6 +313,27 @@ void main() {
       },
     );
 
+    test('repairing an older episode preserves viewing order', () async {
+      await library.saveProgress('tide-1', 5);
+      await library.saveProgress('tide-2', 8);
+      final firstSession = await library.beginProgressSession('tide-1');
+      await library.beginProgressSession('tide-2');
+      expect(
+        await library.saveProgressForSession(
+          'tide-1',
+          6,
+          firstSession.revision,
+          preserveOrder: true,
+        ),
+        isTrue,
+      );
+      final reopened = Library(file);
+      addTearDown(reopened.dispose);
+      await reopened.load();
+      expect(reopened.progress.keys, ['tide-1', 'tide-2']);
+      expect(reopened.progress['tide-1'], 6);
+    });
+
     test('cancelled selection cannot take over after waiting', () async {
       final other = Library(file);
       addTearDown(other.dispose);

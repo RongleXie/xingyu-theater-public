@@ -727,6 +727,10 @@ class Library extends ChangeNotifier {
         }
         latest.progressSessionSequence++;
         latest.progressSessionOwners[id] = latest.progressSessionSequence;
+        if (latest.progress.containsKey(id)) {
+          final seconds = latest.progress.remove(id)!;
+          latest.progress[id] = seconds;
+        }
         await _writeSnapshot(latest, isCurrent: isCurrent);
         _publishSnapshot(latest);
         return ProgressSession(
@@ -740,8 +744,9 @@ class Library extends ChangeNotifier {
   Future<bool> saveProgressForSession(
     String episodeId,
     int seconds,
-    int revision,
-  ) {
+    int revision, {
+    bool preserveOrder = false,
+  }) {
     if (seconds < 0) throw RangeError.value(seconds, 'seconds');
     if (revision <= 0) throw RangeError.value(revision, 'revision');
     final id = _id(episodeId);
@@ -752,9 +757,13 @@ class Library extends ChangeNotifier {
           _publishSnapshot(latest);
           return false;
         }
-        if (latest.progress.keys.lastOrNull != id ||
-            latest.progress[id] != seconds) {
+        if (!preserveOrder &&
+            (latest.progress.keys.lastOrNull != id ||
+                latest.progress[id] != seconds)) {
           latest.progress.remove(id);
+          latest.progress[id] = seconds;
+          await _writeSnapshot(latest);
+        } else if (latest.progress[id] != seconds) {
           latest.progress[id] = seconds;
           await _writeSnapshot(latest);
         }
