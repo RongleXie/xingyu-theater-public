@@ -22,13 +22,16 @@ class _WidgetLibrary extends Library {
   }) async {
     if (isCurrent?.call() == false) throw const ProgressSessionCancelled();
     if (resetProgress) progress.remove(episodeId);
+    final owner = ++revision;
+    progressSessionOwners[episodeId] = owner;
     return ProgressSession(
-      revision: ++revision,
+      revision: owner,
       seconds: progress[episodeId] ?? 0,
     );
   }
 
   final progress = <String, int>{};
+  final progressSessionOwners = <String, int>{};
 
   @override
   Future<bool> saveProgressForSession(
@@ -246,8 +249,10 @@ void main() {
     await t.tap(find.byKey(const ValueKey('tide')));
     await t.pumpAndSettle();
 
-    final resume = find.byKey(const ValueKey('continueWatching'));
-    final restart = find.byKey(const ValueKey('restartEpisode'));
+    const resumeKey = ValueKey('continueWatching');
+    const restartKey = ValueKey('restartEpisode');
+    final resume = find.byKey(resumeKey);
+    final restart = find.byKey(restartKey);
     expect(resume, findsOneWidget);
     expect(find.textContaining('0:08'), findsOneWidget);
     expect(restart, findsOneWidget);
@@ -259,14 +264,15 @@ void main() {
 
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pumpAndSettle();
-    expect(find.byKey(restart), findsOneWidget);
+    expect(find.byKey(restartKey), findsOneWidget);
     await t.tap(restart);
     await t.pumpAndSettle();
-    expect(player.episode?.id, 'tide-3');
+    expect(player.episode?.id, 'tide-1');
     expect(player.position, 0);
-    expect(library.progress.containsKey('tide-3'), isFalse);
+    expect(library.progress.containsKey('tide-1'), isFalse);
     expect(library.progress['tide-2'], 12);
-    expect(library.progressSessionOwners['tide-3'], greaterThan(0));
+    expect(library.progress['tide-3'], 8);
+    expect(library.progressSessionOwners['tide-1'], greaterThan(0));
     await t.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('five way keys cycle the banner and open the selected title', (

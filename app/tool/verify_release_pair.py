@@ -4,6 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import struct
+import zipfile
 
 
 def verify_files(root, manifest):
@@ -23,6 +25,37 @@ def verify_files(root, manifest):
     if missing or mismatched:
         raise ValueError(f'Artifact files missing={missing}, hash_mismatches={mismatched}')
     return len(expected)
+
+
+def verify_android_abis(apks):
+    results = {}
+    for apk in apks:
+        abi = 'arm64-v8a' if 'arm64' in apk.name else 'armeabi-v7a'
+        expected = 183 if abi == 'arm64-v8a' else 40
+        with zipfile.ZipFile(apk) as archive:
+            libraries = [
+                name for name in archive.namelist()
+                if name.endswith(('/libapp.so', '/libflutter.so'))
+                and name.startswith(f'lib/{abi}/')
+            ]
+            if not libraries:
+                raise ValueError(f'{apk.name} is missing Flutter libraries for {abi}')
+            machines = {}
+            for name in libraries:
+                header = archive.read(name)
+                if header[:4] != b'\x7fELF':
+                    raise ValueError(f'{apk.name} contains a non-ELF library: {name}')
+                machines[name] = struct.unpack_from('<H', header, 18)[0]
+            if any(machine != expected for machine in machines.values()):
+                raise ValueError(f'{apk.name} has an unexpected ABI: {machines}')
+            results[apk.name] = machines
+    if len(results) != 2:
+        raise ValueError(f'Expected two distinct split APKs, found {sorted(results)}')
+    if not any('arm64-v8a' in name for name in results):
+        raise ValueError('arm64-v8a split APK is missing')
+    if not any('armeabi-v7a' in name for name in results):
+        raise ValueError('armeabi-v7a split APK is missing')
+    return results
 
 
 def read_manifest(root, platform, commit, run):
@@ -49,8 +82,6 @@ def verify(android_root, windows_root, commit, run):
         if android[key] != windows[key]:
             raise ValueError(f'Android and Windows {key} differ')
     apks = sorted(android_root.glob('*.apk'))
-    if len(apks) != 2:
-        raise ValueError(f'Expected two split APKs, found {len(apks)}')
     report = {
         'commit': commit,
         'run': str(run),
@@ -58,6 +89,7 @@ def verify(android_root, windows_root, commit, run):
         'pubspecLockSha256': android['pubspecLockSha256'],
         'androidFiles': android_count,
         'androidApks': [p.name for p in apks],
+        'androidElf': verify_android_abis(apks),
         'windowsFiles': windows_count,
     }
     return report
