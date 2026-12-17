@@ -1,0 +1,539 @@
+{
+  "width": 1264,
+  "height": 681,
+  "normalized_width": 750,
+  "layers": [
+    {
+      "id": "ambient",
+      "type": "vector",
+      "z": 0,
+      "source_bbox": [
+        0,
+        0,
+        1264,
+        681
+      ],
+      "normalized_bbox": [
+        0.0,
+        0.0,
+        750.0,
+        404.074
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "remote",
+      "type": "vector",
+      "z": 1,
+      "source_bbox": [
+        54,
+        40,
+        124,
+        46
+      ],
+      "normalized_bbox": [
+        32.041,
+        23.734,
+        73.576,
+        27.294
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "nav",
+      "type": "vector",
+      "z": 2,
+      "source_bbox": [
+        353,
+        38,
+        558,
+        50
+      ],
+      "normalized_bbox": [
+        209.454,
+        22.547,
+        331.092,
+        29.668
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "selected",
+      "type": "vector",
+      "z": 3,
+      "source_bbox": [
+        357,
+        42,
+        72,
+        42
+      ],
+      "normalized_bbox": [
+        211.828,
+        24.921,
+        42.722,
+        24.921
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "action0",
+      "type": "vector",
+      "z": 4,
+      "source_bbox": [
+        966,
+        38,
+        50,
+        50
+      ],
+      "normalized_bbox": [
+        573.18,
+        22.547,
+        29.668,
+        29.668
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "action1",
+      "type": "vector",
+      "z": 5,
+      "source_bbox": [
+        1027,
+        38,
+        50,
+        50
+      ],
+      "normalized_bbox": [
+        609.375,
+        22.547,
+        29.668,
+        29.668
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "action2",
+      "type": "vector",
+      "z": 6,
+      "source_bbox": [
+        1088,
+        38,
+        50,
+        50
+      ],
+      "normalized_bbox": [
+        645.57,
+        22.547,
+        29.668,
+        29.668
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "action3",
+      "type": "vector",
+      "z": 7,
+      "source_bbox": [
+        1159,
+        38,
+        50,
+        50
+      ],
+      "normalized_bbox": [
+        687.698,
+        22.547,
+        29.668,
+        29.668
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "hero",
+      "type": "bitmap",
+      "z": 8,
+      "source_bbox": [
+        60.5,
+        121,
+        1143,
+        246
+      ],
+      "normalized_bbox": [
+        35.898,
+        71.796,
+        678.204,
+        145.965
+      ],
+      "asset_scale_factor": 2,
+      "export": null
+    },
+    {
+      "id": "title",
+      "type": "text",
+      "z": 9,
+      "source_bbox": [
+        88,
+        149,
+        650,
+        38
+      ],
+      "normalized_bbox": [
+        52.215,
+        88.41,
+        385.68,
+        22.547
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "meta",
+      "type": "text",
+      "z": 10,
+      "source_bbox": [
+        88,
+        198,
+        550,
+        20
+      ],
+      "normalized_bbox": [
+        52.215,
+        117.484,
+        326.345,
+        11.867
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "summary",
+      "type": "text",
+      "z": 11,
+      "source_bbox": [
+        88,
+        235,
+        1018,
+        46
+      ],
+      "normalized_bbox": [
+        52.215,
+        139.438,
+        604.035,
+        27.294
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "play",
+      "type": "vector",
+      "z": 12,
+      "source_bbox": [
+        88,
+        288,
+        106,
+        45
+      ],
+      "normalized_bbox": [
+        52.215,
+        170.886,
+        62.896,
+        26.701
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "detail",
+      "type": "vector",
+      "z": 13,
+      "source_bbox": [
+        207,
+        288,
+        107,
+        45
+      ],
+      "normalized_bbox": [
+        122.824,
+        170.886,
+        63.489,
+        26.701
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "pager",
+      "type": "vector",
+      "z": 14,
+      "source_bbox": [
+        1111,
+        343,
+        70,
+        6
+      ],
+      "normalized_bbox": [
+        659.217,
+        203.521,
+        41.535,
+        3.56
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "heading",
+      "type": "text",
+      "z": 15,
+      "source_bbox": [
+        60.5,
+        387,
+        180,
+        36
+      ],
+      "normalized_bbox": [
+        35.898,
+        229.628,
+        106.804,
+        21.361
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "poster0",
+      "type": "bitmap",
+      "z": 16,
+      "source_bbox": [
+        60.5,
+        433.5,
+        160,
+        213
+      ],
+      "normalized_bbox": [
+        35.898,
+        257.219,
+        94.937,
+        126.384
+      ],
+      "asset_scale_factor": 2,
+      "export": null
+    },
+    {
+      "id": "caption0",
+      "type": "text",
+      "z": 17,
+      "source_bbox": [
+        60.5,
+        657,
+        160,
+        18
+      ],
+      "normalized_bbox": [
+        35.898,
+        389.834,
+        94.937,
+        10.68
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "poster1",
+      "type": "bitmap",
+      "z": 18,
+      "source_bbox": [
+        251.9,
+        433.5,
+        160,
+        213
+      ],
+      "normalized_bbox": [
+        149.466,
+        257.219,
+        94.937,
+        126.384
+      ],
+      "asset_scale_factor": 2,
+      "export": null
+    },
+    {
+      "id": "caption1",
+      "type": "text",
+      "z": 19,
+      "source_bbox": [
+        251.9,
+        657,
+        160,
+        18
+      ],
+      "normalized_bbox": [
+        149.466,
+        389.834,
+        94.937,
+        10.68
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "poster2",
+      "type": "bitmap",
+      "z": 20,
+      "source_bbox": [
+        443.3,
+        433.5,
+        160,
+        213
+      ],
+      "normalized_bbox": [
+        263.034,
+        257.219,
+        94.937,
+        126.384
+      ],
+      "asset_scale_factor": 2,
+      "export": null
+    },
+    {
+      "id": "caption2",
+      "type": "text",
+      "z": 21,
+      "source_bbox": [
+        443.3,
+        657,
+        160,
+        18
+      ],
+      "normalized_bbox": [
+        263.034,
+        389.834,
+        94.937,
+        10.68
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "poster3",
+      "type": "bitmap",
+      "z": 22,
+      "source_bbox": [
+        634.7,
+        433.5,
+        160,
+        213
+      ],
+      "normalized_bbox": [
+        376.602,
+        257.219,
+        94.937,
+        126.384
+      ],
+      "asset_scale_factor": 2,
+      "export": null
+    },
+    {
+      "id": "caption3",
+      "type": "text",
+      "z": 23,
+      "source_bbox": [
+        634.7,
+        657,
+        160,
+        18
+      ],
+      "normalized_bbox": [
+        376.602,
+        389.834,
+        94.937,
+        10.68
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "poster4",
+      "type": "bitmap",
+      "z": 24,
+      "source_bbox": [
+        826.1,
+        433.5,
+        160,
+        213
+      ],
+      "normalized_bbox": [
+        490.17,
+        257.219,
+        94.937,
+        126.384
+      ],
+      "asset_scale_factor": 2,
+      "export": null
+    },
+    {
+      "id": "caption4",
+      "type": "text",
+      "z": 25,
+      "source_bbox": [
+        826.1,
+        657,
+        160,
+        18
+      ],
+      "normalized_bbox": [
+        490.17,
+        389.834,
+        94.937,
+        10.68
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    },
+    {
+      "id": "poster5",
+      "type": "bitmap",
+      "z": 26,
+      "source_bbox": [
+        1017.5,
+        433.5,
+        160,
+        213
+      ],
+      "normalized_bbox": [
+        603.738,
+        257.219,
+        94.937,
+        126.384
+      ],
+      "asset_scale_factor": 2,
+      "export": null
+    },
+    {
+      "id": "caption5",
+      "type": "text",
+      "z": 27,
+      "source_bbox": [
+        1017.5,
+        657,
+        160,
+        18
+      ],
+      "normalized_bbox": [
+        603.738,
+        389.834,
+        94.937,
+        10.68
+      ],
+      "asset_scale_factor": null,
+      "export": null
+    }
+  ]
+}
