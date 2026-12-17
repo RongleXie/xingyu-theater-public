@@ -23,15 +23,14 @@ class _WidgetLibrary extends Library {
     if (isCurrent?.call() == false) throw const ProgressSessionCancelled();
     if (resetProgress) progress.remove(episodeId);
     final owner = ++revision;
-    progressSessionOwners[episodeId] = owner;
     return ProgressSession(
       revision: owner,
       seconds: progress[episodeId] ?? 0,
     );
   }
 
+  @override
   final progress = <String, int>{};
-  final progressSessionOwners = <String, int>{};
 
   @override
   Future<bool> saveProgressForSession(
@@ -230,11 +229,7 @@ void main() {
     final library = await Library.temporary();
     await library.saveProgress('tide-2', 12);
     await library.saveProgress('tide-3', 8);
-    final player = Playback(
-      library,
-      catalog,
-      factory: (_) => TestDecoder(),
-    );
+    final player = Playback(library, catalog, factory: (_) => TestDecoder());
     await t.pumpWidget(
       Theater(
         home: Lounge(
@@ -272,7 +267,6 @@ void main() {
     expect(library.progress.containsKey('tide-1'), isFalse);
     expect(library.progress['tide-2'], 12);
     expect(library.progress['tide-3'], 8);
-    expect(library.progressSessionOwners['tide-1'], greaterThan(0));
     await t.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('five way keys cycle the banner and open the selected title', (

@@ -327,11 +327,7 @@ void main() {
       expect(library.progress.containsKey('tide-1'), isFalse);
       expect(library.progress['tide-2'], 8);
       expect(
-        await library.saveProgressForSession(
-          'tide-1',
-          12,
-          old.revision,
-        ),
+        await library.saveProgressForSession('tide-1', 12, old.revision),
         isFalse,
       );
 
@@ -339,7 +335,8 @@ void main() {
       addTearDown(reopened.dispose);
       await reopened.load();
       expect(reopened.progress, {'tide-2': 8});
-      final saved = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final saved =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       expect(saved['progressSessionOwners']['tide-1'], restarted.revision);
     });
 
