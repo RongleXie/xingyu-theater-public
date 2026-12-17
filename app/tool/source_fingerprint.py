@@ -21,6 +21,10 @@ def canonical_bytes(path):
     return data.replace(b'\r\n', b'\n')
 
 
+def text_digest(path):
+    return hashlib.sha256(canonical_bytes(path)).hexdigest()
+
+
 def source_tree_sha256(app_root):
     repository = Path(app_root).resolve().parent
     paths = subprocess.check_output(

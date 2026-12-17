@@ -249,7 +249,7 @@ void main() {
     final resume = find.byKey(resumeKey);
     final restart = find.byKey(restartKey);
     expect(resume, findsOneWidget);
-    expect(find.textContaining('0:08'), findsOneWidget);
+    expect(find.text('继续观看 0:08'), findsOneWidget);
     expect(restart, findsOneWidget);
 
     await t.tap(resume);

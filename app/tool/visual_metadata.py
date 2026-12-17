@@ -18,10 +18,6 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def text_digest(path):
-    return hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
-
-
 def collect():
     flutter_executable = shutil.which('flutter')
     if flutter_executable is None:
