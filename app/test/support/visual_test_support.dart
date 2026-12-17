@@ -125,11 +125,23 @@ class _PosterRequest implements HttpClientRequest {
   final Uint8List bytes;
 
   @override
+  HttpHeaders get headers => _PosterHeaders();
+
+  @override
   Future<HttpClientResponse> close() async => _PosterResponse(bytes);
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('Unexpected poster request operation');
+}
+
+class _PosterHeaders implements HttpHeaders {
+  @override
+  void add(String name, Object value, {bool preserveHeaderCase = false}) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('Unexpected poster header operation');
 }
 
 class _PosterResponse extends Stream<List<int>> implements HttpClientResponse {
