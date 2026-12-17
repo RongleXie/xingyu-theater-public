@@ -309,3 +309,25 @@ Added Hongguo captured fixtures and 21 visual golden states, fixed CI formatting
 ### Status
 
 [OK] **Completed**
+
+
+## Session 11: Review current Xingyu release
+<!-- trellis-session: v=2 fp=ee5a69e1ead6bd44 -->
+
+**Date**: 2026-12-17
+**Task**: Review current Xingyu release
+**Branch**: `main`
+
+### Summary
+
+Completed read-only review of private/public repository boundaries, CI runs, Hongguo tests and live evidence, all 21 visual baselines, and Android/Windows manifest correspondence. Recorded private billing block, deferred Android/Harmony device work, unclassified local Windows input result, and that published artifacts correspond to candidate commit 3994ac52 rather than current bookkeeping HEAD. Archived review report without application changes.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ca3fa65` | chore(task): archive 12-17-xingyu-full-review |
+
+### Status
+
+[OK] **Completed**
