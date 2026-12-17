@@ -374,6 +374,16 @@ void main() {
     },
   );
 
+  test('anti-bot challenge is classified as upstream unavailable', () async {
+    const challenge =
+        '<html><body></body><script>window.byted_acrawler.init();'
+        'window.__ac_signature="x";window.location.reload();</script></html>';
+    final source = HongguoSource(fetch: (_) async => challenge);
+    await expectLater(source.detail('123'), throwsA(isA<HongguoChallenge>()));
+    await expectLater(source.rank('hot-drama'), throwsA(isA<HongguoChallenge>()));
+    expect(hongguoUnavailable(const HongguoChallenge()), isTrue);
+  });
+
   test('never infer a media URL or accept a different identity', () async {
     final first = (await HongguoSource(
       fetch: (_) async => _html(_series()),
