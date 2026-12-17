@@ -84,6 +84,7 @@ extension _Screens on _LoungeState {
     builder: (context, box) {
       final s = (box.maxWidth / 1264).clamp(.7, 1.6);
       final next = resumeEpisode(d);
+      final resumeSeconds = library.progress[next.id] ?? 0;
       final returned = d.episodes.indexWhere((e) => e.id == lastPlayedId);
       final following = library.following.contains(d.id);
       final favorite = library.favorites.contains(d.id);
@@ -167,6 +168,25 @@ extension _Screens on _LoungeState {
                             spacing: 8,
                             runSpacing: 6,
                             children: [
+                              if (resumeSeconds > 0) ...[
+                                link(
+                                  '继续观看 ${_time(resumeSeconds)}',
+                                  () => watch(d, next),
+                                  icon: Icons.play_arrow_rounded,
+                                  key: const ValueKey('continueWatching'),
+                                  selected: true,
+                                ),
+                                link(
+                                  '从头播放',
+                                  () => watch(
+                                    d,
+                                    next,
+                                    startOver: true,
+                                  ),
+                                  icon: Icons.replay_rounded,
+                                  key: const ValueKey('restartEpisode'),
+                                ),
+                              ],
                               link(
                                 following ? '已追剧' : '加入追剧',
                                 () => persist(

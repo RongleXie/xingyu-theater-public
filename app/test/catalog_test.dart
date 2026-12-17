@@ -313,6 +313,35 @@ void main() {
       },
     );
 
+    test('starting an episode over resets only its owned checkpoint', () async {
+      await library.saveProgress('tide-1', 12);
+      await library.saveProgress('tide-2', 8);
+      final old = await library.beginProgressSession('tide-1');
+      final restarted = await library.beginProgressSession(
+        'tide-1',
+        resetProgress: true,
+      );
+
+      expect(restarted.revision, greaterThan(old.revision));
+      expect(restarted.seconds, 0);
+      expect(library.progress.containsKey('tide-1'), isFalse);
+      expect(library.progress['tide-2'], 8);
+      expect(
+        await library.saveProgressForSession(
+          'tide-1',
+          12,
+          old.revision,
+        ),
+        isFalse,
+      );
+
+      final reopened = Library(file);
+      addTearDown(reopened.dispose);
+      await reopened.load();
+      expect(reopened.progress, {'tide-2': 8});
+      expect(reopened.progressSessionOwners['tide-1'], restarted.revision);
+    });
+
     test('repairing an older episode preserves viewing order', () async {
       await library.saveProgress('tide-1', 5);
       await library.saveProgress('tide-2', 8);

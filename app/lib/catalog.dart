@@ -714,6 +714,7 @@ class Library extends ChangeNotifier {
   Future<ProgressSession> beginProgressSession(
     String episodeId, {
     bool Function()? isCurrent,
+    bool resetProgress = false,
   }) {
     final id = _id(episodeId);
     return _enqueue(
@@ -727,7 +728,9 @@ class Library extends ChangeNotifier {
         }
         latest.progressSessionSequence++;
         latest.progressSessionOwners[id] = latest.progressSessionSequence;
-        if (latest.progress.containsKey(id)) {
+        if (resetProgress) {
+          latest.progress.remove(id);
+        } else if (latest.progress.containsKey(id)) {
           final seconds = latest.progress.remove(id)!;
           latest.progress[id] = seconds;
         }

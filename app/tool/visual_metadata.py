@@ -8,6 +8,7 @@ import platform
 import shutil
 import subprocess
 import sys
+from source_fingerprint import source_tree_sha256, text_digest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def text_digest(path):
+    return hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
 
 
 def collect():
@@ -56,7 +61,8 @@ def collect():
         'devicePixelRatio': 1,
         'textScaleFactor': 1,
         'fontSha256': {name: digest(path) for name, path in fonts.items()},
-        'pubspecLockSha256': digest(ROOT / 'pubspec.lock'),
+        'pubspecLockSha256': text_digest(ROOT / 'pubspec.lock'),
+        'sourceTreeSha256': source_tree_sha256(ROOT),
         'baselineSha256': {
             path.relative_to(ROOT).as_posix(): digest(path)
             for path in sorted((ROOT / 'test/goldens').rglob('*.png'))

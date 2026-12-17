@@ -301,7 +301,12 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   Timer? tick;
   List<InternetAddress>? interfaces;
   String? pairingError;
-  Future<void> watch(Drama d, Episode e, {bool isPreview = false}) async {
+  Future<void> watch(
+    Drama d,
+    Episode e, {
+    bool isPreview = false,
+    bool startOver = false,
+  }) async {
     if (_exitRequest != null) return;
     if (!watching) detailFocus = FocusManager.instance.primaryFocus;
     setState(() {
@@ -313,7 +318,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       showRemote = false;
     });
     revealControls();
-    await player.select(e);
+    await player.select(e, startOver: startOver);
     if (mounted && watching) revealControls();
   }
 

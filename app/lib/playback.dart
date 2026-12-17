@@ -453,13 +453,30 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  Future<ProgressSession?> _beginProgress(String id, int token) async {
+  Future<ProgressSession?> _beginProgress(
+    String id,
+    int token, {
+    bool startOver = false,
+  }) async {
     bool isCurrent() => _current(token);
+    void retireUnsavedSession() {
+      if (!startOver) return;
+      // A restart creates a new owner and atomically removes the old
+      // checkpoint. Never retry a queued value from the retired owner.
+      _unsaved.remove(id);
+      if (_unsaved.isEmpty) _saveError = null;
+    }
     if (_temporaryNotices.containsKey(id)) {
-      return _temporary!.beginProgressSession(id, isCurrent: isCurrent);
+      final session = await _temporary!.beginProgressSession(
+        id,
+        isCurrent: isCurrent,
+        resetProgress: startOver,
+      );
+      retireUnsavedSession();
+      return session;
     }
     final previous = _unsaved[id];
-    if (previous != null) {
+    if (previous != null && !startOver) {
       await _writeProgress(
         id,
         previous.seconds,
@@ -471,20 +488,26 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final pending = _unsaved[id];
     String reason;
     int? seconds;
-    if (pending != null) {
+    if (pending != null && !startOver) {
       // Reopening must not replace an outstanding disk retry with a new owner.
       reason = '上次进度尚未保存';
       seconds = pending.seconds;
     } else {
       try {
-        return await _library.beginProgressSession(id, isCurrent: isCurrent);
+        final session = await _library.beginProgressSession(
+          id,
+          isCurrent: isCurrent,
+          resetProgress: startOver,
+        );
+        retireUnsavedSession();
+        return session;
       } on FileSystemException catch (error) {
         if (!_current(token)) return null;
         reason = libraryFailureMessage(error);
         // If only the lock or write failed, another window may have committed
         // a fresher checkpoint than the one visible at startup.
         final snapshot = await Library.temporary(source: _library);
-        seconds = snapshot.progress[id] ?? _library.progress[id];
+        seconds = startOver ? 0 : snapshot.progress[id] ?? _library.progress[id];
         snapshot.dispose();
       }
     }
@@ -496,12 +519,18 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     }
     _temporary = memory;
     _temporaryNotices[id] = '$reason。该集进度仅在本窗口有效';
-    if (seconds != null) await memory.saveProgress(id, seconds);
+    if (!startOver && seconds != null) await memory.saveProgress(id, seconds);
     if (!_current(token)) return null;
-    return memory.beginProgressSession(id, isCurrent: isCurrent);
+    final session = await memory.beginProgressSession(
+      id,
+      isCurrent: isCurrent,
+      resetProgress: startOver,
+    );
+    retireUnsavedSession();
+    return session;
   }
 
-  Future<void> select(Episode e) async {
+  Future<void> select(Episode e, {bool startOver = false}) async {
     if (_disposed) return;
     final token = ++_generation;
     final saved = _save();
@@ -573,7 +602,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         _fail(token);
         return;
       }
-      final resumeHint = _temporaryNotices.containsKey(e.id)
+      final resumeHint = startOver
+          ? 0
+          : _temporaryNotices.containsKey(e.id)
           ? _temporary!.progress[e.id] ?? 0
           : _library.progress[e.id] ?? 0;
       if (resumeHint > 0 && resumeHint < duration) {
@@ -590,7 +621,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       }
       late ProgressSession session;
       try {
-        final started = await _beginProgress(e.id, token);
+        final started = await _beginProgress(e.id, token, startOver: startOver);
         if (started == null) return;
         session = started;
       } on ProgressSessionCancelled {

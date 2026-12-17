@@ -125,9 +125,11 @@ class _MemoryLibrary extends Library {
   Future<ProgressSession> beginProgressSession(
     String id, {
     bool Function()? isCurrent,
+    bool resetProgress = false,
   }) async {
     if (starting != null) await starting!.future;
     if (isCurrent?.call() == false) throw const ProgressSessionCancelled();
+    if (resetProgress) positions.remove(id);
     return ProgressSession(revision: ++revision, seconds: positions[id] ?? 0);
   }
 
@@ -733,6 +735,24 @@ void main() {
       expect(p.saveError, contains('接管'));
     },
   );
+  test('from-start selection retires an unsaved checkpoint', () async {
+    final l = _MemoryLibrary()..fail = true;
+    addTearDown(l.dispose);
+    final p = Playback(l, catalog, factory: (_) => _Player());
+    addTearDown(p.dispose);
+    final episode = episodes.first;
+    await p.select(episode);
+    await p.seek(9);
+    await p.close();
+    expect(p.canRetrySave, isTrue);
+
+    l.fail = false;
+    await p.select(episode, startOver: true);
+    expect(p.position, 0);
+    expect(p.canRetrySave, isFalse);
+    expect(l.positions[episode.id], isNull);
+    await p.close();
+  });
   for (final suffix in ['lock', 'tmp']) {
     test(
       'blocked .$suffix allows isolated resume after storage recovers',

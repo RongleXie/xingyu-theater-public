@@ -23,7 +23,7 @@ class TestDecoder extends ValueNotifier<VideoPlayerValue>
 
   @override
   Future<void> seekTo(Duration position) async {
-    value = value.copyWith(position: position);
+    value = value.copyWith(position: position, isCompleted: false);
   }
 
   @override
