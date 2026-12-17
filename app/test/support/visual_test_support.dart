@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
@@ -65,7 +64,11 @@ Future<void> expectDecodedVisualImages(
         if (bytes.getUint8(i + 3) > 0) opaqueSamples++;
       }
       expect(opaqueSamples, greaterThan(0));
-      expect(colors.length, greaterThan(16), reason: 'Poster must not be blank.');
+      expect(
+        colors.length,
+        greaterThan(16),
+        reason: 'Poster must not be blank.',
+      );
     }
   });
 }
@@ -138,6 +141,12 @@ class _PosterRequest implements HttpClientRequest {
 class _PosterHeaders implements HttpHeaders {
   @override
   void add(String name, Object value, {bool preserveHeaderCase = false}) {}
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
