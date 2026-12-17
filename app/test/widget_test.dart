@@ -23,10 +23,7 @@ class _WidgetLibrary extends Library {
     if (isCurrent?.call() == false) throw const ProgressSessionCancelled();
     if (resetProgress) progress.remove(episodeId);
     final owner = ++revision;
-    return ProgressSession(
-      revision: owner,
-      seconds: progress[episodeId] ?? 0,
-    );
+    return ProgressSession(revision: owner, seconds: progress[episodeId] ?? 0);
   }
 
   @override
