@@ -29,9 +29,9 @@ class ReleaseManifestTests(unittest.TestCase):
 
             png = Path(folder) / 'image.png'
             png_crlf = Path(folder) / 'copy.png'
-            png.write_bytes(b'\x89PNG\r\n\x1a\n')
-            png_crlf.write_bytes(b'\x89PNG\r\n\x1a\n')
-            self.assertEqual(canonical_bytes(png), canonical_bytes(png_crlf))
+            png.write_bytes(b'\x89PNG\x00\r\n\x1a\n')
+            png_crlf.write_bytes(b'\x89PNG\x00\n\x1a\n')
+            self.assertNotEqual(canonical_bytes(png), canonical_bytes(png_crlf))
             png_changed = Path(folder) / 'changed.png'
             png_changed.write_bytes(b'\x89PNG\n\x1a\n')
             self.assertNotEqual(canonical_bytes(png), canonical_bytes(png_changed))

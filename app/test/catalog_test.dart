@@ -339,7 +339,8 @@ void main() {
       addTearDown(reopened.dispose);
       await reopened.load();
       expect(reopened.progress, {'tide-2': 8});
-      expect(reopened.progressSessionOwners['tide-1'], restarted.revision);
+      final saved = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(saved['progressSessionOwners']['tide-1'], restarted.revision);
     });
 
     test('repairing an older episode preserves viewing order', () async {
