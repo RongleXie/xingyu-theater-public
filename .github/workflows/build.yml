@@ -72,13 +72,23 @@ jobs:
         id: golden_generate
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' && inputs.update_goldens"
         run: flutter test --no-pub --update-goldens test/visual_golden_test.dart --reporter expanded
+      - name: Detect committed visual baselines
+        id: golden_baselines
+        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
+        shell: bash
+        run: |
+          if compgen -G 'test/goldens/*.png' > /dev/null; then
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'present=false' >> "$GITHUB_OUTPUT"
+          fi
       - name: Run offline tests
         id: offline
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
         run: flutter test --no-pub --reporter expanded
       - name: Compare visual baselines again
         id: golden_repeat
-        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
+        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' && (steps.golden_baselines.outputs.present == 'true' || inputs.update_goldens)"
         run: flutter test --no-pub test/visual_golden_test.dart --reporter expanded
       - name: Record visual test environment
         id: visual_metadata

@@ -7,12 +7,12 @@
 ## 当前基线
 
 - 2026-12-17 核查时，私有本地 main、origin/main 和 GitHub main 均为 `d277138`。应用生产代码没有未提交修改，工作区仍有本轮测试、工作流资料和分析文件。
-- 公开镜像 main 为 `64e2096`。最近非 live workflow `49980850463` 成功，通过格式、分析、离线测试、遥控搜索、Android 双 ABI 构建、Windows 发布包和 Windows 播放器检查。红果联网、Blender 联网和原生 HTTPS 检查在该运行中均被跳过。随后 live workflow `49988446205` 的第二次尝试成功，结果已在本任务研究记录中固定。
+- 公开镜像已有非 live workflow `49980850463` 和 live workflow `49988446205` 成功记录，新增代码的 R3 生成模式 workflow `50023528514` 在 Windows 和 Ubuntu 均成功，覆盖红果、Blender、原生 HTTPS 续播、格式、分析、全离线测试、Android 双 ABI 构建、golden 生成与两次像素比较。该 run 对应公开提交 `2b2394d`。
 - 核对两仓 Git blob 后，私有 `app/` 与 `.github/workflows/` 共 112 个文件，公开对应范围共 111 个文件，唯一差异是公开快照排除本地截图工具 `app/tool/render_local_test.dart`。
 - 私有最新 workflow `49980690624` 使用 `6a333df`，Linux 和 Windows job 均无 steps。两条 check annotation 均提示近期账户付款失败或支出上限需要提高。当前 HEAD 没有独立的私有完整 CI 成功记录，不能将该失败归为应用测试失败。
 - 红果榜单和搜索已有接入。早先详情研究记录为反爬挑战页，`f2fd0e3` 已增加挑战分类。2026-12-17 14 时的只读复查使用现有应用请求头，两部剧恢复结构化详情与同剧首集媒体，HTTP Range、4096 字节和 MP4 文件头均通过。结果及最小字段 fixture 已写入 `research/`，该 Python 探测不替代应用 Dart 解析与原生播放验收。
 - Android、鸿蒙没有实机验收记录。
-- I2 有布局和状态测试。本轮新增固定 renderer 的 pixel golden 测试入口，候选 PNG 仍待公开 CI 生成和审阅。
+- I2 有布局和状态测试。本轮固定 renderer 的视觉 golden 已生成并审阅，21 张 PNG 分别覆盖 7 种状态与 3 种尺寸。
 
 ## 阶段验收状态
 
@@ -20,9 +20,9 @@
 - R0 部分完成。并发取消旧运行已生效，公开产物 `android-internal` 和 `windows-x64` 均存在且未过期，私有 CI 仍受账户账务或支出限制阻断。
 - R1 部分完成。已实现反爬挑战分类，本轮两个公开样本的详情、首集身份和 HTTP Range 探测成功。公开 live workflow `49988446205` 的第二次尝试已成功，覆盖红果榜单、首集媒体、原生试看和续播，源站历史间歇挑战仍保留离线回归。
 - R2 尚未完成验收。已有公开 CI 构建产物，Android 实机、鸿蒙浏览器遥控和当前候选的完整发布证据仍缺失。
-- R3 已加入固定 renderer、字体、尺寸和数据的 golden 测试及公开 CI 生成流程。基准 PNG 尚未从公开 CI 生成并人工审阅，因此当前只能声明回归框架已建立，不能声明基准已交付或已证明原版像素还原。
+- R3 已生成并人工审阅 21 张固定 renderer golden。两个独立 CI 生成 run 的每张图片 SHA-256 完全相同，首轮 run 的离线测试和 golden 重复比较均通过。图片已复制到私有与公开工作树，正在随提交运行默认比较验证。它们建立当前版本回归基准，不证明与已失效原版截图逐像素一致。
 - 用户早先提供的原版截图临时路径当前已失效。历史几何对照记录仍存在，建立当前版本 golden 可以验证后续视觉回归，原版像素还原度需要有效参考图才能重新评估。
-- 本轮重新运行 `git diff --check`、Python 元数据语法检查和 `node app/tool/check_remote_search.mjs` 均通过。本机没有 Flutter/Dart，golden、Dart format、analyze 和完整测试仍需公开 CI 验证。以上记录属于实施证据更新。
+- 本轮 `git diff --check`、Python 元数据语法检查和 `node app/tool/check_remote_search.mjs` 通过。公开 workflow `50023528514` 的格式、analyze、完整离线测试、golden 生成、重复 golden 比较、Android 和 Windows/live 检查均通过。本机没有 Flutter/Dart，不运行本地 SDK 检查。
 
 ## 迭代批次
 
