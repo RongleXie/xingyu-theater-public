@@ -6,6 +6,8 @@ from pathlib import Path
 import sys
 from zipfile import ZipFile
 
+from source_fingerprint import source_tree_sha256
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,6 +18,12 @@ def digest(path):
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             result.update(block)
     return result.hexdigest()
+
+
+def text_digest(path):
+    """Hash text with LF endings so Windows and Linux lockfiles agree."""
+    normalized = path.read_bytes().replace(b'\r\n', b'\n')
+    return hashlib.sha256(normalized).hexdigest()
 
 
 def check_assets(read):
@@ -44,7 +52,8 @@ def generate(platform):
         'platform': platform,
         'commit': os.environ.get('GITHUB_SHA'),
         'run': os.environ.get('GITHUB_RUN_ID'),
-        'pubspecLockSha256': digest(ROOT / 'pubspec.lock'),
+        'pubspecLockSha256': text_digest(ROOT / 'pubspec.lock'),
+        'sourceTreeSha256': source_tree_sha256(ROOT),
         'sha256': {p.relative_to(folder).as_posix(): digest(p) for p in files},
     }
     report = json.dumps(manifest, indent=2)

@@ -68,6 +68,9 @@ jobs:
         id: analyze
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
         run: flutter analyze --no-pub
+      - name: Check public snapshot boundaries
+        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' && github.event.repository.private == false"
+        run: python3 tool/check_public_snapshot.py --public-root ..
       - name: Generate requested visual baselines
         id: golden_generate
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' && inputs.update_goldens"
@@ -213,3 +216,26 @@ jobs:
           $result = $LASTEXITCODE
           if (Test-Path $env:XINGYU_PLAYER_LOG) { Get-Content $env:XINGYU_PLAYER_LOG }
           exit $result
+  verify-release-pair:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-internal
+          path: ${{ runner.temp }}/android
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: ${{ runner.temp }}/windows
+      - name: Verify release identity and complete artifact hashes
+        run: >-
+          python app/tool/verify_release_pair.py
+          --android "${{ runner.temp }}/android"
+          --windows "${{ runner.temp }}/windows"
+          --commit "${{ github.sha }}"
+          --run "${{ github.run_id }}"
