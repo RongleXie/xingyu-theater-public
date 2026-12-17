@@ -380,7 +380,10 @@ void main() {
         'window.__ac_signature="x";window.location.reload();</script></html>';
     final source = HongguoSource(fetch: (_) async => challenge);
     await expectLater(source.detail('123'), throwsA(isA<HongguoChallenge>()));
-    await expectLater(source.rank('hot-drama'), throwsA(isA<HongguoChallenge>()));
+    await expectLater(
+      source.rank('hot-drama'),
+      throwsA(isA<HongguoChallenge>()),
+    );
     expect(hongguoUnavailable(const HongguoChallenge()), isTrue);
   });
 
