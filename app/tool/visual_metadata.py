@@ -62,6 +62,8 @@ def collect():
             for path in sorted((ROOT / 'test/goldens').rglob('*.png'))
         },
         'checks': {
+            'formatting': os.environ.get('FORMATTING_OUTCOME'),
+            'analyze': os.environ.get('ANALYZE_OUTCOME'),
             'generation': os.environ.get('GOLDEN_GENERATION_OUTCOME'),
             'offline': os.environ.get('OFFLINE_TEST_OUTCOME'),
             'repeat': os.environ.get('GOLDEN_REPEAT_OUTCOME'),
