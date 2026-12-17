@@ -6,6 +6,10 @@ on:
         description: Test Blender and Hongguo catalogs and native HTTPS playback on Windows
         type: boolean
         default: false
+      update_goldens:
+        description: Generate candidate visual baselines for review on Linux
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['app/**', '.github/workflows/build.yml']
@@ -63,9 +67,45 @@ jobs:
       - name: Analyze Flutter sources
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
         run: flutter analyze --no-pub
+      - name: Generate requested visual baselines
+        id: golden_generate
+        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' && inputs.update_goldens"
+        run: flutter test --no-pub --update-goldens test/visual_golden_test.dart --reporter expanded
       - name: Run offline tests
+        id: offline
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
         run: flutter test --no-pub --reporter expanded
+      - name: Compare visual baselines again
+        id: golden_repeat
+        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
+        run: flutter test --no-pub test/visual_golden_test.dart --reporter expanded
+      - name: Record visual test environment
+        id: visual_metadata
+        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
+        env:
+          UPDATE_GOLDENS: ${{ inputs.update_goldens }}
+          GOLDEN_GENERATION_OUTCOME: ${{ steps.golden_generate.outcome }}
+          OFFLINE_TEST_OUTCOME: ${{ steps.offline.outcome }}
+          GOLDEN_REPEAT_OUTCOME: ${{ steps.golden_repeat.outcome }}
+        run: python3 tool/visual_metadata.py
+      - name: Upload candidate visual baselines
+        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' && inputs.update_goldens"
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-baselines
+          path: |
+            app/test/goldens/**/*.png
+            app/build/visual/metadata.json
+          if-no-files-found: error
+      - name: Upload visual verification evidence
+        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-evidence
+          path: |
+            app/build/visual/metadata.json
+            app/test/**/failures/**
+          if-no-files-found: error
       - name: Check phone remote search
         if: "!cancelled() && runner.os == 'Linux'"
         run: node tool/check_remote_search.mjs
