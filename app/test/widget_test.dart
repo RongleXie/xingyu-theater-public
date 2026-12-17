@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:xingyu/main.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/playback.dart';
+import 'support/test_decoder.dart';
 
 // Real file I/O is covered in playback_test outside the widget fake clock.
 class _WidgetLibrary extends Library {
@@ -17,9 +18,28 @@ class _WidgetLibrary extends Library {
   Future<ProgressSession> beginProgressSession(
     String episodeId, {
     bool Function()? isCurrent,
+    bool resetProgress = false,
   }) async {
     if (isCurrent?.call() == false) throw const ProgressSessionCancelled();
-    return ProgressSession(revision: ++revision, seconds: 0);
+    if (resetProgress) progress.remove(episodeId);
+    return ProgressSession(
+      revision: ++revision,
+      seconds: progress[episodeId] ?? 0,
+    );
+  }
+
+  final progress = <String, int>{};
+
+  @override
+  Future<bool> saveProgressForSession(
+    String episodeId,
+    int seconds,
+    int owner, {
+    bool preserveOrder = false,
+  }) async {
+    if (owner != revision) return false;
+    progress[episodeId] = seconds;
+    return true;
   }
 }
 
@@ -199,6 +219,54 @@ void main() {
     await t.pump();
     expect(find.textContaining('个人片库内容已损坏'), findsOneWidget);
     expect(find.textContaining('当前操作未保存'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('resume and restart actions use the same stable episode', (
+    t,
+  ) async {
+    final library = await Library.temporary();
+    await library.saveProgress('tide-2', 12);
+    await library.saveProgress('tide-3', 8);
+    final player = Playback(
+      library,
+      catalog,
+      factory: (_) => TestDecoder(),
+    );
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(
+          catalog: catalog,
+          library: library,
+          html: '',
+          player: player,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('tide')));
+    await t.pumpAndSettle();
+
+    final resume = find.byKey(const ValueKey('continueWatching'));
+    final restart = find.byKey(const ValueKey('restartEpisode'));
+    expect(resume, findsOneWidget);
+    expect(find.textContaining('0:08'), findsOneWidget);
+    expect(restart, findsOneWidget);
+
+    await t.tap(resume);
+    await t.pumpAndSettle();
+    expect(player.episode?.id, 'tide-3');
+    expect(player.position, 8);
+
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    expect(find.byKey(restart), findsOneWidget);
+    await t.tap(restart);
+    await t.pumpAndSettle();
+    expect(player.episode?.id, 'tide-3');
+    expect(player.position, 0);
+    expect(library.progress.containsKey('tide-3'), isFalse);
+    expect(library.progress['tide-2'], 12);
+    expect(library.progressSessionOwners['tide-3'], greaterThan(0));
     await t.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('five way keys cycle the banner and open the selected title', (
