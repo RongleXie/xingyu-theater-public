@@ -119,11 +119,20 @@ class HongguoHttpError implements Exception {
   String toString() => '红果页面不可用（HTTP $status）';
 }
 
+/// The public page returned an anti-bot challenge instead of content.
+class HongguoChallenge implements Exception {
+  const HongguoChallenge();
+
+  @override
+  String toString() => '红果页面需要浏览器验证，暂时无法读取';
+}
+
 /// Only absence and known upstream failures allow another live candidate.
 /// Malformed pages, wrong identities and unexpected errors must stay visible.
 bool hongguoUnavailable(Object error) => switch (error) {
   HongguoNoEpisodes() ||
   HongguoNoPreview() ||
+  HongguoChallenge() ||
   HongguoStructureError(unavailable: true) ||
   TimeoutException() ||
   SocketException() => true,
@@ -208,7 +217,13 @@ class HongguoSource {
         }
         bytes.add(chunk);
       }
-      return utf8.decode(bytes.takeBytes());
+      final html = utf8.decode(bytes.takeBytes());
+      if (html.contains('byted_acrawler') &&
+          html.contains('__ac_signature') &&
+          html.contains('location.reload')) {
+        throw const HongguoChallenge();
+      }
+      return html;
     }
 
     try {
@@ -251,11 +266,20 @@ class HongguoSource {
     }
   }
 
+  static String _checked(String html) {
+    if (html.contains('byted_acrawler') &&
+        html.contains('__ac_signature') &&
+        html.contains('location.reload')) {
+      throw const HongguoChallenge();
+    }
+    return html;
+  }
+
   Future<List<HongguoCard>> rank(String slug) async {
     if (!hongguoRanks.containsKey(slug)) throw const FormatException('无效的红果榜单');
     final address = '$_origin/rank/$slug';
     var sawForeignList = false;
-    for (final node in _nodes(await _fetch(Uri.parse(address)))) {
+    for (final node in _nodes(_checked(await _fetch(Uri.parse(address))))) {
       if (node['@type'] != 'ItemList') continue;
       final entries = node['itemListElement'];
       if (node['url'] != address) {
@@ -299,7 +323,7 @@ class HongguoSource {
     final address = hongguoDetailUri(seriesId);
     HongguoNoEpisodes? empty;
     var sawForeignSeries = false;
-    for (final node in _nodes(await _fetch(address))) {
+    for (final node in _nodes(_checked(await _fetch(address)))) {
       if (!const {'TVSeries', 'TVSeason'}.contains(node['@type'])) {
         continue;
       }
@@ -407,7 +431,9 @@ class HongguoSource {
     }
     var missing = false;
     var sawVideo = false;
-    for (final node in _nodes(await _fetch(episode.sourceUrl!))) {
+    for (final node in _nodes(
+      _checked(await _fetch(episode.sourceUrl!)),
+    )) {
       if (node['@type'] != 'VideoObject') continue;
       sawVideo = true;
       if (node case {
