@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "检查后端和源数据边界"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "检查前端、设备和视觉边界"}

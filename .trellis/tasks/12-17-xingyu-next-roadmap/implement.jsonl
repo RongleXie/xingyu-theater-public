@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "红果兼容、CI、片库和发布边界"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "视觉 golden、设备和播放器验收"}
