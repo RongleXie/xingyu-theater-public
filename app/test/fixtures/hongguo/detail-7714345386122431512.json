@@ -1,0 +1,26 @@
+{
+  "@type": "TVSeries",
+  "url": "https://hongguoduanju.com/detail?series_id=7714345386122431512",
+  "name": "与君朝朝赴明月",
+  "numberOfEpisodes": 79,
+  "episode": [
+    {
+      "@type": "TVEpisode",
+      "episodeNumber": 1,
+      "name": "与君朝朝赴明月 第1集",
+      "url": "https://hongguoduanju.com/player/7714345386122431512"
+    },
+    {
+      "@type": "TVEpisode",
+      "episodeNumber": 2,
+      "name": "与君朝朝赴明月 第2集",
+      "url": "https://hongguoduanju.com/player/7714345386122431512/v1_96uiIFz6Uz4Xhz2WpMC9fjzKOEg"
+    },
+    {
+      "@type": "TVEpisode",
+      "episodeNumber": 3,
+      "name": "与君朝朝赴明月 第3集",
+      "url": "https://hongguoduanju.com/player/7714345386122431512/v1_62lwJzO4HsK32IOhwzS2pcpsK0g"
+    }
+  ]
+}
