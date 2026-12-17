@@ -431,9 +431,7 @@ class HongguoSource {
     }
     var missing = false;
     var sawVideo = false;
-    for (final node in _nodes(
-      _checked(await _fetch(episode.sourceUrl!)),
-    )) {
+    for (final node in _nodes(_checked(await _fetch(episode.sourceUrl!)))) {
       if (node['@type'] != 'VideoObject') continue;
       sawVideo = true;
       if (node case {
