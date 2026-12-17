@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "核对 Flutter UI、golden、构建和设备验收契约"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "核对远控、片库、红果和发布产物边界"}
