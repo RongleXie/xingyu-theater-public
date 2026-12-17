@@ -65,7 +65,11 @@ Future<void> expectDecodedVisualImages(
         if (bytes.getUint8(i + 3) > 0) opaqueSamples++;
       }
       expect(opaqueSamples, greaterThan(0));
-      expect(colors.length, greaterThan(16), reason: 'Poster must not be blank.');
+      expect(
+        colors.length,
+        greaterThan(16),
+        reason: 'Poster must not be blank.',
+      );
     }
   });
 }

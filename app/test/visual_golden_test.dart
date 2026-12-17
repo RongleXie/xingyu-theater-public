@@ -27,7 +27,9 @@ enum _Screen {
 
   bool get online => this != localHome && this != localDetails;
   bool get detail =>
-      this == localDetails || this == hongguoDetails || this == hongguoNoPreview;
+      this == localDetails ||
+      this == hongguoDetails ||
+      this == hongguoNoPreview;
 }
 
 Uri _poster(int index) =>
@@ -122,7 +124,8 @@ void main() {
 
   for (final size in _sizes) {
     for (final screen in _Screen.values) {
-      final name = '${screen.name}_${size.width.toInt()}x${size.height.toInt()}';
+      final name =
+          '${screen.name}_${size.width.toInt()}x${size.height.toInt()}';
       testWidgets('visual $name', (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
@@ -133,9 +136,8 @@ void main() {
         final oldClient = debugNetworkImageHttpClientProvider;
         final posters = VisualPosterClient({
           for (var i = 0; i < 6; i++)
-            _poster(i): File(
-              'assets/posters/${catalog.items[i].id}.jpg',
-            ).readAsBytesSync(),
+            _poster(i): File('assets/posters/${catalog.items[i].id}.jpg')
+                .readAsBytesSync(),
         });
         debugNetworkImageHttpClientProvider = () => posters;
         final source = _VisualSource(catalog, screen);
@@ -230,10 +232,7 @@ void main() {
             } else {
               expect(state.lookupError, isA<HongguoNoPreview>());
               expect(_key('hgPreview'), findsNothing);
-              expect(
-                find.text('暂无首集试看，请前往红果官网详情。'),
-                findsOneWidget,
-              );
+              expect(find.text('暂无首集试看，请前往红果官网详情。'), findsOneWidget);
               await _focus(tester, _key('hgOfficial'));
             }
           }
