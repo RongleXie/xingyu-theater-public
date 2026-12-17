@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
@@ -142,9 +141,6 @@ class _PosterRequest implements HttpClientRequest {
 class _PosterHeaders implements HttpHeaders {
   @override
   void add(String name, Object value, {bool preserveHeaderCase = false}) {}
-
-  @override
-  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
 
   @override
   void set(String name, Object value, {bool preserveHeaderCase = false}) {}
