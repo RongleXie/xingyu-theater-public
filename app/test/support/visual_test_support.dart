@@ -140,6 +140,12 @@ class _PosterHeaders implements HttpHeaders {
   void add(String name, Object value, {bool preserveHeaderCase = false}) {}
 
   @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('Unexpected poster header operation');
 }
