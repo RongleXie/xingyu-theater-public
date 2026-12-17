@@ -1,2 +1,4 @@
 {"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "红果兼容、CI、片库和发布边界"}
 {"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "视觉 golden、设备和播放器验收"}
+{"file": ".trellis/tasks/12-17-xingyu-next-roadmap/research/hongguo-public-probe.json", "reason": "2026-12-17 官网详情与首集媒体的身份及 Range 复查证据，相邻 JSON 为最小字段 fixture"}
+{"file": ".trellis/spec/guides/index.md", "reason": "跨层实现与变更范围核对"}

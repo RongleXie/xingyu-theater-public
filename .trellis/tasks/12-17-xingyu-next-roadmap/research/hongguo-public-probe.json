@@ -1,0 +1,75 @@
+{
+  "checked_at_utc": "2026-12-17T06:03:57.459253+00:00",
+  "transport": "plain HTTPS without cookies, signatures or JavaScript execution",
+  "metadata_headers": {
+    "Accept": "text/html",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36",
+    "Accept-Language": "zh-CN,zh;q=0.9"
+  },
+  "results": [
+    {
+      "series_id": "7717682679008742424",
+      "title": "公路求生榜一第四季",
+      "detail": {
+        "url": "https://hongguoduanju.com/detail?series_id=7717682679008742424",
+        "status": 200,
+        "bytes": 249531,
+        "body_sha256": "a926f41bf9b1b095e01256f20c4d76576c412e5357852c31b319d16465b25874",
+        "structured_nodes": 5,
+        "challenge": false
+      },
+      "listed_episode_count": 5,
+      "detail_type": "TVSeason",
+      "first_episode_id": "hg-7717682679008742424-1",
+      "player": {
+        "url": "https://hongguoduanju.com/player/7717682679008742424",
+        "status": 200,
+        "bytes": 143560,
+        "body_sha256": "5fb62f395aa2fe908c560e336eb3f765d6344298f515d3a45fc25bb814137948",
+        "structured_nodes": 7,
+        "challenge": false
+      },
+      "range": {
+        "status": 206,
+        "content_range": "bytes 0-4095/1189385",
+        "content_type": "video/mp4",
+        "bytes": 4096,
+        "mp4_header": "ftyp",
+        "sample_sha256": "6d716843b63122116461e623263b537990b57e976d0dc01c01292c5abbde40fd"
+      },
+      "result": "passed"
+    },
+    {
+      "series_id": "7714345386122431512",
+      "title": "与君朝朝赴明月",
+      "detail": {
+        "url": "https://hongguoduanju.com/detail?series_id=7714345386122431512",
+        "status": 200,
+        "bytes": 261735,
+        "body_sha256": "9045a6c95a2f468fc81276b82d54e0c1de0c58bba47f1231a3b18d8c93e7df06",
+        "structured_nodes": 4,
+        "challenge": false
+      },
+      "listed_episode_count": 3,
+      "detail_type": "TVSeries",
+      "first_episode_id": "hg-7714345386122431512-1",
+      "player": {
+        "url": "https://hongguoduanju.com/player/7714345386122431512",
+        "status": 200,
+        "bytes": 157977,
+        "body_sha256": "9506a084d1e513048473e3f4cbe7fee0ace23e2049940b854d08afb4b642352e",
+        "structured_nodes": 6,
+        "challenge": false
+      },
+      "range": {
+        "status": 206,
+        "content_range": "bytes 0-4095/817120",
+        "content_type": "video/mp4",
+        "bytes": 4096,
+        "mp4_header": "ftyp",
+        "sample_sha256": "47cb539de84474c39f3ad7d6897333734d3b1bc703f6c429723d5a623f9f10f2"
+      },
+      "result": "passed"
+    }
+  ]
+}
