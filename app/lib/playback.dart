@@ -466,6 +466,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       _unsaved.remove(id);
       if (_unsaved.isEmpty) _saveError = null;
     }
+
     if (_temporaryNotices.containsKey(id)) {
       final session = await _temporary!.beginProgressSession(
         id,
@@ -507,7 +508,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         // If only the lock or write failed, another window may have committed
         // a fresher checkpoint than the one visible at startup.
         final snapshot = await Library.temporary(source: _library);
-        seconds = startOver ? 0 : snapshot.progress[id] ?? _library.progress[id];
+        seconds = startOver
+            ? 0
+            : snapshot.progress[id] ?? _library.progress[id];
         snapshot.dispose();
       }
     }

@@ -180,7 +180,7 @@ extension _Screens on _LoungeState {
                                   '从头播放',
                                   () => watch(
                                     d,
-                                    next,
+                                    d.episodes.first,
                                     startOver: true,
                                   ),
                                   icon: Icons.replay_rounded,
