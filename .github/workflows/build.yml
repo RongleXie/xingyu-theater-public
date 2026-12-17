@@ -11,6 +11,9 @@ on:
     paths: ['app/**', '.github/workflows/build.yml']
 permissions:
   contents: read
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     strategy:
