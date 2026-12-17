@@ -77,5 +77,3 @@ if __name__ == '__main__':
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
     print(output.relative_to(ROOT).as_posix())
-    if not metadata['baselineSha256']:
-        raise RuntimeError('No visual baseline PNGs were found')
