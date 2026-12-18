@@ -281,8 +281,7 @@ class RemoteServer {
       }
     } else if (action == 'speed') {
       final speed = double.tryParse(episode as String? ?? '');
-      if (speed == null ||
-          !const {0.75, 1.0, 1.25, 1.5, 2.0}.contains(speed)) {
+      if (speed == null || !Playback.speeds.contains(speed)) {
         throw const _Problem(400, '倍速无效');
       }
     } else if (state['episode'] == null) {
