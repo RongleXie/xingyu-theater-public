@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "播放、golden、CI 和设备验收契约"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "片库、远控、红果和发布边界契约"}

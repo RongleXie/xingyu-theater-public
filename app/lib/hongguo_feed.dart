@@ -29,6 +29,7 @@ class HongguoFeed extends ChangeNotifier {
   bool _localOnly;
 
   bool get localOnly => _localOnly;
+  int? updatedAt(String slug) => _cache.boards[slug]?.updatedAt;
   Set<String> get loading => Set.unmodifiable(_pending.keys);
   Set<String> get failed => Set.unmodifiable(_failed);
   Set<String> get loaded => Set.unmodifiable(_loaded);

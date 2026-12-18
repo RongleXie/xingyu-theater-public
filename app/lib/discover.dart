@@ -532,7 +532,10 @@ extension _Discover on _LoungeState {
     return SizedBox(
       key: ValueKey('tile-${shelf ?? ''}-${d.id}'),
       width: 160 * s,
-      child: TextButton(
+      child: Semantics(
+        label: '${d.title}，${d.badge}，打开详情',
+        button: true,
+        child: TextButton(
         key: ValueKey(shelf == null ? d.id : '$shelf-${d.id}'),
         focusNode: tab == 0 && show != null
             ? null
@@ -601,6 +604,7 @@ extension _Discover on _LoungeState {
               ),
             ),
           ],
+        ),
         ),
       ),
     );
