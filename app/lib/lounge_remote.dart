@@ -9,6 +9,9 @@ extension _LoungeRemote on _LoungeState {
     'phase': player.phase,
     'speedPending': player.speedPending,
     'speedNotice': player.speedNotice,
+    'speed': player.speed,
+    'saveError': player.saveError,
+    'temporaryNotice': player.temporaryNotice,
     'error': player.error,
     'position': player.position,
     'duration': player.duration,
@@ -68,6 +71,14 @@ extension _LoungeRemote on _LoungeState {
         await player.pause();
       case 'cancelSpeed':
         player.cancelSpeedChange();
+      case 'seek':
+        final seconds = int.tryParse(id ?? '');
+        if (seconds == null) return;
+        await player.seek(seconds);
+      case 'speed':
+        final value = double.tryParse(id ?? '');
+        if (value == null) return;
+        await player.changeSpeed(value);
     }
   }
 

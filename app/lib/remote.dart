@@ -251,8 +251,12 @@ class RemoteServer {
           'pause',
           'next',
           'cancelSpeed',
+          'seek',
+          'speed',
         }.contains(action) ||
         (action == 'select'
+            ? episode is! String || body.length != 3
+            : (action == 'seek' || action == 'speed')
             ? episode is! String || body.length != 3
             : body.length != 2)) {
       throw const _Problem(400, '操作无效');
@@ -267,6 +271,20 @@ class RemoteServer {
             (show['episodes'] as List).any((item) => item['id'] == episode),
       );
       if (!valid) throw const _Problem(400, '没有此剧集');
+    } else if ((action == 'seek' || action == 'speed') &&
+        state['episode'] == null) {
+      throw const _Problem(409, '请先选择剧集');
+    } else if (action == 'seek') {
+      final seconds = int.tryParse(episode as String? ?? '');
+      if (seconds == null || seconds < 0 || seconds > 24 * 60 * 60) {
+        throw const _Problem(400, '进度无效');
+      }
+    } else if (action == 'speed') {
+      final speed = double.tryParse(episode as String? ?? '');
+      if (speed == null ||
+          !const {0.75, 1.0, 1.25, 1.5, 2.0}.contains(speed)) {
+        throw const _Problem(400, '倍速无效');
+      }
     } else if (state['episode'] == null) {
       throw const _Problem(409, '请先选择剧集');
     }

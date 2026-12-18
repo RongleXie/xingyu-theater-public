@@ -32,6 +32,8 @@ class _SeekBarState extends State<_SeekBar> {
           child: Slider(
             value: seconds.toDouble(),
             max: duration.toDouble(),
+            semanticFormatterCallback: (value) =>
+                '${_time(value.round())} / ${_time(duration)}',
             onChangeStart: duration == 0
                 ? null
                 : (_) => widget.onDragStart?.call(),
@@ -237,7 +239,10 @@ extension _Screens on _LoungeState {
             ),
             itemBuilder: (i, node) {
               final e = d.episodes[i];
-              return TextButton(
+              return Semantics(
+                label: '第 ${i + 1} 集，${e.title}，${(library.progress[e.id] ?? 0) > 0 ? '续播 ${_time(library.progress[e.id]!)}' : '从头播放'}',
+                button: true,
+                child: TextButton(
                 key: ValueKey(e.id),
                 focusNode: node,
                 onPressed: () => watch(d, e),
@@ -274,6 +279,7 @@ extension _Screens on _LoungeState {
                         ),
                       ),
                   ],
+                ),
                 ),
               );
             },

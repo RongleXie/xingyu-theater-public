@@ -158,6 +158,55 @@ void main() {
     expect(result['speedNotice'], '已取消倍速操作');
     expect(actions, ['cancelSpeed']);
   });
+  test('state exposes speed and storage recovery notices', () async {
+    await start();
+    await pair();
+    state['episode'] = 'one';
+    state['generation'] = 1;
+    state['speed'] = 1.5;
+    state['saveError'] = '观看进度保存失败';
+    state['temporaryNotice'] = '该集进度仅在本窗口有效';
+    final snapshot = await post('state');
+    expect(snapshot['speed'], 1.5);
+    expect(snapshot['saveError'], '观看进度保存失败');
+    expect(snapshot['temporaryNotice'], '该集进度仅在本窗口有效');
+  });
+  test('seek command is bound to the current generation', () async {
+    await start();
+    await pair();
+    state['episode'] = 'one';
+    state['generation'] = 1;
+    state['position'] = 20;
+    final result = await post(
+      'command',
+      body: {'action': 'seek', 'episode': '5', 'generation': 1},
+    );
+    expect(actions, ['seek']);
+    expect(result['generation'], 1);
+    await post(
+      'command',
+      body: {'action': 'seek', 'episode': '6', 'generation': 0},
+      status: 409,
+    );
+    expect(actions, ['seek']);
+  });
+  test('seek and speed validate bounds before invoking the player', () async {
+    await start();
+    await pair();
+    state['episode'] = 'one';
+    state['generation'] = 1;
+    await post(
+      'command',
+      body: {'action': 'seek', 'episode': '-1', 'generation': 1},
+      status: 400,
+    );
+    await post(
+      'command',
+      body: {'action': 'speed', 'episode': '3', 'generation': 1},
+      status: 400,
+    );
+    expect(actions, isEmpty);
+  });
 
   test('expired pairing is not advertised', () async {
     await start(expiredPin: true);

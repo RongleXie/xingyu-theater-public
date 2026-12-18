@@ -162,6 +162,32 @@ void main() {
     expect(byKey('retryHongguo'), findsOneWidget);
   });
 
+  testWidgets('loading and retry states expose semantic status labels', (t) async {
+    final source = _Source();
+    final gate = Completer<List<HongguoCard>>();
+    source.respond = (_) => gate.future;
+    final library = await Library.temporary();
+    final player = Playback(library, catalog, hongguo: source);
+    addTearDown(library.dispose);
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(
+          catalog: catalog,
+          library: library,
+          html: '',
+          enableHongguo: true,
+          player: player,
+          hongguo: source,
+        ),
+      ),
+    );
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.bySemanticsLabel('正在加载红果综合热播榜'), findsOneWidget);
+    gate.completeError(const SocketException('offline'));
+    await t.pumpAndSettle();
+    expect(find.bySemanticsLabel('红果榜单暂时不可用'), findsOneWidget);
+    expect(byKey('retryHongguo'), findsOneWidget);
+  });
   testWidgets('phone retries and controls the same Hongguo preview', (t) async {
     final source = _Source();
     var attempts = 0;

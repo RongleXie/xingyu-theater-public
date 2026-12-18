@@ -94,9 +94,12 @@ extension _HongguoHome on _LoungeState {
       ),
     ),
     alignment: Alignment.center,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
+    child: Semantics(
+      label: '正在加载红果综合热播榜',
+      liveRegion: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
         SizedBox(
           width: 22 * s,
           height: 22 * s,
@@ -115,7 +118,8 @@ extension _HongguoHome on _LoungeState {
             color: Colors.white.withValues(alpha: .92),
           ),
         ),
-      ],
+        ],
+      ),
     ),
   );
 
@@ -125,6 +129,17 @@ extension _HongguoHome on _LoungeState {
     final pending = feed.loading.contains(slug);
     if (pending && !cached && tab == 0) return const SizedBox.shrink();
     if (!pending && !failed && cached) return const SizedBox.shrink();
+    final updated = feed.updatedAt(slug);
+    final age = updated == null
+        ? null
+        : DateTime.now().difference(
+            DateTime.fromMillisecondsSinceEpoch(updated),
+          );
+    final ageText = age == null
+        ? ''
+        : age.inMinutes < 1
+        ? '刚刚更新'
+        : '${age.inMinutes} 分钟前更新';
     final message = pending
         ? cached
               ? '正在刷新红果榜单，当前显示上次的片单'
@@ -134,14 +149,18 @@ extension _HongguoHome on _LoungeState {
               ? '红果榜单刷新失败，当前显示上次的片单'
               : '红果榜单暂时不可用'
         : '红果榜单暂无剧目';
+    final detail = ageText.isEmpty ? message : '$message · $ageText';
     return feedNotice(
-      !pending && !cached && tab == 0 ? '$message，已显示本地片库' : message,
+      !pending && !cached && tab == 0 ? '$detail，已显示本地片库' : detail,
       pending ? null : () => unawaited(feed.load(slug, refresh: true)),
     );
   }
 
-  Widget feedNotice(String message, VoidCallback? retry) => Container(
-    key: const ValueKey('hongguoStatus'),
+  Widget feedNotice(String message, VoidCallback? retry) => Semantics(
+    label: message,
+    liveRegion: true,
+    child: Container(
+      key: const ValueKey('hongguoStatus'),
     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
     decoration: BoxDecoration(
       color: const Color(0x18ffdcb5),
@@ -173,6 +192,7 @@ extension _HongguoHome on _LoungeState {
             key: const ValueKey('retryHongguo'),
           ),
       ],
+    ),
     ),
   );
 

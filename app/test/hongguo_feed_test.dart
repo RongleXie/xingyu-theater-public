@@ -139,6 +139,15 @@ void main() {
     expect(feed.failed, isEmpty);
     expect(source.calls, [_hot, _hot, _hot]);
   });
+  test('exposes cached board update time while refreshing', () async {
+    final library = await Library.temporary();
+    addTearDown(library.dispose);
+    final source = _Source((_) async => [_card]);
+    final feed = _feed(library, source);
+    await feed.start();
+    expect(feed.updatedAt(_hot), isNotNull);
+    expect(feed.updatedAt(_hot), greaterThan(0));
+  });
 
   test('switching modes drops queued jobs and ignores old responses', () async {
     final library = await Library.temporary();
