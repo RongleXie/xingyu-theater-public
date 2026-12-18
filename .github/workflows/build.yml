@@ -139,6 +139,14 @@ jobs:
             app/test/hongguo_captured_test.dart
             app/test/support/visual_test_support.dart
             app/test/visual_golden_test.dart
+            app/lib/discover.dart
+            app/lib/hongguo_home.dart
+            app/lib/remote.dart
+            app/lib/screens.dart
+            app/test/catalog_test.dart
+            app/test/hongguo_feed_test.dart
+            app/test/hongguo_home_test.dart
+            app/test/remote_test.dart
           if-no-files-found: error
       - name: Build Android internal releases
         if: runner.os == 'Linux'
