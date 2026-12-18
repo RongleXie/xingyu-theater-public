@@ -162,13 +162,16 @@ void main() {
     expect(byKey('retryHongguo'), findsOneWidget);
   });
 
-  testWidgets('loading and retry states expose semantic status labels', (t) async {
+  testWidgets('loading and retry states expose semantic status labels', (
+    t,
+  ) async {
+    final semantics = t.ensureSemantics();
+    addTearDown(semantics.dispose);
     final source = _Source();
     final gate = Completer<List<HongguoCard>>();
     source.respond = (_) => gate.future;
     final library = await Library.temporary();
     final player = Playback(library, catalog, hongguo: source);
-    addTearDown(library.dispose);
     await t.pumpWidget(
       Theater(
         home: Lounge(

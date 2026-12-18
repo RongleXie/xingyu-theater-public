@@ -536,75 +536,75 @@ extension _Discover on _LoungeState {
         label: '${d.title}，${d.badge}，打开详情',
         button: true,
         child: TextButton(
-        key: ValueKey(shelf == null ? d.id : '$shelf-${d.id}'),
-        focusNode: tab == 0 && show != null
-            ? null
-            : posterNodes.putIfAbsent(d.id, FocusNode.new),
-        onPressed: () => show == null
-            ? openHongguo(d.hongguo!, index: index)
-            : openDetail(show, index: tab == 0 ? null : index),
-        style: TextButton.styleFrom(
-          padding: EdgeInsets.zero,
-          minimumSize: Size.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(9 * s),
-          ),
-        ),
-        child: Column(
-          children: [
-            ClipRRect(
+          key: ValueKey(shelf == null ? d.id : '$shelf-${d.id}'),
+          focusNode: tab == 0 && show != null
+              ? null
+              : posterNodes.putIfAbsent(d.id, FocusNode.new),
+          onPressed: () => show == null
+              ? openHongguo(d.hongguo!, index: index)
+              : openDetail(show, index: tab == 0 ? null : index),
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(9 * s),
-              child: SizedBox(
-                height: 213 * s,
-                width: 160 * s,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (show == null) d.photo() else _PosterArt(show),
-                    Positioned(
-                      left: 6 * s,
-                      bottom: 5 * s,
-                      child: Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 6 * s,
-                          vertical: 2 * s,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black45,
-                          borderRadius: BorderRadius.circular(5 * s),
-                        ),
-                        child: Text(
-                          time > 0 ? '续播 ${_time(time)}' : d.badge,
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12 * s,
+            ),
+          ),
+          child: Column(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(9 * s),
+                child: SizedBox(
+                  height: 213 * s,
+                  width: 160 * s,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (show == null) d.photo() else _PosterArt(show),
+                      Positioned(
+                        left: 6 * s,
+                        bottom: 5 * s,
+                        child: Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 6 * s,
+                            vertical: 2 * s,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black45,
+                            borderRadius: BorderRadius.circular(5 * s),
+                          ),
+                          child: Text(
+                            time > 0 ? '续播 ${_time(time)}' : d.badge,
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12 * s,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            SizedBox(height: 10 * s),
-            if (tab == 3 && calendarFilter == 0)
+              SizedBox(height: 10 * s),
+              if (tab == 3 && calendarFilter == 0)
+                Text(
+                  '下一季 · 周${["一", "二", "三", "四", "五", "六", "日"][index % 7]} 20:00',
+                  style: TextStyle(color: Colors.white70, fontSize: 14 * s),
+                ),
               Text(
-                '下一季 · 周${["一", "二", "三", "四", "五", "六", "日"][index % 7]} 20:00',
-                style: TextStyle(color: Colors.white70, fontSize: 14 * s),
+                '${tab == 5 ? "${index + 1}   " : ""}${d.title}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12 * s,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0,
+                ),
               ),
-            Text(
-              '${tab == 5 ? "${index + 1}   " : ""}${d.title}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12 * s,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0,
-              ),
-            ),
-          ],
-        ),
+            ],
+          ),
         ),
       ),
     );
