@@ -134,6 +134,8 @@ void main() {
   testWidgets('cold Hongguo loading and failure expose stable visual states', (
     t,
   ) async {
+    final semantics = t.ensureSemantics();
+    addTearDown(semantics.dispose);
     final source = _Source();
     final gate = Completer<List<HongguoCard>>();
     source.respond = (_) => gate.future;
@@ -172,6 +174,7 @@ void main() {
     source.respond = (_) => gate.future;
     final library = await Library.temporary();
     final player = Playback(library, catalog, hongguo: source);
+    addTearDown(library.dispose);
     await t.pumpWidget(
       Theater(
         home: Lounge(
@@ -188,7 +191,10 @@ void main() {
     expect(find.bySemanticsLabel('正在加载红果综合热播榜'), findsOneWidget);
     gate.completeError(const SocketException('offline'));
     await t.pumpAndSettle();
-    expect(find.bySemanticsLabel('红果榜单暂时不可用'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('红果榜单暂时不可用，已显示本地片库'),
+      findsOneWidget,
+    );
     expect(byKey('retryHongguo'), findsOneWidget);
   });
   testWidgets('phone retries and controls the same Hongguo preview', (t) async {
