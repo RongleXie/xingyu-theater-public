@@ -331,3 +331,29 @@ Completed read-only review of private/public repository boundaries, CI runs, Hon
 ### Status
 
 [OK] **Completed**
+
+
+## Session 12: Complete Xingyu I6-I8
+<!-- trellis-session: v=2 fp=5ce9d9454b348bbb -->
+
+**Date**: 2026-12-19
+**Task**: Complete Xingyu I6-I8
+**Branch**: `main`
+
+### Summary
+
+Completed I6-I8 discovery, remote and accessibility work. Fixed live-region semantics and widget Library lifecycle. Public CI 50341089344 passed format, analyze, offline tests, 21 goldens, Android and Windows builds, Windows player and release-pair verification.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `c8b3152` | fix: stabilize I6-I8 widget semantics and formatting |
+| `6373402` | ci: include I6-I8 verification sources |
+| `69367c5` | test: assert complete Hongguo status semantics |
+| `eea4a7f` | fix: stabilize Hongguo semantics test lifecycle |
+| `0295186` | docs: record Hongguo semantics and fixture lifecycle contracts |
+
+### Status
+
+[OK] **Completed**
