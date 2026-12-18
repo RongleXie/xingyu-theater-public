@@ -22,7 +22,7 @@
 
 - [x] I4/I5 代码和测试覆盖关系有证据。
 - [x] 私有与公开应用 allowlist、source fingerprint 和 workflow 差异有结论。
-- [x] 最新公开 CI run 和所有关键 job 有结论。
+- [x] 最新公开 CI run `50164542042` 和所有关键 job 均通过。
 - [x] release-pair manifest、ABI/PE、哈希和同源指纹有结论。
 - [x] 红果、golden、私有账务和设备风险有分级结论。
 - [x] 复审报告写入本任务并明确哪些事项仍未完成。
