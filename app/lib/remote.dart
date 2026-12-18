@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+const _remoteSpeeds = [0.75, 1.0, 1.25, 1.5, 2.0];
+
 /// One phone per explicitly started trusted-LAN listener. HTTP is unencrypted.
 class RemoteServer {
   RemoteServer({
@@ -281,7 +283,7 @@ class RemoteServer {
       }
     } else if (action == 'speed') {
       final speed = double.tryParse(episode as String? ?? '');
-      if (speed == null || !Playback.speeds.contains(speed)) {
+      if (speed == null || !_remoteSpeeds.contains(speed)) {
         throw const _Problem(400, '倍速无效');
       }
     } else if (state['episode'] == null) {
