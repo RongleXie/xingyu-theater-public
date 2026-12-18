@@ -240,46 +240,47 @@ extension _Screens on _LoungeState {
             itemBuilder: (i, node) {
               final e = d.episodes[i];
               return Semantics(
-                label: '第 ${i + 1} 集，${e.title}，${(library.progress[e.id] ?? 0) > 0 ? '续播 ${_time(library.progress[e.id]!)}' : '从头播放'}',
+                label:
+                    '第 ${i + 1} 集，${e.title}，${(library.progress[e.id] ?? 0) > 0 ? '续播 ${_time(library.progress[e.id]!)}' : '从头播放'}',
                 button: true,
                 child: TextButton(
-                key: ValueKey(e.id),
-                focusNode: node,
-                onPressed: () => watch(d, e),
-                style: TextButton.styleFrom(
-                  backgroundColor: e == next
-                      ? const Color(0x384c4038)
-                      : Colors.white10,
-                  side: e == next
-                      ? const BorderSide(color: Colors.white38)
-                      : null,
-                  padding: EdgeInsets.zero,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '第 ${i + 1} 集   ${e.title}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 18 * s,
-                        fontWeight: FontWeight.bold,
-                      ),
+                  key: ValueKey(e.id),
+                  focusNode: node,
+                  onPressed: () => watch(d, e),
+                  style: TextButton.styleFrom(
+                    backgroundColor: e == next
+                        ? const Color(0x384c4038)
+                        : Colors.white10,
+                    side: e == next
+                        ? const BorderSide(color: Colors.white38)
+                        : null,
+                    padding: EdgeInsets.zero,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    if ((library.progress[e.id] ?? 0) > 0)
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       Text(
-                        '续播 ${_time(library.progress[e.id]!)}',
+                        '第 ${i + 1} 集   ${e.title}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 14 * s,
-                          color: Colors.white70,
+                          fontSize: 18 * s,
+                          fontWeight: FontWeight.bold,
                         ),
                       ),
-                  ],
-                ),
+                      if ((library.progress[e.id] ?? 0) > 0)
+                        Text(
+                          '续播 ${_time(library.progress[e.id]!)}',
+                          style: TextStyle(
+                            fontSize: 14 * s,
+                            color: Colors.white70,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               );
             },
