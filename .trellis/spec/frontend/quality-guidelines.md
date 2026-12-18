@@ -42,6 +42,24 @@ app/lib/catalog.dart 校验离线目录和本地存储。bootstrap.dart 负责�
 - 验证 hongguo_widget_test、online_widget_test，使用 [live] 在 Windows 实测网络切集、续播和红果试看。
 - 不要以链接请求成功判定解码成功。必须看到原生时钟推进、暂停和落盘进度。
 
+## Live region and widget fixture lifecycle
+
+- A live status wrapper must expose one semantic node. Keep the spoken `label` on the outer `Semantics` and wrap decorative text, icons, layout containers and retry controls in `ExcludeSemantics`. This prevents `find.bySemanticsLabel` and assistive technology from receiving duplicate status nodes.
+- A `Lounge` owns the `Library` passed to it and disposes that instance from its `State.dispose`. Widget tests that mount `Lounge` must not also register `addTearDown(library.dispose)`. Use a semantics handle only in tests that query semantics, and dispose it in a `finally` block so failed assertions cannot leak a `SemanticsHandle`.
+- A green offline, analyze, golden and Windows run proves the application checks. An Android Gradle failure with HTTP 429 from Maven Central is an external dependency rate limit. Retry the same workflow before changing source or dependency versions.
+
+### Example
+
+```dart
+Semantics(
+  label: message,
+  liveRegion: true,
+  container: true,
+  explicitChildNodes: true,
+  child: ExcludeSemantics(child: statusLayout),
+)
+```
+
 ## Default discovery and explicit local mode
 
 1. Scope. Production Theater enables shared rankings through Bootstrap. Lounge fixtures can opt in with enableHongguo.
