@@ -99,28 +99,30 @@ extension _HongguoHome on _LoungeState {
       liveRegion: true,
       container: true,
       explicitChildNodes: true,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 22 * s,
-            height: 22 * s,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.4 * s,
-              color: Colors.white.withValues(alpha: .82),
+      child: ExcludeSemantics(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 22 * s,
+              height: 22 * s,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.4 * s,
+                color: Colors.white.withValues(alpha: .82),
+              ),
             ),
-          ),
-          SizedBox(height: 14 * s),
-          Text(
-            '正在加载红果综合热播榜…',
-            style: TextStyle(
-              fontSize: 21 * s,
-              height: 1.35,
-              fontWeight: FontWeight.w600,
-              color: Colors.white.withValues(alpha: .92),
+            SizedBox(height: 14 * s),
+            Text(
+              '正在加载红果综合热播榜…',
+              style: TextStyle(
+                fontSize: 21 * s,
+                height: 1.35,
+                fontWeight: FontWeight.w600,
+                color: Colors.white.withValues(alpha: .92),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );
@@ -163,39 +165,41 @@ extension _HongguoHome on _LoungeState {
     liveRegion: true,
     container: true,
     explicitChildNodes: true,
-    child: Container(
-      key: const ValueKey('hongguoStatus'),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(
-        color: const Color(0x18ffdcb5),
-        border: Border.all(color: const Color(0x38ffdcb5)),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 10,
-        children: [
-          Icon(
-            retry == null ? Icons.sync_rounded : Icons.info_outline_rounded,
-            size: 18,
-            color: const Color(0xffffdcb5),
-          ),
-          Text(
-            message,
-            style: const TextStyle(
-              color: Color(0xffffdcb5),
-              fontSize: 14,
-              height: 1.3,
+    child: ExcludeSemantics(
+      child: Container(
+        key: const ValueKey('hongguoStatus'),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0x18ffdcb5),
+          border: Border.all(color: const Color(0x38ffdcb5)),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          children: [
+            Icon(
+              retry == null ? Icons.sync_rounded : Icons.info_outline_rounded,
+              size: 18,
+              color: const Color(0xffffdcb5),
             ),
-          ),
-          if (retry != null)
-            link(
-              '重试',
-              retry,
-              icon: Icons.refresh,
-              key: const ValueKey('retryHongguo'),
+            Text(
+              message,
+              style: const TextStyle(
+                color: Color(0xffffdcb5),
+                fontSize: 14,
+                height: 1.3,
+              ),
             ),
-        ],
+            if (retry != null)
+              link(
+                '重试',
+                retry,
+                icon: Icons.refresh,
+                key: const ValueKey('retryHongguo'),
+              ),
+          ],
+        ),
       ),
     ),
   );
