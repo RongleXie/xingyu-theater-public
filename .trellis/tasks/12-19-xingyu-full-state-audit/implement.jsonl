@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Audit I6-I8 implementation and release contracts"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Audit private/public source boundaries"}
