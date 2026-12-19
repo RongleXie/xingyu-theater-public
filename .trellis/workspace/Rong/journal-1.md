@@ -401,3 +401,25 @@ Completed a full read-only audit. Local main is three commits ahead of origin/ma
 ### Status
 
 [OK] **Completed**
+
+
+## Session 15: 完成发布准备清理
+<!-- trellis-session: v=2 fp=cbaaadb0c67b58b7 -->
+
+**Date**: 2026-12-19
+**Task**: 完成发布准备清理
+**Branch**: `main`
+
+### Summary
+
+删除根目录历史 APK/EXE、dist 和 .toolchain，完成静态检查与范围复核，记录公开 CI、双仓边界和剩余实机验收事项。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1dfc18b` | chore(task): record release readiness cleanup |
+
+### Status
+
+[OK] **Completed**
