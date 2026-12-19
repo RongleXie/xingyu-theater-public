@@ -379,3 +379,25 @@ Read-only audit confirmed I6-I8 source and public delivery evidence. Public CI 5
 ### Status
 
 [OK] **Completed**
+
+
+## Session 14: Full Xingyu State Audit
+<!-- trellis-session: v=2 fp=c1d9d68e8780ba02 -->
+
+**Date**: 2026-12-19
+**Task**: Full Xingyu State Audit
+**Branch**: `main`
+
+### Summary
+
+Completed a full read-only audit. Local main is three commits ahead of origin/main with audit/task/journal-only changes. Public/private app source fingerprints match; public boundary and mirror checks pass. Latest public CI 50341089344 passed all jobs. Private CI 50330847986 was blocked by billing before jobs started. Historical ignored APK/EXE files and dist/toolchain materials were catalogued, not removed.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `48326bf` | docs: record full Xingyu state audit |
+
+### Status
+
+[OK] **Completed**
