@@ -357,3 +357,25 @@ Completed I6-I8 discovery, remote and accessibility work. Fixed live-region sema
 ### Status
 
 [OK] **Completed**
+
+
+## Session 13: Audit Xingyu I6-I8
+<!-- trellis-session: v=2 fp=4358affc80ac3d9f -->
+
+**Date**: 2026-12-19
+**Task**: Audit Xingyu I6-I8
+**Branch**: `main`
+
+### Summary
+
+Read-only audit confirmed I6-I8 source and public delivery evidence. Public CI 50341089344 passed all jobs including Android, Windows, offline tests, goldens and release-pair. Private CI was blocked before runner startup by billing limits. Mirror verifier, public boundary check, source fingerprint and remote search passed. No application code changed.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `786b493` | docs: record I6-I8 audit evidence |
+
+### Status
+
+[OK] **Completed**
