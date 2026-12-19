@@ -1,0 +1,3 @@
+{"file": ".trellis/tasks/12-19-release-readiness/implement.md", "reason": "Ordered deletion and validation plan"}
+{"file": ".trellis/tasks/12-19-release-readiness/prd.md", "reason": "Requirements and deletion scope"}
+{"file": ".trellis/tasks/12-19-release-readiness/design.md", "reason": "Evidence flow and rollback boundary"}
