@@ -23,15 +23,18 @@ abstract interface class PlaybackBackend {
   Future<void> dispose();
 }
 
+enum PlaybackCommand { play, pause, seekBack, seekForward, next }
+
 @visibleForTesting
 PlaybackBackend videoBackendForTesting(VideoPlayerController controller) =>
     _VideoBackend.withController(controller);
 
 class _VideoBackend implements PlaybackBackend {
   _VideoBackend(Episode episode) : _controller = _open(episode.asset);
-  _VideoBackend.network(Uri url)
+  _VideoBackend.network(Uri url, {Map<String, String> headers = const {}})
     : _controller = VideoPlayerController.networkUrl(
         url,
+        httpHeaders: headers,
         videoPlayerOptions: _options,
       );
   _VideoBackend.withController(this._controller);
@@ -104,11 +107,15 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     HongguoSource? hongguo,
     MediaResolver? resolver,
     PlaybackBackend Function(Uri)? networkFactory,
+    PlaybackBackend Function(Uri, Map<String, String>)?
+    networkFactoryWithHeaders,
   }) : _factory = factory ?? _VideoBackend.new,
        _source = source ?? const BlenderSource(),
        _hongguo = hongguo ?? const HongguoSource(),
        _resolver = resolver,
-       _networkFactory = networkFactory ?? _VideoBackend.network {
+       _networkFactory = networkFactory ?? _VideoBackend.network,
+       _networkFactoryWithHeaders =
+           networkFactoryWithHeaders ?? _networkWithHeaders {
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -119,6 +126,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   final MediaResolver? _resolver;
   final PlaybackBackend Function(Episode) _factory;
   final PlaybackBackend Function(Uri) _networkFactory;
+  final PlaybackBackend Function(Uri, Map<String, String>)
+  _networkFactoryWithHeaders;
+
+  static PlaybackBackend _networkWithHeaders(
+    Uri url,
+    Map<String, String> headers,
+  ) => _VideoBackend.network(url, headers: headers);
 
   void updateCatalog(Catalog catalog) => _catalog = catalog;
 
@@ -129,6 +143,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool _disposed = false;
   bool _hidden = false;
   bool _loading = false;
+  bool _preloading = false;
+  String? _preloadingEpisodeId;
   bool _autoplay = false;
   String? _error;
   Object? _lookupError;
@@ -152,6 +168,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       : playing
       ? 'playing'
       : 'paused';
+  bool get preloading => _preloading;
+  String? get preloadingEpisodeId => _preloadingEpisodeId;
   int _lastCheckpoint = 0;
   int? _seekBarrier;
   DateTime? _seekBarrierAt;
@@ -572,10 +590,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     // Resolve afresh on every selection (including retry). A failed or stale
     // lookup must never take over another window's progress or start a decoder.
     Uri? url;
+    Map<String, String> headers = const {};
     if (e.remoteId != null) {
       try {
         if (_resolver case final resolver?) {
-          url = (await resolver.resolve(e).timeout(_deadline)).url;
+          final plan = await resolver.resolve(e).timeout(_deadline);
+          url = plan.url;
+          headers = plan.headers;
         } else {
           final resolving = e.id.startsWith('hg-')
               ? _hongguo.resolve(e)
@@ -597,7 +618,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       if (!_current(token)) return;
     }
     try {
-      final backend = url == null ? _factory(e) : _networkFactory(url);
+      final backend = url == null
+          ? _factory(e)
+          : headers.isEmpty
+          ? _networkFactory(url)
+          : _networkFactoryWithHeaders(url, headers);
       _backend = backend;
       backend.addListener(_onEvent);
       await backend.initialize().timeout(_deadline);
@@ -676,6 +701,45 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         return true;
       }());
       _fail(token);
+    }
+  }
+
+  Future<void> preload(Episode e) async {
+    if (_disposed || _preloading) return;
+    final token = _generation;
+    _preloading = true;
+    _preloadingEpisodeId = e.id;
+    notifyListeners();
+    try {
+      if (_resolver case final resolver?) {
+        await resolver.resolve(e).timeout(_deadline);
+      } else if (e.remoteId != null) {
+        await (e.id.startsWith('hg-')
+                ? _hongguo.resolve(e)
+                : _source.resolve(e))
+            .timeout(_deadline);
+      }
+    } finally {
+      if (_generation == token) {
+        _preloading = false;
+        _preloadingEpisodeId = null;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> handleSystemCommand(PlaybackCommand command) async {
+    switch (command) {
+      case PlaybackCommand.play:
+        await play();
+      case PlaybackCommand.pause:
+        await pause();
+      case PlaybackCommand.seekBack:
+        await seek((position - 5).clamp(0, duration).toInt());
+      case PlaybackCommand.seekForward:
+        await seek((position + 5).clamp(0, duration).toInt());
+      case PlaybackCommand.next:
+        await next();
     }
   }
 

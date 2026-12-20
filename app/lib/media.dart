@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 /// A playable media candidate attached to one stable episode identity.
 /// The candidate is metadata only. The bytes are always fetched by the player.
 class MediaCandidate {
@@ -136,6 +138,32 @@ class MediaPlan {
       local: json['local'] == true,
     );
   }
+}
+
+@immutable
+class PlayLine {
+  const PlayLine({
+    required this.id,
+    required this.label,
+    this.candidates = const [],
+  });
+
+  final String id;
+  final String label;
+  final List<MediaCandidate> candidates;
+}
+
+@immutable
+class DramaSeason {
+  const DramaSeason({
+    required this.id,
+    required this.label,
+    this.upcoming = false,
+  });
+
+  final String id;
+  final String label;
+  final bool upcoming;
 }
 
 abstract interface class MediaResolver {

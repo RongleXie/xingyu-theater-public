@@ -89,7 +89,11 @@ class Drama {
     this.sourceId = '',
     this.seasonId = '1',
     this.metadata = const {},
-  ]) : episodes = List.unmodifiable(episodes);
+    this.playLines = const [],
+    this.seasons = const [],
+  ]) : episodes = List.unmodifiable(episodes),
+       playLines = List.unmodifiable(playLines),
+       seasons = List.unmodifiable(seasons);
 
   factory Drama.online({
     required String id,
@@ -102,6 +106,8 @@ class Drama {
     String sourceId = 'blender',
     String seasonId = '1',
     Map<String, Object?> metadata = const {},
+    List<PlayLine> playLines = const [],
+    List<DramaSeason> seasons = const [],
   }) {
     if (episodes.isEmpty || episodes.any((e) => e.remoteId == null)) {
       throw const FormatException('在线合集需要在线剧集');
@@ -117,6 +123,8 @@ class Drama {
       sourceId,
       seasonId,
       metadata,
+      playLines,
+      seasons,
     );
   }
 
@@ -129,6 +137,8 @@ class Drama {
   final String sourceId;
   final String seasonId;
   final Map<String, Object?> metadata;
+  final List<PlayLine> playLines;
+  final List<DramaSeason> seasons;
   bool get isOnline => episodes.first.remoteId != null;
   final String _pinyin;
 
