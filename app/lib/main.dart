@@ -10,6 +10,8 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import 'catalog.dart';
 import 'download_store.dart';
+import 'diagnostics.dart';
+import 'profile_store.dart';
 import 'hongguo.dart';
 import 'hongguo_feed.dart';
 import 'hongguo_panel.dart';
@@ -144,6 +146,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     },
   );
   DownloadStore? downloads;
+  ProfileStore? profiles;
   final search = TextEditingController();
   final onlineSearch = TextEditingController();
   bool onlineLoading = false, onlineFailed = false;
@@ -173,6 +176,10 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     if (library.downloadsFile case final file?) {
       downloads = DownloadStore(file);
       unawaited(downloads!.load());
+    }
+    if (library.profilesFile case final file?) {
+      profiles = ProfileStore(file);
+      unawaited(profiles!.load());
     }
     columns = preferences.columns;
     posterGap = preferences.gap;
@@ -517,6 +524,53 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> profilesDialog() async {
+    final store = profiles;
+    if (store == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('用户资料'),
+        content: AnimatedBuilder(
+          animation: store,
+          builder: (context, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final profile in store.profiles)
+                ListTile(
+                  title: Text(profile.name),
+                  subtitle: Text(profile.administrator ? '管理员' : '普通用户'),
+                  selected: profile.id == store.current?.id,
+                  onTap: () async {
+                    await store.switchTo(profile.id);
+                    if (context.mounted) Navigator.pop(context);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> diagnosticsDialog() async {
+    final text = redactDiagnostics(
+      '版本 1.0.0\\n片库 ' +
+          (library.preferences.localOnly ? '本地' : '红果') +
+          '\\n追剧 ' +
+          library.following.length.toString() +
+          ' · 收藏 ' +
+          library.favorites.length.toString(),
+    );
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('诊断信息'),
+        content: SelectableText(text),
+      ),
+    );
+  }
+
   void back() {
     if (showRemote) {
       setState(() => showRemote = false);
@@ -615,6 +669,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     search.removeListener(queryChanged);
     search.dispose();
     downloads?.dispose();
+    profiles?.dispose();
     onlineSearch.dispose();
     super.dispose();
   }

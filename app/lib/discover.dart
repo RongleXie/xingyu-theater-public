@@ -903,6 +903,16 @@ extension _Discover on _LoungeState {
                                   () => unawaited(downloadsDialog()),
                                   icon: Icons.download_outlined,
                                 ),
+                                link(
+                                  '用户资料',
+                                  () => unawaited(profilesDialog()),
+                                  icon: Icons.person_outline,
+                                ),
+                                link(
+                                  '诊断信息',
+                                  () => unawaited(diagnosticsDialog()),
+                                  icon: Icons.health_and_safety_outlined,
+                                ),
                                 link('手机遥控', pairing, icon: Icons.phonelink),
                                 link('返回发现', back, icon: Icons.arrow_back),
                               ] else ...[
