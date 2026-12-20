@@ -165,6 +165,22 @@ extension _Screens on _LoungeState {
                               color: const Color(0xddffffff),
                             ),
                           ),
+                          if (d.playLines.length > 1) ...[
+                            const SizedBox(height: 14),
+                            Text(
+                              '线路：' +
+                                  d.playLines.map((line) => line.label).join('、'),
+                              style: const TextStyle(color: Colors.white70),
+                            ),
+                          ],
+                          if (d.seasons.length > 1) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              '分季：' +
+                                  d.seasons.map((season) => season.label).join('、'),
+                              style: const TextStyle(color: Colors.white70),
+                            ),
+                          ],
                           SizedBox(height: 24 * s),
                           Wrap(
                             spacing: 8,

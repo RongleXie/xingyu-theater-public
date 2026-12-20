@@ -477,6 +477,12 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
 
   Future<void> downloadsDialog() async {
     final store = downloads;
+    if (profiles?.current?.allowDownloads == false) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('当前用户没有下载权限')),
+      );
+      return;
+    }
     if (store == null) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('临时片库不支持下载任务')));
