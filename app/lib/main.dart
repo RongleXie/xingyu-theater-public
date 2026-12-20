@@ -325,6 +325,10 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     });
     revealControls();
     await player.select(e, startOver: startOver);
+    final nextIndex = d.episodes.indexOf(e) + 1;
+    if (nextIndex > 0 && nextIndex < d.episodes.length) {
+      unawaited(player.preload(d.episodes[nextIndex]));
+    }
     if (mounted && watching) revealControls();
   }
 
