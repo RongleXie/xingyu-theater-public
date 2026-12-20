@@ -423,3 +423,25 @@ Completed a full read-only audit. Local main is three commits ahead of origin/ma
 ### Status
 
 [OK] **Completed**
+
+
+## Session 16: 完成 Xingguo 与 guoapp 功能差距分析
+<!-- trellis-session: v=2 fp=2afbaffe065e05e8 -->
+
+**Date**: 2026-12-20
+**Task**: 完成 Xingguo 与 guoapp 功能差距分析
+**Branch**: `main`
+
+### Summary
+
+只读对比两个 Flutter 项目的发现、搜索、详情、播放、下载、站源、数据管理、遥控、平台和运维能力，形成 P0-P2 差距报告。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `e313f86` | docs: record guoapp feature gap analysis |
+
+### Status
+
+[OK] **Completed**
