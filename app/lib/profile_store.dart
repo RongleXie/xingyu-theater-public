@@ -30,8 +30,10 @@ class UserProfile {
   factory UserProfile.fromJson(Map<String, Object?> json) {
     final id = json['id'];
     final name = json['name'];
-    if (id is! String || !RegExp(r'^[a-z0-9][a-z0-9_-]*$').hasMatch(id) ||
-        name is! String || name.trim().isEmpty) {
+    if (id is! String ||
+        !RegExp(r'^[a-z0-9][a-z0-9_-]*$').hasMatch(id) ||
+        name is! String ||
+        name.trim().isEmpty) {
       throw const FormatException('用户资料无效');
     }
     return UserProfile(
@@ -39,7 +41,10 @@ class UserProfile {
       name: name.trim(),
       administrator: json['administrator'] == true,
       sources: json['sources'] is List
-          ? {for (final item in json['sources'] as List) if (item is String) item}
+          ? {
+              for (final item in json['sources'] as List)
+                if (item is String) item,
+            }
           : const {},
       allowDownloads: json['allowDownloads'] != false,
     );
@@ -53,17 +58,35 @@ class ProfileStore extends ChangeNotifier {
   String? _currentId;
 
   List<UserProfile> get profiles => List.unmodifiable(_profiles);
-  UserProfile? get current => _profiles.where((p) => p.id == _currentId).firstOrNull;
+  UserProfile? get current =>
+      _profiles.where((p) => p.id == _currentId).firstOrNull;
+
+  File libraryFileFor(String id) => File(
+    _file.parent.path +
+        Platform.pathSeparator +
+        'profiles' +
+        Platform.pathSeparator +
+        id +
+        Platform.pathSeparator +
+        'library.json',
+  );
+
+  File get legacyLibraryFile =>
+      File(_file.parent.path + Platform.pathSeparator + 'library.json');
 
   Future<void> load() async {
     if (!await _file.exists()) {
-      _profiles = const [UserProfile(id: 'admin', name: '管理员', administrator: true)];
+      _profiles = const [
+        UserProfile(id: 'admin', name: '管理员', administrator: true),
+      ];
       _currentId = 'admin';
       await _write();
       return;
     }
     final decoded = jsonDecode(await _file.readAsString());
-    if (decoded is! Map || decoded['version'] != 1 || decoded['profiles'] is! List) {
+    if (decoded is! Map ||
+        decoded['version'] != 1 ||
+        decoded['profiles'] is! List) {
       throw const FormatException('用户资料版本无效');
     }
     _profiles = [
@@ -79,14 +102,16 @@ class ProfileStore extends ChangeNotifier {
   }
 
   Future<void> switchTo(String id) async {
-    if (!_profiles.any((profile) => profile.id == id)) throw StateError('用户不存在');
+    if (!_profiles.any((profile) => profile.id == id))
+      throw StateError('用户不存在');
     _currentId = id;
     await _write();
     notifyListeners();
   }
 
   Future<void> add(UserProfile profile) async {
-    if (_profiles.any((item) => item.id == profile.id)) throw StateError('用户已存在');
+    if (_profiles.any((item) => item.id == profile.id))
+      throw StateError('用户已存在');
     _profiles = [..._profiles, profile];
     await _write();
     notifyListeners();

@@ -543,7 +543,14 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                   selected: profile.id == store.current?.id,
                   onTap: () async {
                     await store.switchTo(profile.id);
-                    if (context.mounted) Navigator.pop(context);
+                    if (!context.mounted) return;
+                    Navigator.pop(context);
+                    runApp(
+                      Theater(
+                        libraryFile: store.libraryFileFor(profile.id),
+                        localOnly: widget.localOnly,
+                      ),
+                    );
                   },
                 ),
             ],
@@ -564,10 +571,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     );
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('诊断信息'),
-        content: SelectableText(text),
-      ),
+      builder: (context) =>
+          AlertDialog(title: const Text('诊断信息'), content: SelectableText(text)),
     );
   }
 

@@ -33,10 +33,21 @@ class _BootstrapState extends State<_Bootstrap> {
     final page = await rootBundle.loadString('remote_web/index.html');
     Library? library;
     try {
+      final support = await supportDirectory();
+      final profileFile = File.fromUri(support.uri.resolve('profiles.json'));
+      final profiles = ProfileStore(profileFile);
+      await profiles.load();
+      final current = profiles.current!;
+      final profileLibrary = profiles.libraryFileFor(current.id);
+      final legacy = profiles.legacyLibraryFile;
       final file =
           widget.libraryFile ??
-          File.fromUri((await supportDirectory()).uri.resolve('library.json'));
-      library = Library(file);
+          (current.administrator &&
+                  !await profileLibrary.exists() &&
+                  await legacy.exists()
+              ? legacy
+              : profileLibrary);
+      library = Library(file, profileFile: profileFile);
       final backup = await library.loadOrQuarantine();
       storageNotice = backup == null
           ? null

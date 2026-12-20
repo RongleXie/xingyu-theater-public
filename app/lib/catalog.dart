@@ -399,7 +399,12 @@ class _LibrarySnapshot {
 /// Queue operations by absolute path and lock a separate file across windows
 /// so replacing the JSON atomically cannot invalidate the lock.
 class Library extends ChangeNotifier {
-  Library(File file) : _file = file, _session = null;
+  Library(File file, {File? profileFile})
+    : _file = file,
+      _profileFile = profileFile,
+      _session = null;
+
+  final File? _profileFile;
 
   /// Deliberately has no disk path, even if storage recovers later.
   Library._sessionOnly(_LibrarySnapshot snapshot)
@@ -501,8 +506,9 @@ class Library extends ChangeNotifier {
   File? get downloadsFile =>
       _file == null ? null : File('$_absolutePath.downloads.json');
 
-  File? get profilesFile =>
-      _file == null ? null : File('$_absolutePath.profiles.json');
+  File? get profilesFile => _file == null
+      ? null
+      : (_profileFile ?? File('$_absolutePath.profiles.json'));
 
   /// Cache updates across windows share a queue and lock separate from the
   /// profile. A temporary library never has a disk cache.
