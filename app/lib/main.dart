@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'catalog.dart';
+import 'download_store.dart';
 import 'hongguo.dart';
 import 'hongguo_feed.dart';
 import 'hongguo_panel.dart';
@@ -142,6 +143,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       return images;
     },
   );
+  DownloadStore? downloads;
   final search = TextEditingController();
   final onlineSearch = TextEditingController();
   bool onlineLoading = false, onlineFailed = false;
@@ -168,6 +170,10 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       );
     }
     final preferences = library.preferences;
+    if (library.downloadsFile case final file?) {
+      downloads = DownloadStore(file);
+      unawaited(downloads!.load());
+    }
     columns = preferences.columns;
     posterGap = preferences.gap;
     showBackdrop = preferences.backdrop;
@@ -407,6 +413,106 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> backupDialog() async {
+    final controller = TextEditingController();
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('片库备份'),
+          content: SizedBox(
+            width: 520,
+            child: TextField(
+              controller: controller,
+              minLines: 5,
+              maxLines: 10,
+              decoration: const InputDecoration(
+                hintText: '导入时粘贴 JSON。导出会复制到剪贴板。',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(
+                  ClipboardData(text: await library.exportJson()),
+                );
+                if (context.mounted) Navigator.pop(context);
+              },
+              child: const Text('导出并复制'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                try {
+                  await library.importJson(controller.text);
+                  if (context.mounted) Navigator.pop(context);
+                } catch (error) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context)
+                        .showSnackBar(SnackBar(content: Text('导入失败：$error')));
+                  }
+                }
+              },
+              child: const Text('导入'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  Future<void> downloadsDialog() async {
+    final store = downloads;
+    if (store == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('临时片库不支持下载任务')));
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('下载任务'),
+        content: AnimatedBuilder(
+          animation: store,
+          builder: (context, _) => SizedBox(
+            width: 520,
+            child: store.jobs.isEmpty
+                ? const Text('还没有下载任务')
+                : ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final job in store.jobs)
+                        ListTile(
+                          title: Text(job.episodeId),
+                          subtitle: Text(
+                            job.state.name +
+                                ' · ' +
+                                job.bytes.toString() +
+                                '/' +
+                                job.total.toString(),
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => unawaited(store.remove(job.id)),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void back() {
     if (showRemote) {
       setState(() => showRemote = false);
@@ -504,6 +610,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     onlineEntry.dispose();
     search.removeListener(queryChanged);
     search.dispose();
+    downloads?.dispose();
     onlineSearch.dispose();
     super.dispose();
   }

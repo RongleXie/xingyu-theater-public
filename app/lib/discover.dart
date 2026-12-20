@@ -893,6 +893,16 @@ extension _Discover on _LoungeState {
                                     saveSettings(backdrop: v);
                                   },
                                 ),
+                                link(
+                                  '导出 / 导入片库',
+                                  () => unawaited(backupDialog()),
+                                  icon: Icons.import_export,
+                                ),
+                                link(
+                                  '下载任务',
+                                  () => unawaited(downloadsDialog()),
+                                  icon: Icons.download_outlined,
+                                ),
                                 link('手机遥控', pairing, icon: Icons.phonelink),
                                 link('返回发现', back, icon: Icons.arrow_back),
                               ] else ...[

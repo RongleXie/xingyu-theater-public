@@ -6,6 +6,7 @@ import 'package:video_player/video_player.dart';
 
 import 'catalog.dart';
 import 'hongguo.dart';
+import 'media.dart';
 import 'online.dart';
 
 /// The native player boundary is also the injection point for deterministic tests.
@@ -101,10 +102,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     PlaybackBackend Function(Episode)? factory,
     OnlineSource? source,
     HongguoSource? hongguo,
+    MediaResolver? resolver,
     PlaybackBackend Function(Uri)? networkFactory,
   }) : _factory = factory ?? _VideoBackend.new,
        _source = source ?? const BlenderSource(),
        _hongguo = hongguo ?? const HongguoSource(),
+       _resolver = resolver,
        _networkFactory = networkFactory ?? _VideoBackend.network {
     WidgetsBinding.instance.addObserver(this);
   }
@@ -113,6 +116,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   Catalog _catalog;
   final OnlineSource _source;
   final HongguoSource _hongguo;
+  final MediaResolver? _resolver;
   final PlaybackBackend Function(Episode) _factory;
   final PlaybackBackend Function(Uri) _networkFactory;
 
@@ -570,10 +574,14 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     Uri? url;
     if (e.remoteId != null) {
       try {
-        final resolving = e.id.startsWith('hg-')
-            ? _hongguo.resolve(e)
-            : _source.resolve(e);
-        url = await resolving.timeout(_deadline);
+        if (_resolver case final resolver?) {
+          url = (await resolver.resolve(e).timeout(_deadline)).url;
+        } else {
+          final resolving = e.id.startsWith('hg-')
+              ? _hongguo.resolve(e)
+              : _source.resolve(e);
+          url = await resolving.timeout(_deadline);
+        }
       } catch (error) {
         if (!_current(token)) return;
         _lookupError = error;

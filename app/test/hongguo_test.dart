@@ -419,4 +419,16 @@ void main() {
       );
     }
   });
+
+  test('verified public preview exposes the shared media plan', () async {
+    final first = (await HongguoSource(
+      fetch: (_) async => _html(_series()),
+    ).detail('123')).episodes.first;
+    final plan = await HongguoSource(fetch: (_) async => _html(_video()))
+        .resolvePlan(first);
+    expect(plan.episodeId, first.id);
+    expect(plan.lineId, 'preview-360p');
+    expect(plan.quality, 360);
+    expect(plan.url.toString(), _content);
+  });
 }

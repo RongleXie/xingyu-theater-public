@@ -127,6 +127,8 @@ class BlenderSource implements OnlineSource {
           title: title,
           genre: '动画短片',
           pinyin: pinyin,
+          sourceId: 'blender',
+          seasonId: '1',
           summary: description,
           episodes: entries.map((e) => e.episode).toList(),
           posterUrl: entries.map((e) => e.poster).nonNulls.firstOrNull,

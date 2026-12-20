@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'media.dart';
+
 typedef _Json = Map<String, dynamic>;
 
 _Json _object(Object? value) {
@@ -28,7 +30,7 @@ String _id(Object? value) {
 }
 
 @immutable
-class Episode {
+class Episode implements EpisodeLike {
   const Episode._(
     this.id,
     this.title,
@@ -36,6 +38,7 @@ class Episode {
     this.remoteId,
     this.originalTitle,
     this.sourceUrl,
+    this.mediaCandidates = const [],
   ]);
 
   factory Episode.online({
@@ -44,6 +47,7 @@ class Episode {
     required String remoteId,
     String? originalTitle,
     Uri? sourceUrl,
+    List<MediaCandidate> mediaCandidates = const [],
   }) => Episode._(
     _id(id),
     _text(title),
@@ -51,6 +55,7 @@ class Episode {
     _text(remoteId),
     _text(originalTitle ?? title),
     sourceUrl,
+    mediaCandidates,
   );
 
   final String id;
@@ -59,6 +64,8 @@ class Episode {
   final String? remoteId;
   final String? originalTitle;
   final Uri? sourceUrl;
+  @override
+  final List<MediaCandidate> mediaCandidates;
 
   factory Episode._parse(_Json data) {
     final asset = _text(data['asset']);
@@ -79,6 +86,9 @@ class Drama {
     this._pinyin,
     List<Episode> episodes, [
     this.posterUrl,
+    this.sourceId = '',
+    this.seasonId = '1',
+    this.metadata = const {},
   ]) : episodes = List.unmodifiable(episodes);
 
   factory Drama.online({
@@ -89,6 +99,9 @@ class Drama {
     required String pinyin,
     required List<Episode> episodes,
     Uri? posterUrl,
+    String sourceId = 'blender',
+    String seasonId = '1',
+    Map<String, Object?> metadata = const {},
   }) {
     if (episodes.isEmpty || episodes.any((e) => e.remoteId == null)) {
       throw const FormatException('在线合集需要在线剧集');
@@ -101,6 +114,9 @@ class Drama {
       _text(pinyin).toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
       episodes,
       posterUrl,
+      sourceId,
+      seasonId,
+      metadata,
     );
   }
 
@@ -110,6 +126,9 @@ class Drama {
   final String genre;
   final List<Episode> episodes;
   final Uri? posterUrl;
+  final String sourceId;
+  final String seasonId;
+  final Map<String, Object?> metadata;
   bool get isOnline => episodes.first.remoteId != null;
   final String _pinyin;
 
@@ -469,6 +488,9 @@ class Library extends ChangeNotifier {
   File? get hongguoCacheFile =>
       _file == null ? null : File('$_absolutePath.hongguo.json');
 
+  File? get downloadsFile =>
+      _file == null ? null : File('$_absolutePath.downloads.json');
+
   /// Cache updates across windows share a queue and lock separate from the
   /// profile. A temporary library never has a disk cache.
   Future<void> updateHongguoCache(Future<void> Function(File) update) {
@@ -580,6 +602,34 @@ class Library extends ChangeNotifier {
 
   Future<void> load() => _enqueue(
     () => _withFileLock(() async => _publishSnapshot(await _readSnapshot())),
+  );
+
+  /// Export only user state. Download files and transient playback handles are
+  /// intentionally excluded so the result remains portable JSON.
+  Future<String> exportJson() =>
+      _enqueue(() async => jsonEncode((await _readSnapshot()).toJson()));
+
+  /// Validate a complete import before replacing the current snapshot. The
+  /// current file is untouched when JSON or any nested field is invalid.
+  Future<void> importJson(String json) => _enqueue(
+    () => _withFileLock(() async {
+      if (_session != null) {
+        throw StateError('临时片库不能导入到磁盘');
+      }
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      final candidateFile = File('$_absolutePath.import-$stamp');
+      await _LibraryOperation.write.run(
+        () => candidateFile.writeAsString(json, flush: true),
+      );
+      try {
+        final candidate = Library(candidateFile);
+        final snapshot = await candidate._readSnapshot();
+        await _writeSnapshot(snapshot);
+        _publishSnapshot(snapshot);
+      } finally {
+        await candidateFile.delete().catchError((_) => candidateFile);
+      }
+    }),
   );
 
   /// Only at startup, keep the same lock from diagnosis through quarantine.
