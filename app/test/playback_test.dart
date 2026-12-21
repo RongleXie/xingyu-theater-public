@@ -12,6 +12,7 @@ import 'package:xingyu/media.dart';
 import 'package:xingyu/online.dart';
 import 'package:xingyu/playback.dart';
 import 'package:xingyu/main.dart';
+import 'package:xingyu/system_media_session.dart';
 
 class _Source implements OnlineSource {
   _Source(this.lookup);
@@ -173,6 +174,38 @@ class _RouteResolver implements MediaResolver {
       ),
       lineId: lineId ?? 'main',
     );
+  }
+}
+
+class _FakePlaybackMediaSession implements PlaybackMediaSession {
+  PlaybackCommandHandler? onCommand;
+  bool active = false;
+  final snapshots = <SystemMediaSnapshot>[];
+
+  @override
+  bool get supportsBackgroundAudio => true;
+
+  @override
+  Future<void> activate(PlaybackCommandHandler handler) async {
+    onCommand = handler;
+    active = true;
+  }
+
+  @override
+  Future<void> update(SystemMediaSnapshot snapshot) async {
+    snapshots.add(snapshot);
+  }
+
+  @override
+  Future<void> deactivate() async {
+    active = false;
+    onCommand = null;
+  }
+
+  Future<void> dispatch(PlaybackCommand command, {Duration? position}) async {
+    final handler = onCommand;
+    if (handler == null) throw StateError('media session is not active');
+    await handler(command, position: position);
   }
 }
 
@@ -1265,6 +1298,58 @@ void main() {
       expect(playback.playing, isFalse);
       await playback.close();
       expect(library.progress[episodes.first.id], 2);
+    },
+  );
+
+  test(
+    'system media commands keep active playback in the background',
+    () async {
+      final session = _FakePlaybackMediaSession();
+      final backend = queue.first;
+      final p = Playback(
+        library,
+        catalog,
+        factory: (_) => queue.removeAt(0),
+        systemMediaSession: session,
+      );
+      addTearDown(p.dispose);
+
+      await p.select(episodes.first);
+      await Future<void>.delayed(Duration.zero);
+      expect(session.active, isTrue);
+      expect(session.snapshots.last.playing, isTrue);
+
+      backend.value = backend.value.copyWith(isPlaying: false);
+      await Future<void>.delayed(Duration.zero);
+      expect(session.snapshots.last.playing, isFalse);
+      backend.value = backend.value.copyWith(isPlaying: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(session.snapshots.last.playing, isTrue);
+
+      p.didChangeAppLifecycleState(AppLifecycleState.paused);
+      expect(p.playing, isTrue);
+
+      await session.dispatch(PlaybackCommand.pause);
+      expect(p.playing, isFalse);
+      await session.dispatch(PlaybackCommand.play);
+      expect(p.playing, isTrue);
+      await session.dispatch(
+        PlaybackCommand.seekTo,
+        position: const Duration(seconds: 7),
+      );
+      expect(p.position, 7);
+      await session.dispatch(PlaybackCommand.seekBack);
+      expect(p.position, 2);
+      await session.dispatch(PlaybackCommand.seekForward);
+      expect(p.position, 7);
+      await session.dispatch(PlaybackCommand.next);
+      expect(p.episode?.id, episodes[1].id);
+      await session.dispatch(PlaybackCommand.previous);
+      expect(p.episode?.id, episodes.first.id);
+
+      await session.dispatch(PlaybackCommand.stop);
+      expect(p.episode, isNull);
+      expect(session.active, isFalse);
     },
   );
 

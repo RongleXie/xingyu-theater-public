@@ -1,10 +1,14 @@
+import 'package:flutter/foundation.dart';
+
 enum AppCapability { pip, cast, danmaku, backgroundAudio, ohos }
 
 bool supportsCapability(AppCapability capability) => switch (capability) {
+  AppCapability.backgroundAudio =>
+    defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.windows,
   AppCapability.pip ||
   AppCapability.cast ||
   AppCapability.danmaku ||
-  AppCapability.backgroundAudio ||
   AppCapability.ohos => false,
 };
 

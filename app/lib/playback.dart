@@ -9,6 +9,7 @@ import 'hongguo.dart';
 import 'media.dart';
 import 'online.dart';
 import 'playback_features.dart';
+import 'system_media_session.dart';
 
 /// The native player boundary is also the injection point for deterministic tests.
 abstract interface class PlaybackBackend {
@@ -23,8 +24,6 @@ abstract interface class PlaybackBackend {
   Future<void> setSpeed(double speed);
   Future<void> dispose();
 }
-
-enum PlaybackCommand { play, pause, seekBack, seekForward, next }
 
 @visibleForTesting
 PlaybackBackend videoBackendForTesting(VideoPlayerController controller) =>
@@ -110,9 +109,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     PlaybackBackend Function(Uri)? networkFactory,
     PlaybackBackend Function(Uri, Map<String, String>)?
     networkFactoryWithHeaders,
+    PlaybackMediaSession? systemMediaSession,
   }) : _factory = factory ?? _VideoBackend.new,
        _source = source ?? const BlenderSource(),
        _hongguo = hongguo ?? const HongguoSource(),
+       _systemMediaSession = systemMediaSession ?? createPlaybackMediaSession(),
        _networkFactory = networkFactory ?? _VideoBackend.network,
        _networkFactoryWithHeaders =
            networkFactoryWithHeaders ?? _networkWithHeaders {
@@ -124,6 +125,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   final OnlineSource _source;
   final HongguoSource _hongguo;
   final MediaResolver? _resolver;
+  final PlaybackMediaSession _systemMediaSession;
+  bool _systemMediaSessionActive = false;
+  bool? _lastSystemMediaPlaying;
+  Future<void>? _systemMediaSessionActivation;
   final PlaybackBackend Function(Episode) _factory;
   final PlaybackBackend Function(Uri) _networkFactory;
   final PlaybackBackend Function(Uri, Map<String, String>)
@@ -266,6 +271,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       _speedPending = false;
       _speedNotice = notice;
       notifyListeners();
+      unawaited(_updateSystemMediaState(force: true));
       if (resume && active() && _autoplay && !_hidden && !playing) {
         unawaited(play());
       }
@@ -445,6 +451,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       _fail(_generation);
       return;
     }
+    if (_systemMediaSessionActive &&
+        _lastSystemMediaPlaying != value.isPlaying) {
+      unawaited(_updateSystemMediaState());
+    }
     if (_loading || !value.isInitialized) return;
     if (!_introSkipped) {
       final target = _skipRange.targetIntro(position);
@@ -508,6 +518,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _loading = false;
     _autoplay = false;
     _release().ignore();
+    unawaited(_deactivateSystemMediaSession());
     notifyListeners();
   }
 
@@ -735,6 +746,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
           throw StateError('播放器未能开始播放');
         }
       }
+      unawaited(_activateSystemMediaSession());
       late ProgressSession session;
       try {
         final started = await _beginProgress(e.id, token, startOver: startOver);
@@ -756,6 +768,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
               ? error.message
               : '观看进度读取失败，请重试';
           _release().ignore();
+          unawaited(_deactivateSystemMediaSession());
           notifyListeners();
         }
         return;
@@ -773,6 +786,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       if (_autoplay && !_hidden) {
         await _applyDesiredSpeed(token);
       }
+      unawaited(_updateSystemMediaState(force: true));
       if (_current(token)) notifyListeners();
     } catch (error, stack) {
       assert(() {
@@ -914,17 +928,107 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> handleSystemCommand(PlaybackCommand command) async {
+  Future<void> _activateSystemMediaSession() {
+    if (!_systemMediaSession.supportsBackgroundAudio) {
+      return Future<void>.value();
+    }
+    if (_systemMediaSessionActive) {
+      return _updateSystemMediaState(force: true);
+    }
+    final pending = _systemMediaSessionActivation;
+    if (pending != null) return pending;
+    final activation = _startSystemMediaSession();
+    _systemMediaSessionActivation = activation;
+    return activation.whenComplete(() {
+      if (identical(_systemMediaSessionActivation, activation)) {
+        _systemMediaSessionActivation = null;
+      }
+    });
+  }
+
+  Future<void> _startSystemMediaSession() async {
+    try {
+      await _systemMediaSession.activate(handleSystemCommand);
+      _systemMediaSessionActive = true;
+      if (_disposed || episode == null || _backend == null) {
+        await _deactivateSystemMediaSession();
+        return;
+      }
+      await _updateSystemMediaState(force: true);
+    } catch (error) {
+      assert(() {
+        debugPrint('System media session unavailable: ${error.runtimeType}');
+        return true;
+      }());
+      _systemMediaSessionActive = false;
+    }
+  }
+
+  Future<void> _updateSystemMediaState({bool force = false}) async {
+    if (!_systemMediaSessionActive) return;
+    final current = episode;
+    final backend = _backend;
+    if (current == null || backend == null) return;
+    if (!force && _lastSystemMediaPlaying == backend.value.isPlaying) return;
+    Drama? show;
+    for (final item in _catalog.items) {
+      if (item.episodes.any((candidate) => candidate.id == current.id)) {
+        show = item;
+        break;
+      }
+    }
+    try {
+      _lastSystemMediaPlaying = backend.value.isPlaying;
+      await _systemMediaSession.update(
+        SystemMediaSnapshot(
+          title: current.title,
+          album: show?.title ?? '星屿剧场',
+          position: backend.value.position,
+          duration: backend.value.duration,
+          speed: backend.value.playbackSpeed,
+          playing: backend.value.isPlaying,
+        ),
+      );
+    } catch (_) {
+      _lastSystemMediaPlaying = null;
+      await _deactivateSystemMediaSession();
+    }
+  }
+
+  Future<void> _deactivateSystemMediaSession() async {
+    if (!_systemMediaSessionActive) return;
+    _systemMediaSessionActive = false;
+    _lastSystemMediaPlaying = null;
+    try {
+      await _systemMediaSession.deactivate();
+    } catch (_) {
+      // The decoder and progress lifecycle must finish even if OS cleanup fails.
+    }
+  }
+
+  Future<void> handleSystemCommand(
+    PlaybackCommand command, {
+    Duration? position,
+  }) async {
     switch (command) {
       case PlaybackCommand.play:
+        _hidden = false;
         await play();
       case PlaybackCommand.pause:
         await pause();
+      case PlaybackCommand.stop:
+        await close();
       case PlaybackCommand.seekBack:
-        await seek((position - 5).clamp(0, duration).toInt());
+        await seek((this.position - 5).clamp(0, duration).toInt());
       case PlaybackCommand.seekForward:
-        await seek((position + 5).clamp(0, duration).toInt());
+        await seek((this.position + 5).clamp(0, duration).toInt());
+      case PlaybackCommand.seekTo:
+        if (position != null) await seek(position.inSeconds);
+      case PlaybackCommand.previous:
+        _hidden = false;
+        await previous();
       case PlaybackCommand.next:
+        _hidden = false;
         await next();
     }
   }
@@ -950,6 +1054,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     if (!_current(token) || _backend != backend) return;
     final saved = save ? _save() : null;
     notifyListeners();
+    unawaited(_updateSystemMediaState(force: true));
     await saved;
   }
 
@@ -1013,13 +1118,27 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<void> previous() async {
+    final current = episode;
+    if (current == null) return;
+    for (final show in _catalog.items) {
+      final index = show.episodes.indexWhere((e) => e.id == current.id);
+      if (index > 0) await select(show.episodes[index - 1]);
+      return;
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _hidden = false;
     } else if (state != AppLifecycleState.inactive) {
       _hidden = true;
-      unawaited(pause());
+      if (_loading && !playing) {
+        _autoplay = false;
+      } else if (!_systemMediaSessionActive || !playing) {
+        unawaited(pause());
+      }
     }
   }
 
@@ -1043,6 +1162,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     await saved;
     await released.timeout(_deadline, onTimeout: () => false);
+    await _deactivateSystemMediaSession();
   }
 
   @override
@@ -1057,6 +1177,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_save());
     _temporary?.dispose();
     _release().ignore();
+    _deactivateSystemMediaSession().ignore();
     super.dispose();
   }
 }
