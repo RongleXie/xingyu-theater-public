@@ -3,6 +3,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -47,8 +48,21 @@ def post(window, process, message, key=0, flags=0):
         raise RuntimeError('Cannot send input to the release window')
 
 
+def library_file(profile):
+    root = profile / 'studio.xingyu' / '星屿剧场'
+    legacy = root / 'library.json'
+    profiles = root / 'profiles.json'
+    if profiles.exists():
+        value = json.loads(profiles.read_text(encoding='utf-8'))
+        current = value.get('currentId') if isinstance(value, dict) else None
+        if isinstance(current, str) and re.fullmatch(r'[a-z0-9][a-z0-9_-]*', current):
+            active = root / 'profiles' / current / 'library.json'
+            if active.exists():
+                return active
+    return legacy
+
+
 def check(process, profile, previous_owner=0, resume=0):
-    library = profile / 'studio.xingyu' / '星屿剧场' / 'library.json'
     for _ in range(120):
         for parent in windows(process):
             views = windows(process, parent)
@@ -72,6 +86,7 @@ def check(process, profile, previous_owner=0, resume=0):
     for _ in range(80):
         if process.poll() is not None:
             raise RuntimeError('Release exited during playback')
+        library = library_file(profile)
         if library.exists():
             saved = json.loads(library.read_text(encoding='utf-8'))
             owner = saved.get('progressSessionOwners', {}).get('lantern-1', 0)
@@ -115,7 +130,7 @@ def play_and_close(exe, profile, previous_owner=0, resume=0):
                 app.wait(timeout=5)
     if app.returncode:
         raise SystemExit(app.returncode)
-    library = profile / 'studio.xingyu' / '星屿剧场' / 'library.json'
+    library = library_file(profile)
     saved = json.loads(library.read_text(encoding='utf-8'))
     if saved['version'] != 2 or saved['progressSessionOwners']['lantern-1'] != owner:
         raise RuntimeError('Lost playback session on exit')

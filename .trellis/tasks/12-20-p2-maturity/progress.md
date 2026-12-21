@@ -37,4 +37,6 @@
 - 当前分支已修复上述启动与测试问题，应用和测试代码已用 dart fix --apply 清理 84 条 lint，随后 dart fix --dry-run 显示 Nothing to fix，dart format 60 个文件无改动。
 - 本地可运行的 OHOS manifest、发布清单和发布配对 Python 测试均通过，共 3 个用例；check_release.py 和交付校验脚本语法通过。
 - Windows release helper 保留 6 秒启动等待与至少 5 秒续播增长门槛，避免短媒体从头播放也能误通过。
+- 公开 CI 50744088345 已验证格式、Flutter analyze、视觉 golden 和公开边界通过；offline suite 只剩 Slider 回调测试与下载首块暂停竞态。Slider 用真实拖动测试，DownloadStore 改为等待首块或 1 秒有界超时后中止。该轮 Windows 发布构建已通过，播放器检查仍待结果。
+- 该轮 Windows 播放器检查实际失败于验收器读取旧根片库。第二次启动触发管理员片库迁移到 profiles/admin/library.json，检查器仍轮询根 library.json。脚本现按 profiles.json 的 currentId 读取活动片库并校验 ID 边界。
 - 私有 Actions 运行 50737649819 创建后即失败且没有执行步骤，当前账号 Actions 分钟已耗尽。公开 CI 下一轮仍需证明 analyze、offline tests、Windows player、Android、Windows 和 release-pair 全绿。
