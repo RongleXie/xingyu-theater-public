@@ -312,8 +312,8 @@ class Preferences {
     'backdrop': backdrop,
     'autoNext': autoNext,
     if (localOnly) 'localOnly': true,
-    'introSkipSeconds': introSkipSeconds,
-    'outroSkipSeconds': outroSkipSeconds,
+    if (introSkipSeconds > 0) 'introSkipSeconds': introSkipSeconds,
+    if (outroSkipSeconds > 0) 'outroSkipSeconds': outroSkipSeconds,
   };
 }
 
