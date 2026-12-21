@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/media.dart';
+import 'package:xingyu/media.dart';
 
 void main() {
   test('media plan round trips headers subtitles and local flag', () {

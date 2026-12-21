@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/update_manifest.dart';
+import 'package:xingyu/update_manifest.dart';
 
 void main() {
   test('update manifest requires HTTPS and compares versions', () {

@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/download_store.dart';
+import 'package:xingyu/download_store.dart';
 
 void main() {
   late Directory directory;
@@ -64,13 +64,11 @@ void main() {
         ..write('hello')
         ..close();
     });
-    final media = File(directory.path + '/remote.txt');
+    final media = File('${directory.path}/remote.txt');
     await store.enqueue(
       id: 'job-3',
       episodeId: 'tide-3',
-      url: Uri.parse(
-        'http://127.0.0.1:' + server.port.toString() + '/remote.txt',
-      ),
+      url: Uri.parse('http://127.0.0.1:${server.port}/remote.txt'),
       filePath: media.path,
     );
     await store.download('job-3');
@@ -112,13 +110,11 @@ void main() {
           ..close();
       });
 
-      final media = File(directory.path + '/resume.bin');
+      final media = File('${directory.path}/resume.bin');
       await store.enqueue(
         id: 'job-resume',
         episodeId: 'tide-4',
-        url: Uri.parse(
-          'http://127.0.0.1:' + server.port.toString() + '/resume',
-        ),
+        url: Uri.parse('http://127.0.0.1:${server.port}/resume'),
         filePath: media.path,
       );
       final running = store.download('job-resume');
@@ -136,7 +132,7 @@ void main() {
   );
 
   test('download queue rejects a path outside its profile directory', () async {
-    final outside = File(directory.parent.path + '/outside.mp4');
+    final outside = File('${directory.parent.path}/outside.mp4');
     await expectLater(
       store.enqueue(
         id: 'outside',
@@ -149,23 +145,23 @@ void main() {
   });
 
   test('separate store instances preserve each other jobs', () async {
-    final second = DownloadStore(File(directory.path + '/downloads.json'));
+    final second = DownloadStore(File('${directory.path}/downloads.json'));
     await second.load();
     await store.enqueue(
       id: 'job-a',
       episodeId: 'tide-6',
       url: Uri.parse('https://example.test/a.mp4'),
-      filePath: directory.path + '/a.mp4',
+      filePath: '${directory.path}/a.mp4',
     );
     await second.enqueue(
       id: 'job-b',
       episodeId: 'tide-7',
       url: Uri.parse('https://example.test/b.mp4'),
-      filePath: directory.path + '/b.mp4',
+      filePath: '${directory.path}/b.mp4',
     );
     second.dispose();
 
-    final restored = DownloadStore(File(directory.path + '/downloads.json'));
+    final restored = DownloadStore(File('${directory.path}/downloads.json'));
     addTearDown(restored.dispose);
     await restored.load();
     expect(restored.jobs.map((job) => job.id).toSet(), {'job-a', 'job-b'});

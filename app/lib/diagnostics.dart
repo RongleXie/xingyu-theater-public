@@ -14,12 +14,12 @@ String redactDiagnostics(String input) {
   var output = input.replaceAllMapped(_url, (match) {
     final value = match.group(0)!;
     final uri = Uri.tryParse(value);
-    return uri == null ? '[地址]' : uri.scheme + '://' + uri.host + '/[已隐藏]';
+    return uri == null ? '[地址]' : '${uri.scheme}://${uri.host}/[已隐藏]';
   });
   output = output.replaceAllMapped(
     _field,
     (match) => _secretKey.hasMatch(match.group(1)!)
-        ? match.group(1)! + '[已隐藏]'
+        ? '${match.group(1)!}[已隐藏]'
         : match.group(0)!,
   );
   return output;

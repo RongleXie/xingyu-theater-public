@@ -14,8 +14,9 @@ List<DanmakuCue> parseDanmakuJson(Object? value) {
   if (value is! List) return const [];
   final cues = <DanmakuCue>[];
   for (final item in value) {
-    if (item is! Map || item['timeMs'] is! int || item['text'] is! String)
+    if (item is! Map || item['timeMs'] is! int || item['text'] is! String) {
       continue;
+    }
     final text = (item['text'] as String).trim();
     if (text.isEmpty) continue;
     cues.add(

@@ -27,3 +27,14 @@
 - 诊断、更新清单、能力显示还没有接入完整的网络下载和系统安装流程。
 - 代理、崩溃证据、远程停用、弹幕、PiP、投屏、真实观看时长、追剧通知、日历提醒和 OHOS 工程仍未实现。
 - Flutter widget/analyze、Android/Windows 构建和实机平台验收因当前 SDK 缺失尚未执行。
+
+## 2026-12-21 CI 回归修复
+
+- 公开镜像此前缺少 P0/P2 相关 23 个源文件。已从私有 HEAD 重建允许公开的 app 与 workflow 快照，并通过 check_public_snapshot.py 与 verify_delivery.py。私有源 105 项、公开源 104 项，文件差异为空，排除项为本地渲染测试。
+- DownloadStore 续传测试复现暂停与响应 chunk 的竞态后，暂停路径等待已刷新的首个 chunk，并在打开锁文件前重新创建元数据目录。
+- 发布检查器对续播进度过于苛刻。短媒体在接近末尾时完成会把进度归零，故第一进程只需一个已落盘检查点，第二进程必须保留正常的 6 秒启动等待并在媒体结束前确认进度增长。
+- 公开 CI 50738651669 的格式检查通过，Windows Release 编译通过。失败证据包括 path_provider 被测试注入绕过时仍被调用、widget fake 启动了真实下载文件 I/O、两个测试断言与当前线路/片尾跳过契约不符，以及 84 条可自动修复的 lint info。
+- 当前分支已修复上述启动与测试问题，应用和测试代码已用 dart fix --apply 清理 84 条 lint，随后 dart fix --dry-run 显示 Nothing to fix，dart format 60 个文件无改动。
+- 本地可运行的 OHOS manifest、发布清单和发布配对 Python 测试均通过，共 3 个用例；check_release.py 和交付校验脚本语法通过。
+- Windows release helper 保留 6 秒启动等待与至少 5 秒续播增长门槛，避免短媒体从头播放也能误通过。
+- 私有 Actions 运行 50737649819 创建后即失败且没有执行步骤，当前账号 Actions 分钟已耗尽。公开 CI 下一轮仍需证明 analyze、offline tests、Windows player、Android、Windows 和 release-pair 全绿。

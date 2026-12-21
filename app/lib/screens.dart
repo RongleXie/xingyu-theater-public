@@ -173,7 +173,7 @@ extension _Screens on _LoungeState {
                                 for (final season in d.seasons)
                                   link(
                                     season.upcoming
-                                        ? season.label + ' · 待上线'
+                                        ? '${season.label} · 待上线'
                                         : season.label,
                                     season.upcoming || season.episodes.isEmpty
                                         ? null

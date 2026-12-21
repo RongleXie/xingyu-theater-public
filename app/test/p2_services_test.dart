@@ -2,12 +2,12 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/crash_evidence.dart';
-import '../lib/danmaku.dart';
-import '../lib/diagnostics.dart';
-import '../lib/notifications.dart';
-import '../lib/proxy_settings.dart';
-import '../lib/remote_switch.dart';
+import 'package:xingyu/crash_evidence.dart';
+import 'package:xingyu/danmaku.dart';
+import 'package:xingyu/diagnostics.dart';
+import 'package:xingyu/notifications.dart';
+import 'package:xingyu/proxy_settings.dart';
+import 'package:xingyu/remote_switch.dart';
 
 void main() {
   test('proxy settings validate manual endpoint and redact diagnostics', () {
@@ -24,7 +24,7 @@ void main() {
   test('crash evidence is redacted and bounded', () async {
     final directory = await Directory.systemTemp.createTemp('xingyu-crash-');
     addTearDown(() => directory.delete(recursive: true));
-    final store = CrashEvidenceStore(File(directory.path + '/crash.json'));
+    final store = CrashEvidenceStore(File('${directory.path}/crash.json'));
     await store.record('token=secret', StackTrace.current);
     final rows = await store.read();
     expect(rows.single.error, isNot(contains('secret')));

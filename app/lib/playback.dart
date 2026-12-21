@@ -106,14 +106,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     PlaybackBackend Function(Episode)? factory,
     OnlineSource? source,
     HongguoSource? hongguo,
-    MediaResolver? resolver,
+    this._resolver,
     PlaybackBackend Function(Uri)? networkFactory,
     PlaybackBackend Function(Uri, Map<String, String>)?
     networkFactoryWithHeaders,
   }) : _factory = factory ?? _VideoBackend.new,
        _source = source ?? const BlenderSource(),
        _hongguo = hongguo ?? const HongguoSource(),
-       _resolver = resolver,
        _networkFactory = networkFactory ?? _VideoBackend.network,
        _networkFactoryWithHeaders =
            networkFactoryWithHeaders ?? _networkWithHeaders {

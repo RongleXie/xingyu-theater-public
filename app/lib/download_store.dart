@@ -150,7 +150,7 @@ class DownloadStore extends ChangeNotifier {
     }
     for (final job in _jobs.values.toList()) {
       if (job.state != DownloadState.downloading) continue;
-      final part = File(job.filePath + '.part');
+      final part = File('${job.filePath}.part');
       final bytes = await part.exists() ? await part.length() : job.bytes;
       _jobs[job.id] = job.copyWith(
         state: DownloadState.paused,
@@ -179,7 +179,7 @@ class DownloadStore extends ChangeNotifier {
 
   Future<void> _write() async {
     await _file.parent.create(recursive: true);
-    final lockFile = File(_file.path + '.lock');
+    final lockFile = File('${_file.path}.lock');
     // The metadata directory can disappear during a paused transfer or
     // profile cleanup. Recreate it immediately before opening the lock as
     // well as before writing.
@@ -334,7 +334,7 @@ class DownloadStore extends ChangeNotifier {
       _notify();
       return;
     }
-    final part = File(job.filePath + '.part');
+    final part = File('${job.filePath}.part');
     final offset = await part.exists() ? await part.length() : 0;
     _jobs[id] = job.copyWith(
       state: DownloadState.downloading,
@@ -359,18 +359,12 @@ class DownloadStore extends ChangeNotifier {
         return;
       }
       if (offset > 0) {
-        request.headers.set(
-          HttpHeaders.rangeHeader,
-          'bytes=' + offset.toString() + '-',
-        );
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$offset-');
       }
       final response = await request.close();
       if (response.statusCode != HttpStatus.ok &&
           response.statusCode != HttpStatus.partialContent) {
-        throw HttpException(
-          'HTTP ' + response.statusCode.toString(),
-          uri: job.url,
-        );
+        throw HttpException('HTTP ${response.statusCode}', uri: job.url);
       }
       final start = response.statusCode == HttpStatus.ok ? 0 : offset;
       if (response.statusCode == HttpStatus.partialContent && offset > 0) {
@@ -442,7 +436,7 @@ class DownloadStore extends ChangeNotifier {
             ? error.message.toString()
             : error is HttpException
             ? 'HTTP 请求失败'
-            : '下载失败（' + error.runtimeType.toString() + '）',
+            : '下载失败（${error.runtimeType}）',
       );
       _dirtyIds.add(id);
       await _write();
@@ -465,7 +459,7 @@ class DownloadStore extends ChangeNotifier {
       final job = _jobs.remove(id);
       if (job == null) return;
       final file = File(job.filePath);
-      final part = File(job.filePath + '.part');
+      final part = File('${job.filePath}.part');
       if (await file.exists()) await file.delete();
       if (await part.exists()) await part.delete();
       _deletedIds.add(id);
