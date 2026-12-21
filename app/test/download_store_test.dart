@@ -76,39 +76,36 @@ void main() {
     expect(await media.readAsString(), 'hello');
   });
 
-  test(
-    'resumes a partial transfer with only the remaining bytes',
-    () async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      addTearDown(server.close);
-      server.listen((request) async {
-        if (request.headers.value(HttpHeaders.rangeHeader) != 'bytes=5-') {
-          request.response
-            ..statusCode = HttpStatus.requestedRangeNotSatisfiable
-            ..close();
-          return;
-        }
+  test('resumes a partial transfer with only the remaining bytes', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    server.listen((request) async {
+      if (request.headers.value(HttpHeaders.rangeHeader) != 'bytes=5-') {
         request.response
-          ..statusCode = HttpStatus.partialContent
-          ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 5-9/10')
-          ..contentLength = 5
-          ..add([6, 7, 8, 9, 10])
+          ..statusCode = HttpStatus.requestedRangeNotSatisfiable
           ..close();
-      });
+        return;
+      }
+      request.response
+        ..statusCode = HttpStatus.partialContent
+        ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 5-9/10')
+        ..contentLength = 5
+        ..add([6, 7, 8, 9, 10])
+        ..close();
+    });
 
-      final media = File('${directory.path}/resume.bin');
-      await File('${media.path}.part').writeAsBytes([1, 2, 3, 4, 5]);
-      await store.enqueue(
-        id: 'job-resume',
-        episodeId: 'tide-4',
-        url: Uri.parse('http://127.0.0.1:${server.port}/resume'),
-        filePath: media.path,
-      );
-      await store.download('job-resume');
-      expect(store.jobs.single.state, DownloadState.completed);
-      expect(await media.readAsBytes(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    },
-  );
+    final media = File('${directory.path}/resume.bin');
+    await File('${media.path}.part').writeAsBytes([1, 2, 3, 4, 5]);
+    await store.enqueue(
+      id: 'job-resume',
+      episodeId: 'tide-4',
+      url: Uri.parse('http://127.0.0.1:${server.port}/resume'),
+      filePath: media.path,
+    );
+    await store.download('job-resume');
+    expect(store.jobs.single.state, DownloadState.completed);
+    expect(await media.readAsBytes(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
 
   test('download queue rejects a path outside its profile directory', () async {
     final outside = File('${directory.parent.path}/outside.mp4');
