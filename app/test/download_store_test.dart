@@ -89,7 +89,6 @@ void main() {
         if (requests == 1) {
           request.response
             ..statusCode = HttpStatus.ok
-            ..contentLength = 10
             ..add([1, 2, 3, 4, 5]);
           await request.response.flush();
           firstChunkSent.complete();

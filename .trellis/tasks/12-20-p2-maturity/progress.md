@@ -40,4 +40,5 @@
 - 公开 CI 50744088345 已验证格式、Flutter analyze、视觉 golden 和公开边界通过；offline suite 只剩 Slider fake backend 与下载首块暂停测试竞态。窗口测试预加载复用同一个 fake decoder 会错误释放活动播放器，现改为每次工厂调用创建独立 decoder。下载测试会等首块到达客户端后再暂停，错误 Range 响应现在立即返回 416，避免测试挂起。该轮 Windows 发布构建已通过。
 - 该轮 Windows 播放器检查实际失败于验收器读取旧根片库。第二次启动触发管理员片库迁移到 profiles/admin/library.json，检查器仍轮询根 library.json。脚本现按 profiles.json 的 currentId 读取活动片库并校验 ID 边界。
 - 公开 CI 50746673205 验证格式、analyze、golden 和 Windows Release 构建通过。offline suite 的 Slider 测试仍因 fake decoder 被同一实例预加载而释放；下载测试未等客户端实际收到第一块就发起暂停。Windows 首个空 profile 续播通过，legacy profile 二次启动仍读旧根库，现修复 localOnly 下的活动 profile 选择并补迁移后重启回归。
+- 公开 CI 50748764999 验证 Windows Release 构建和播放器检查通过，首次与 legacy profile 的跨进程续播均通过；Linux format、analyze、golden 和公开边界通过。offline suite 只剩暂停续传测试服务器以 Content-Length 声明完整 10 字节却停在 5 字节，改成 chunked 响应后再验证暂停点。
 - 私有 Actions 运行 50737649819 创建后即失败且没有执行步骤，当前账号 Actions 分钟已耗尽。公开 CI 下一轮仍需证明 analyze、offline tests、Windows player、Android、Windows 和 release-pair 全绿。
