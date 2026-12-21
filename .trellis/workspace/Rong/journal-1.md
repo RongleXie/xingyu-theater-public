@@ -445,3 +445,25 @@ Completed a full read-only audit. Local main is three commits ahead of origin/ma
 ### Status
 
 [OK] **Completed**
+
+
+## Session 17: P1 media session and public CI
+<!-- trellis-session: v=2 fp=a15103fc9d65222f -->
+
+**Date**: 2026-12-21
+**Task**: P1 media session and public CI
+**Branch**: `main`
+
+### Summary
+
+Implemented Android and Windows system media controls with background playback. Public CI run 50819218026 passed after rerunning the Windows player check. Archived P1 task.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `2ca9d11` | feat: add Android and Windows system media controls |
+
+### Status
+
+[OK] **Completed**

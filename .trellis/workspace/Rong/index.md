@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 16
-- **Last Active**: 2026-12-20
+- **Total Sessions**: 17
+- **Last Active**: 2026-12-21
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~447 | Active |
+| `journal-1.md` | ~469 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 17 | 2026-12-21 | P1 media session and public CI | `2ca9d11` | `main` |
 | 16 | 2026-12-20 | 完成 Xingguo 与 guoapp 功能差距分析 | `e313f86` | `main` |
 | 15 | 2026-12-19 | 完成发布准备清理 | `1dfc18b` | `main` |
 | 14 | 2026-12-19 | Full Xingyu State Audit | `48326bf` | `main` |
