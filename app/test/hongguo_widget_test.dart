@@ -36,6 +36,14 @@ class _Source implements HongguoSource {
     if (checking != null) return checking!.future;
     return Uri.https('hongguoduanju.com', '/video/public/v1_first/360p.mp4');
   }
+
+  @override
+  Future<MediaPlan> resolvePlan(Episode episode) async => MediaPlan(
+    episodeId: episode.id,
+    url: await resolve(episode),
+    lineId: 'preview-360p',
+    quality: 360,
+  );
 }
 
 void main() {
