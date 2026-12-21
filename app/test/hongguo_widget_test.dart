@@ -8,6 +8,7 @@ import 'package:xingyu/hongguo.dart';
 import 'package:xingyu/hongguo_feed.dart';
 import 'package:xingyu/hongguo_panel.dart';
 import 'package:xingyu/main.dart';
+import 'package:xingyu/media.dart';
 
 class _Source implements HongguoSource {
   final requests = <String>[];

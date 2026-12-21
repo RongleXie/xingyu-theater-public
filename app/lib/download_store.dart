@@ -179,7 +179,12 @@ class DownloadStore extends ChangeNotifier {
 
   Future<void> _write() async {
     await _file.parent.create(recursive: true);
-    final lock = await File(_file.path + '.lock').open(mode: FileMode.append);
+    final lockFile = File(_file.path + '.lock');
+    // The metadata directory can disappear during a paused transfer or
+    // profile cleanup. Recreate it immediately before opening the lock as
+    // well as before writing.
+    await lockFile.parent.create(recursive: true);
+    final lock = await lockFile.open(mode: FileMode.append);
     await lock.lock(FileLock.exclusive);
     try {
       final merged = <String, DownloadJob>{};
@@ -247,6 +252,15 @@ class DownloadStore extends ChangeNotifier {
     final active = _activeDownloads[id];
     if (active != null) {
       active.pauseRequested = true;
+      // Give an already flushed response chunk a turn to reach the downloader
+      // before aborting the socket. This preserves the partial .part file and
+      // makes the next request carry the correct Range header.
+      for (var attempt = 0; attempt < 10; attempt++) {
+        if (active.finished.isCompleted || (_jobs[id]?.bytes ?? 0) > 0) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
       active.request?.abort();
       await active.finished.future;
       return;

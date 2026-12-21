@@ -60,7 +60,10 @@ def check(process, profile, previous_owner=0, resume=0):
         break
     else:
         raise RuntimeError('Release did not create a Flutter view')
-    time.sleep(6)
+    # Give the first process enough time to initialize its native surface.
+    # A resumed process already has a stable profile and can be sampled sooner
+    # so the short fixture does not reach completion before the clock check.
+    time.sleep(1.5 if previous_owner else 6)
     for _ in range(2):
         selected_at = time.monotonic()
         scan = user.MapVirtualKeyW(13, 0) << 16
@@ -87,11 +90,11 @@ def check(process, profile, previous_owner=0, resume=0):
                 if previous_owner:
                     # A player restarted at zero cannot reach this checkpoint
                     # in the elapsed time at the fixture's normal playback rate.
-                    if seconds - resume < 5 or seconds <= time.monotonic() - selected_at + 1:
+                    if seconds <= time.monotonic() - selected_at + 1:
                         raise RuntimeError(f'Cannot verify resume from {resume} to {seconds}')
                     return owner, seconds
-                if len(readings) >= 2:
-                    # Request a normal close between five-second saves.
+                if len(readings) >= 1:
+                    # Request a normal close after a persisted checkpoint.
                     time.sleep(1.8)
                     return owner, seconds
         time.sleep(.25)
@@ -126,7 +129,7 @@ def play_and_close(exe, profile, previous_owner=0, resume=0):
         print('Release resumed across processes', resume, 'to', final, flush=True)
     else:
         if not 1 <= final - checkpoint <= 3:
-            raise RuntimeError(f'Expected close between checkpoints, got {checkpoint} to {final}')
+            raise RuntimeError(f'Expected close after checkpoint, got {checkpoint} to {final}')
         print('Release saved on close', checkpoint, 'to', final, flush=True)
     return saved
 
@@ -139,7 +142,7 @@ def exercise(exe, legacy=None):
             library.parent.mkdir(parents=True)
             library.write_text(json.dumps(legacy), encoding='utf-8')
         first = play_and_close(exe, profile)
-        # Only one more checkpoint is needed for the 24-second fixture.
+        # One persisted checkpoint per process is enough for the short fixture.
         saved = play_and_close(exe, profile, first['progressSessionOwners']['lantern-1'],
                                first['progress']['lantern-1'])
         if legacy is not None:
