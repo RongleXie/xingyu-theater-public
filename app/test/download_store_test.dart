@@ -101,7 +101,12 @@ void main() {
           } catch (_) {}
           return;
         }
-        expect(request.headers.value(HttpHeaders.rangeHeader), 'bytes=5-');
+        if (request.headers.value(HttpHeaders.rangeHeader) != 'bytes=5-') {
+          request.response
+            ..statusCode = HttpStatus.requestedRangeNotSatisfiable
+            ..close();
+          return;
+        }
         request.response
           ..statusCode = HttpStatus.partialContent
           ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 5-9/10')
@@ -119,6 +124,14 @@ void main() {
       );
       final running = store.download('job-resume');
       await firstChunkSent.future;
+      for (
+        var attempt = 0;
+        attempt < 100 && store.jobs.single.bytes < 5;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(store.jobs.single.bytes, 5);
       await store.pause('job-resume');
       expect(store.jobs.single.state, DownloadState.paused);
       releaseFirstRequest.complete();

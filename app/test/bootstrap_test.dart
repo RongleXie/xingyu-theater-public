@@ -45,6 +45,43 @@ void main() {
     expect(file.existsSync(), isFalse);
   });
 
+  testWidgets('local-only restart keeps the migrated profile library', (
+    tester,
+  ) async {
+    final profilesFile = File.fromUri(profile.uri.resolve('profiles.json'));
+    final legacyFile = File.fromUri(profile.uri.resolve('library.json'));
+    legacyFile.parent.createSync(recursive: true);
+    legacyFile.writeAsStringSync(
+      '{"version":1,"favorites":["roof"],"following":[],"reserved":[],"history":[],"progress":{"tide-1":7}}',
+    );
+
+    Future<Library> launchProfile() async {
+      rootBundle.evict('assets/catalog.json');
+      rootBundle.evict('remote_web/index.html');
+      await tester.pumpWidget(
+        Theater(profilesFile: profilesFile, localOnly: true),
+      );
+      for (var i = 0; i < 200 && find.byType(Lounge).evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.byType(Lounge), findsOneWidget);
+      return tester.widget<Lounge>(find.byType(Lounge)).library;
+    }
+
+    final migrated = await launchProfile();
+    expect(migrated.progress['tide-1'], 7);
+    await tester.runAsync(() => migrated.saveProgress('lantern-1', 4));
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    final reopened = await launchProfile();
+    expect(reopened.progress['tide-1'], 7);
+    expect(reopened.progress['lantern-1'], 4);
+    expect(legacyFile.readAsStringSync(), contains('"tide-1":7'));
+  });
+
   testWidgets('damaged library shows its backup name', (tester) async {
     file.parent.createSync(recursive: true);
     const original = [0xff, 0xfe, 0, 42];

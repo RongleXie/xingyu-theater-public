@@ -252,13 +252,6 @@ class DownloadStore extends ChangeNotifier {
     final active = _activeDownloads[id];
     if (active != null) {
       active.pauseRequested = true;
-      // Preserve the first response chunk when the server has already sent it.
-      // The timeout keeps pause bounded when the connection is idle.
-      await Future.any([
-        active.firstChunk.future,
-        active.finished.future,
-        Future<void>.delayed(const Duration(seconds: 1)),
-      ]);
       active.request?.abort();
       await active.finished.future;
       return;
@@ -386,7 +379,6 @@ class DownloadStore extends ChangeNotifier {
         await for (final chunk in response) {
           sink.add(chunk);
           bytes += chunk.length;
-          if (!active.firstChunk.isCompleted) active.firstChunk.complete();
           _jobs[id] = (_jobs[id] ?? job).copyWith(
             state: DownloadState.downloading,
             bytes: bytes,
@@ -519,7 +511,6 @@ class DownloadStore extends ChangeNotifier {
 
 class _ActiveDownload {
   final finished = Completer<void>();
-  final firstChunk = Completer<void>();
   HttpClientRequest? request;
   bool pauseRequested = false;
 }
