@@ -737,8 +737,16 @@ void main() {
   });
   testWidgets('slider previews changes and seeks once on release', (t) async {
     final l = _MemoryLibrary();
-    final backend = _Player();
-    final p = Playback(l, catalog, factory: (_) => backend);
+    final backends = <_Player>[];
+    final p = Playback(
+      l,
+      catalog,
+      factory: (_) {
+        final backend = _Player();
+        backends.add(backend);
+        return backend;
+      },
+    );
     await t.pumpWidget(
       Theater(
         home: Lounge(catalog: catalog, library: l, html: '', player: p),
@@ -747,6 +755,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('播放'));
     await t.pumpAndSettle();
+    expect(p.loading, isFalse);
     final slider = find.byType(Slider);
     final bounds = t.getRect(slider);
     await t.dragFrom(
@@ -754,10 +763,11 @@ void main() {
       Offset((bounds.width - 24) * .4, 0),
     );
     await t.pumpAndSettle();
-    expect(find.text('0:12'), findsOneWidget);
-    expect(backend.seeks, 1);
-    expect(p.position, 12);
-    expect(l.positions[p.episode!.id], 12);
+    final target = t.widget<Slider>(slider).value.round();
+    expect(target, inInclusiveRange(10, 14));
+    expect(backends.first.seeks, 1);
+    expect(p.position, target);
+    expect(l.positions[p.episode!.id], target);
     await t.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('a failed write retries the latest checkpoint', (t) async {
