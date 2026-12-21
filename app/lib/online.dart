@@ -102,6 +102,7 @@ class BlenderSource implements OnlineSource {
           originalTitle: name,
           remoteId: id,
           sourceUrl: Uri.https(_host, '/videos/watch/$id'),
+          sourceId: 'blender',
         ),
         poster: preview is String && _preview.hasMatch(preview)
             ? Uri.https(_host, preview)

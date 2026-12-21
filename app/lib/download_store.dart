@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -74,7 +75,9 @@ class DownloadJob {
       throw const FormatException('下载任务缺少标识或地址');
     }
     final url = Uri.tryParse(urlText);
-    if (url == null || !url.hasScheme) throw const FormatException('下载地址无效');
+    if (url == null || (url.scheme != 'http' && url.scheme != 'https')) {
+      throw const FormatException('下载地址无效');
+    }
     final stateText = json['state'] as String? ?? DownloadState.queued.name;
     final state = DownloadState.values.firstWhere(
       (value) => value.name == stateText,
@@ -98,12 +101,22 @@ class DownloadJob {
 }
 
 class DownloadStore extends ChangeNotifier {
-  DownloadStore(this._file);
+  DownloadStore(this._file, {Directory? mediaDirectory})
+    : _mediaDirectory = mediaDirectory ?? _file.absolute.parent;
 
   final File _file;
+  final Directory _mediaDirectory;
   final _jobs = <String, DownloadJob>{};
+  final _dirtyIds = <String>{};
+  final _deletedIds = <String>{};
   Future<void> _tail = Future<void>.value();
+  final _activeDownloads = <String, _ActiveDownload>{};
   bool _loaded = false;
+  bool _disposed = false;
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
 
   List<DownloadJob> get jobs => List.unmodifiable(_jobs.values);
   List<DownloadJob> get completed =>
@@ -117,8 +130,10 @@ class DownloadStore extends ChangeNotifier {
 
   Future<void> _ensureLoaded() async {
     if (_loaded) return;
-    _loaded = true;
-    if (!await _file.exists()) return;
+    if (!await _file.exists()) {
+      _loaded = true;
+      return;
+    }
     final decoded = jsonDecode(await _file.readAsString());
     if (decoded is! Map ||
         decoded['version'] != 1 ||
@@ -129,28 +144,77 @@ class DownloadStore extends ChangeNotifier {
     for (final item in decoded['jobs'] as List) {
       if (item is Map) {
         final job = DownloadJob.fromJson(Map<String, Object?>.from(item));
+        _validateMediaPath(job.filePath);
         _jobs[job.id] = job;
       }
     }
-    notifyListeners();
+    for (final job in _jobs.values.toList()) {
+      if (job.state != DownloadState.downloading) continue;
+      final part = File(job.filePath + '.part');
+      final bytes = await part.exists() ? await part.length() : job.bytes;
+      _jobs[job.id] = job.copyWith(
+        state: DownloadState.paused,
+        bytes: bytes,
+        error: '',
+      );
+      _dirtyIds.add(job.id);
+    }
+    if (_dirtyIds.isNotEmpty) await _write();
+    _loaded = true;
+    _notify();
   }
 
   Future<void> load() => _enqueue(_ensureLoaded);
+
+  Future<void> pauseAll() async {
+    final active = <String>{
+      ..._activeDownloads.keys,
+      for (final job in _jobs.values)
+        if (job.state == DownloadState.downloading) job.id,
+    };
+    await Future.wait([for (final id in active) pause(id)]);
+  }
+
+  Future<void> flush() => _tail;
 
   Future<void> _write() async {
     await _file.parent.create(recursive: true);
     final lock = await File(_file.path + '.lock').open(mode: FileMode.append);
     await lock.lock(FileLock.exclusive);
     try {
+      final merged = <String, DownloadJob>{};
+      if (await _file.exists()) {
+        final persisted = jsonDecode(await _file.readAsString());
+        if (persisted is Map &&
+            persisted['version'] == 1 &&
+            persisted['jobs'] is List) {
+          for (final item in persisted['jobs'] as List) {
+            if (item is! Map) continue;
+            final job = DownloadJob.fromJson(Map<String, Object?>.from(item));
+            if (!_dirtyIds.contains(job.id) && !_deletedIds.contains(job.id)) {
+              merged[job.id] = job;
+            }
+          }
+        }
+      }
+      for (final id in _dirtyIds) {
+        final job = _jobs[id];
+        if (job != null) merged[id] = job;
+      }
       final temp = File('${_file.path}.tmp');
       await temp.writeAsString(
         jsonEncode({
           'version': 1,
-          'jobs': [for (final job in _jobs.values) job.toJson()],
+          'jobs': [for (final job in merged.values) job.toJson()],
         }),
         flush: true,
       );
       await temp.rename(_file.path);
+      _jobs
+        ..clear()
+        ..addAll(merged);
+      _dirtyIds.clear();
+      _deletedIds.clear();
     } finally {
       await lock.close();
     }
@@ -163,6 +227,7 @@ class DownloadStore extends ChangeNotifier {
     required String filePath,
   }) => _enqueue(() async {
     await _ensureLoaded();
+    _validateMediaPath(filePath);
     final current = _jobs[id];
     if (current != null) return current;
     final job = DownloadJob(
@@ -172,12 +237,23 @@ class DownloadStore extends ChangeNotifier {
       filePath: filePath,
     );
     _jobs[id] = job;
+    _dirtyIds.add(id);
     await _write();
-    notifyListeners();
+    _notify();
     return job;
   });
 
-  Future<void> pause(String id) => _transition(id, DownloadState.paused);
+  Future<void> pause(String id) async {
+    final active = _activeDownloads[id];
+    if (active != null) {
+      active.pauseRequested = true;
+      active.request?.abort();
+      await active.finished.future;
+      return;
+    }
+    await _transition(id, DownloadState.paused);
+  }
+
   Future<void> resume(String id) =>
       _transition(id, DownloadState.queued, clearError: true);
   Future<void> retry(String id) =>
@@ -199,8 +275,9 @@ class DownloadStore extends ChangeNotifier {
       total: total,
       error: '',
     );
+    _dirtyIds.add(id);
     await _write();
-    notifyListeners();
+    _notify();
   });
 
   Future<void> complete(String id, {int? total}) => _transition(
@@ -211,10 +288,38 @@ class DownloadStore extends ChangeNotifier {
     clearError: true,
   );
 
-  Future<void> download(String id) => _enqueue(() async {
+  Future<void> download(String id) {
+    final current = _activeDownloads[id];
+    if (current != null) return current.finished.future;
+    final active = _ActiveDownload();
+    _activeDownloads[id] = active;
+    return _enqueue(() async {
+      try {
+        await _download(id, active);
+      } finally {
+        if (identical(_activeDownloads[id], active)) {
+          _activeDownloads.remove(id);
+        }
+        if (!active.finished.isCompleted) active.finished.complete();
+      }
+    });
+  }
+
+  Future<void> _download(String id, _ActiveDownload active) async {
     await _ensureLoaded();
     final job = _require(id);
     if (job.completed) return;
+    final destination = File(job.filePath);
+    if (await destination.exists()) {
+      _jobs[id] = job.copyWith(
+        state: DownloadState.failed,
+        error: '下载目标已存在，请删除后重试',
+      );
+      _dirtyIds.add(id);
+      await _write();
+      _notify();
+      return;
+    }
     final part = File(job.filePath + '.part');
     final offset = await part.exists() ? await part.length() : 0;
     _jobs[id] = job.copyWith(
@@ -222,10 +327,20 @@ class DownloadStore extends ChangeNotifier {
       bytes: offset,
       error: '',
     );
+    _dirtyIds.add(id);
     await _write();
     final client = HttpClient();
     try {
       final request = await client.getUrl(job.url);
+      active.request = request;
+      if (active.pauseRequested) {
+        request.abort();
+        _jobs[id] = _jobs[id]!.copyWith(state: DownloadState.paused, error: '');
+        _dirtyIds.add(id);
+        await _write();
+        _notify();
+        return;
+      }
       if (offset > 0) {
         request.headers.set(
           HttpHeaders.rangeHeader,
@@ -241,6 +356,15 @@ class DownloadStore extends ChangeNotifier {
         );
       }
       final start = response.statusCode == HttpStatus.ok ? 0 : offset;
+      if (response.statusCode == HttpStatus.partialContent && offset > 0) {
+        final contentRange = response.headers.value(
+          HttpHeaders.contentRangeHeader,
+        );
+        if (contentRange == null ||
+            !contentRange.startsWith('bytes $offset-')) {
+          throw const FormatException('服务器返回了不匹配的续传范围');
+        }
+      }
       final total = response.contentLength > 0
           ? start + response.contentLength
           : job.total;
@@ -258,11 +382,27 @@ class DownloadStore extends ChangeNotifier {
             bytes: bytes,
             total: total,
           );
-          notifyListeners();
+          _dirtyIds.add(id);
+          _notify();
         }
       } finally {
         await sink.flush();
         await sink.close();
+      }
+      if (active.pauseRequested) {
+        _jobs[id] = _jobs[id]!.copyWith(
+          state: DownloadState.paused,
+          bytes: bytes,
+          total: total,
+          error: '',
+        );
+        _dirtyIds.add(id);
+        await _write();
+        _notify();
+        return;
+      }
+      if (total > 0 && bytes != total) {
+        throw const FormatException('下载文件长度与服务器清单不一致');
       }
       await part.rename(job.filePath);
       _jobs[id] = _jobs[id]!.copyWith(
@@ -271,19 +411,29 @@ class DownloadStore extends ChangeNotifier {
         total: total,
         error: '',
       );
+      _dirtyIds.add(id);
       await _write();
-      notifyListeners();
+      _notify();
     } catch (error) {
       _jobs[id] = _jobs[id]!.copyWith(
-        state: DownloadState.failed,
-        error: error.toString(),
+        state: active.pauseRequested
+            ? DownloadState.paused
+            : DownloadState.failed,
+        error: active.pauseRequested
+            ? ''
+            : error is FormatException
+            ? error.message.toString()
+            : error is HttpException
+            ? 'HTTP 请求失败'
+            : '下载失败（' + error.runtimeType.toString() + '）',
       );
+      _dirtyIds.add(id);
       await _write();
-      notifyListeners();
+      _notify();
     } finally {
       client.close(force: true);
     }
-  });
+  }
 
   Future<void> fail(String id, String error) => _transition(
     id,
@@ -291,15 +441,21 @@ class DownloadStore extends ChangeNotifier {
     error: error.trim().isEmpty ? '下载失败' : error.trim(),
   );
 
-  Future<void> remove(String id) => _enqueue(() async {
-    await _ensureLoaded();
-    final job = _jobs.remove(id);
-    if (job == null) return;
-    final file = File(job.filePath);
-    if (await file.exists()) await file.delete();
-    await _write();
-    notifyListeners();
-  });
+  Future<void> remove(String id) async {
+    if (_activeDownloads.containsKey(id)) await pause(id);
+    await _enqueue(() async {
+      await _ensureLoaded();
+      final job = _jobs.remove(id);
+      if (job == null) return;
+      final file = File(job.filePath);
+      final part = File(job.filePath + '.part');
+      if (await file.exists()) await file.delete();
+      if (await part.exists()) await part.delete();
+      _deletedIds.add(id);
+      await _write();
+      _notify();
+    });
+  }
 
   DownloadJob _require(String id) => _jobs[id] ?? (throw StateError('下载任务不存在'));
 
@@ -319,7 +475,40 @@ class DownloadStore extends ChangeNotifier {
       total: total,
       error: clearError ? '' : error,
     );
+    _dirtyIds.add(id);
     await _write();
-    notifyListeners();
+    _notify();
   });
+
+  void _validateMediaPath(String path) {
+    if (path.isEmpty || path.split(RegExp(r'[\\/]')).contains('..')) {
+      throw const FormatException('下载文件路径无效');
+    }
+    final root = _mediaDirectory.absolute.path;
+    final target = File(path).absolute.path;
+    final prefix = root.endsWith(Platform.pathSeparator)
+        ? root
+        : root + Platform.pathSeparator;
+    final normalizedRoot = Platform.isWindows ? prefix.toLowerCase() : prefix;
+    final normalizedTarget = Platform.isWindows ? target.toLowerCase() : target;
+    if (!normalizedTarget.startsWith(normalizedRoot)) {
+      throw const FormatException('下载文件必须保存在用户下载目录内');
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    for (final active in _activeDownloads.values) {
+      active.pauseRequested = true;
+      active.request?.abort();
+    }
+    super.dispose();
+  }
+}
+
+class _ActiveDownload {
+  final finished = Completer<void>();
+  HttpClientRequest? request;
+  bool pauseRequested = false;
 }

@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'catalog.dart';
+import 'app_capabilities.dart';
 import 'download_store.dart';
 import 'diagnostics.dart';
 import 'profile_store.dart';
@@ -17,7 +18,9 @@ import 'hongguo_feed.dart';
 import 'hongguo_panel.dart';
 import 'online.dart';
 import 'playback.dart';
+import 'playback_features.dart';
 import 'remote.dart';
+import 'source_adapter.dart';
 part 'bootstrap.dart';
 part 'lounge_remote.dart';
 part 'online_panel.dart';
@@ -39,9 +42,11 @@ class Theater extends StatelessWidget {
     super.key,
     this.home,
     this.libraryFile,
+    this.profilesFile,
     this.localOnly = false,
   });
   final File? libraryFile;
+  final File? profilesFile;
   final Widget? home;
   final bool localOnly;
   @override
@@ -80,7 +85,7 @@ class Theater extends StatelessWidget {
             ),
           ),
         ),
-    home: home ?? _Bootstrap(libraryFile, localOnly: localOnly),
+    home: home ?? _Bootstrap(libraryFile, profilesFile, localOnly: localOnly),
   );
 }
 
@@ -113,6 +118,10 @@ class Lounge extends StatefulWidget {
 class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   late Catalog catalog = widget.catalog;
   Library get library => widget.library;
+  late final SourceAdapterResolver sourceResolver = SourceAdapterResolver(
+    adapters: [BlenderSourceAdapter(source: widget.source)],
+    hongguo: widget.hongguo,
+  );
   late final Playback player =
       widget.player ??
       Playback(
@@ -120,6 +129,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         catalog,
         source: widget.source,
         hongguo: widget.hongguo,
+        resolver: sourceResolver,
       );
   final hongguoPanel = GlobalKey<HongguoPanelState>();
   late final feed = HongguoFeed(widget.hongguo, library);
@@ -147,6 +157,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   );
   DownloadStore? downloads;
   ProfileStore? profiles;
+  Future<void>? _profilesLoading;
+  bool _feedStarted = false;
   final search = TextEditingController();
   final onlineSearch = TextEditingController();
   bool onlineLoading = false, onlineFailed = false;
@@ -157,6 +169,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   double posterGap = 31.4;
   bool showBackdrop = true;
   bool controlsVisible = true;
+  int introSkipSeconds = 0;
+  int outroSkipSeconds = 0;
   int calendarFilter = 0;
   Timer? hideTimer;
   @override
@@ -175,19 +189,73 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     final preferences = library.preferences;
     if (library.downloadsFile case final file?) {
       downloads = DownloadStore(file);
-      unawaited(downloads!.load());
+      unawaited(
+        downloads!.load().catchError((Object error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('下载任务读取失败：' + error.toString())),
+            );
+          }
+        }),
+      );
     }
     if (library.profilesFile case final file?) {
       profiles = ProfileStore(file);
-      unawaited(profiles!.load());
+      _profilesLoading = profiles!.load();
     }
     columns = preferences.columns;
     posterGap = preferences.gap;
     showBackdrop = preferences.backdrop;
+    introSkipSeconds = preferences.introSkipSeconds;
+    outroSkipSeconds = preferences.outroSkipSeconds;
     player.autoNext = preferences.autoNext;
+    player.setSkipRange(
+      SkipRange(
+        introSeconds: preferences.introSkipSeconds,
+        outroSeconds: preferences.outroSkipSeconds,
+      ),
+    );
     player.addListener(playbackChanged);
     search.addListener(queryChanged);
-    if (widget.enableHongguo && !widget.localOnly) unawaited(feed.start());
+    profiles?.addListener(profilesChanged);
+    if (profiles == null) {
+      startAuthorizedFeed();
+    } else {
+      unawaited(
+        _profilesLoading!.then((_) => profilesChanged()).catchError((
+          Object error,
+        ) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('用户资料加载失败：' + error.toString())),
+            );
+          }
+        }),
+      );
+    }
+  }
+
+  bool canAccessSource(String id) {
+    final store = profiles;
+    return store == null || (store.isLoaded && store.canAccessSource(id));
+  }
+
+  void startAuthorizedFeed() {
+    if (!mounted ||
+        _feedStarted ||
+        !widget.enableHongguo ||
+        widget.localOnly ||
+        !canAccessSource('hongguo')) {
+      return;
+    }
+    _feedStarted = true;
+    unawaited(feed.start());
+  }
+
+  void profilesChanged() {
+    if (!mounted) return;
+    setState(() {});
+    startAuthorizedFeed();
   }
 
   bool wasPlaying = false;
@@ -237,12 +305,24 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     double? gap,
     bool? backdrop,
     bool? autoNext,
+    int? introSkipSeconds,
+    int? outroSkipSeconds,
   }) {
+    if (introSkipSeconds != null) this.introSkipSeconds = introSkipSeconds;
+    if (outroSkipSeconds != null) this.outroSkipSeconds = outroSkipSeconds;
+    player.setSkipRange(
+      SkipRange(
+        introSeconds: this.introSkipSeconds,
+        outroSeconds: this.outroSkipSeconds,
+      ),
+    );
     final write = library.savePreferences(
       columns: columns,
       gap: gap,
       backdrop: backdrop,
       autoNext: autoNext,
+      introSkipSeconds: introSkipSeconds,
+      outroSkipSeconds: outroSkipSeconds,
     );
     unawaited(persist(write));
   }
@@ -333,7 +413,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     revealControls();
     await player.select(e, startOver: startOver);
     final nextIndex = d.episodes.indexOf(e) + 1;
-    if (nextIndex > 0 && nextIndex < d.episodes.length) {
+    if (!isPreview && nextIndex > 0 && nextIndex < d.episodes.length) {
       unawaited(player.preload(d.episodes[nextIndex]));
     }
     if (mounted && watching) revealControls();
@@ -388,6 +468,18 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   void openDetail(Drama d, {int? index}) {
     rememberBrowseFocus(d.id, index);
     setState(() => detail = d);
+  }
+
+  void openSeason(Drama current, DramaSeason season) {
+    if (season.upcoming) return;
+    try {
+      final next = current.forSeason(season);
+      setState(() => detail = next);
+    } on StateError catch (error) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('分季不可用：' + error.message.toString())),
+      );
+    }
   }
 
   void openHongguo(HongguoCard card, {int? index}) {
@@ -477,10 +569,14 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
 
   Future<void> downloadsDialog() async {
     final store = downloads;
+    if (profiles?.isLoaded != true) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('用户资料仍在加载')));
+      return;
+    }
     if (profiles?.current?.allowDownloads == false) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('当前用户没有下载权限')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('当前用户没有下载权限')));
       return;
     }
     if (store == null) {
@@ -511,9 +607,30 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                                 '/' +
                                 job.total.toString(),
                           ),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: () => unawaited(store.remove(job.id)),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: job.state == DownloadState.downloading
+                                    ? '暂停'
+                                    : '开始或续传',
+                                icon: Icon(
+                                  job.state == DownloadState.downloading
+                                      ? Icons.pause
+                                      : Icons.play_arrow,
+                                ),
+                                onPressed: () => unawaited(
+                                  job.state == DownloadState.downloading
+                                      ? store.pause(job.id)
+                                      : store.download(job.id),
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () =>
+                                    unawaited(store.remove(job.id)),
+                              ),
+                            ],
                           ),
                         ),
                     ],
@@ -528,6 +645,58 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         ],
       ),
     );
+  }
+
+  Future<void> downloadEpisode(Drama drama, Episode episode) async {
+    final store = downloads;
+    if (store == null || profiles?.isLoaded != true) return;
+    if (profiles?.current?.allowDownloads == false) return;
+    if (!canAccessSource(drama.sourceId)) return;
+    try {
+      final candidate = chooseMediaCandidate(
+        episode.mediaCandidates,
+        lineId: player.selectedLineId == 'default'
+            ? null
+            : player.selectedLineId,
+      );
+      final plan = candidate != null
+          ? MediaPlan(
+              episodeId: episode.id,
+              url: candidate.url,
+              headers: candidate.headers,
+              quality: candidate.quality,
+              lineId: candidate.lineId,
+              subtitleUrls: candidate.subtitleUrls,
+            )
+          : drama.sourceId == 'hongguo'
+          ? await widget.hongguo.resolvePlan(episode)
+          : MediaPlan(
+              episodeId: episode.id,
+              url: await widget.source.resolve(episode),
+              lineId: 'default',
+              quality: 720,
+            );
+      final root = library.downloadsFile!.parent;
+      final path =
+          root.path +
+          Platform.pathSeparator +
+          'downloads' +
+          Platform.pathSeparator +
+          episode.id +
+          '.mp4';
+      await store.enqueue(
+        id: episode.id,
+        episodeId: episode.id,
+        url: plan.url,
+        filePath: path,
+      );
+      await store.download(episode.id);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('下载失败：' + error.toString())));
+      }
+    }
   }
 
   Future<void> profilesDialog() async {
@@ -547,6 +716,13 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                   title: Text(profile.name),
                   subtitle: Text(profile.administrator ? '管理员' : '普通用户'),
                   selected: profile.id == store.current?.id,
+                  trailing: store.canManageUsers && !profile.administrator
+                      ? IconButton(
+                          tooltip: '编辑权限',
+                          icon: const Icon(Icons.manage_accounts_outlined),
+                          onPressed: () => unawaited(editProfile(profile)),
+                        )
+                      : null,
                   onTap: () async {
                     await store.switchTo(profile.id);
                     if (!context.mounted) return;
@@ -554,9 +730,88 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                     runApp(
                       Theater(
                         libraryFile: store.libraryFileFor(profile.id),
+                        profilesFile: store.file,
                         localOnly: widget.localOnly,
                       ),
                     );
+                  },
+                ),
+              if (store.canManageUsers)
+                TextButton.icon(
+                  icon: const Icon(Icons.person_add_alt_1),
+                  label: const Text('添加用户'),
+                  onPressed: () async {
+                    final name = TextEditingController();
+                    final sourceIds = TextEditingController(
+                      text: 'hongguo, blender',
+                    );
+                    var allowDownloads = false;
+                    final profile = await showDialog<UserProfile>(
+                      context: context,
+                      builder: (context) => StatefulBuilder(
+                        builder: (context, refreshDialog) => AlertDialog(
+                          title: const Text('添加用户'),
+                          content: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TextField(
+                                controller: name,
+                                autofocus: true,
+                                decoration: const InputDecoration(
+                                  labelText: '用户名',
+                                ),
+                              ),
+                              TextField(
+                                controller: sourceIds,
+                                decoration: const InputDecoration(
+                                  labelText: '允许站源 ID（逗号分隔）',
+                                  hintText: 'hongguo, blender',
+                                ),
+                              ),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('允许下载'),
+                                value: allowDownloads,
+                                onChanged: (value) =>
+                                    refreshDialog(() => allowDownloads = value),
+                              ),
+                            ],
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text('取消'),
+                            ),
+                            FilledButton(
+                              onPressed: () {
+                                final userName = name.text.trim();
+                                if (userName.isEmpty) return;
+                                final allowed = sourceIds.text
+                                    .split(RegExp(r'[,，\s]+'))
+                                    .where((source) => source.isNotEmpty)
+                                    .toSet();
+                                Navigator.pop(
+                                  context,
+                                  UserProfile(
+                                    id:
+                                        'user-' +
+                                        DateTime.now().microsecondsSinceEpoch
+                                            .toString(),
+                                    name: userName,
+                                    sources: allowed,
+                                    allowDownloads: allowDownloads,
+                                  ),
+                                );
+                              },
+                              child: const Text('创建'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                    name.dispose();
+                    sourceIds.dispose();
+                    if (profile != null) await store.add(profile);
                   },
                 ),
             ],
@@ -566,14 +821,89 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> editProfile(UserProfile profile) async {
+    final store = profiles;
+    if (store?.canManageUsers != true) return;
+    final sourceIds = TextEditingController(text: profile.sources.join(', '));
+    var allowDownloads = profile.allowDownloads;
+    try {
+      final edited = await showDialog<UserProfile>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, refreshDialog) => AlertDialog(
+            title: Text('编辑 ' + profile.name),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: sourceIds,
+                  decoration: const InputDecoration(
+                    labelText: '允许站源 ID（逗号分隔）',
+                  ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('允许下载'),
+                  value: allowDownloads,
+                  onChanged: (value) => refreshDialog(
+                    () => allowDownloads = value,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final allowed = sourceIds.text
+                      .split(RegExp(r'[,，\s]+'))
+                      .where((source) => source.isNotEmpty)
+                      .toSet();
+                  Navigator.pop(
+                    context,
+                    profile.copyWith(
+                      sources: allowed,
+                      allowDownloads: allowDownloads,
+                    ),
+                  );
+                },
+                child: const Text('保存'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (edited != null) await store.update(edited);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('保存用户权限失败：' + error.toString())),
+        );
+      }
+    } finally {
+      sourceIds.dispose();
+    }
+  }
+
   Future<void> diagnosticsDialog() async {
+    final statistics = calculateWatchStatistics([
+      for (final entry in library.progress.entries)
+        (seconds: entry.value, episodeId: entry.key),
+    ]);
     final text = redactDiagnostics(
-      '版本 1.0.0\\n片库 ' +
-          (library.preferences.localOnly ? '本地' : '红果') +
-          '\\n追剧 ' +
-          library.following.length.toString() +
-          ' · 收藏 ' +
-          library.favorites.length.toString(),
+      [
+        '版本 1.0.0',
+        '片库 ' + (library.preferences.localOnly ? '本地' : '红果'),
+        '追剧 ' + library.following.length.toString() +
+            ' · 收藏 ' + library.favorites.length.toString(),
+        '已记录进度 ' + statistics.totalLabel +
+            ' · ' + statistics.episodes.toString() + ' 集',
+        for (final capability in AppCapability.values)
+          unsupportedCapabilityMessage(capability),
+      ].where((line) => line.isNotEmpty).join('\n'),
     );
     await showDialog<void>(
       context: context,
@@ -645,8 +975,13 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     hideTimer?.cancel();
     setState(() => watching = false);
     try {
-      await Future.wait([player.close(), library.flush(), feed.flush()])
-          .timeout(const Duration(seconds: 5));
+      await Future.wait([
+        player.close(),
+        library.flush(),
+        feed.flush(),
+        downloads?.pauseAll() ?? Future<void>.value(),
+        downloads?.flush() ?? Future<void>.value(),
+      ]).timeout(const Duration(seconds: 5));
     } on TimeoutException {
       debugPrint('Timed out waiting for playback and library shutdown');
     } on Exception catch (error) {
@@ -680,6 +1015,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     search.removeListener(queryChanged);
     search.dispose();
     downloads?.dispose();
+    profiles?.removeListener(profilesChanged);
     profiles?.dispose();
     onlineSearch.dispose();
     super.dispose();

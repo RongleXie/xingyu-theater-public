@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -75,5 +76,98 @@ void main() {
     await store.download('job-3');
     expect(store.jobs.single.state, DownloadState.completed);
     expect(await media.readAsString(), 'hello');
+  });
+
+  test(
+    'pause aborts transfer and resume requests only remaining bytes',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      final firstChunkSent = Completer<void>();
+      final releaseFirstRequest = Completer<void>();
+      var requests = 0;
+      server.listen((request) async {
+        requests++;
+        if (requests == 1) {
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..contentLength = 10
+            ..add([1, 2, 3, 4, 5]);
+          await request.response.flush();
+          firstChunkSent.complete();
+          await releaseFirstRequest.future;
+          try {
+            request.response
+              ..add([6, 7, 8, 9, 10])
+              ..close();
+          } catch (_) {}
+          return;
+        }
+        expect(request.headers.value(HttpHeaders.rangeHeader), 'bytes=5-');
+        request.response
+          ..statusCode = HttpStatus.partialContent
+          ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 5-9/10')
+          ..contentLength = 5
+          ..add([6, 7, 8, 9, 10])
+          ..close();
+      });
+
+      final media = File(directory.path + '/resume.bin');
+      await store.enqueue(
+        id: 'job-resume',
+        episodeId: 'tide-4',
+        url: Uri.parse(
+          'http://127.0.0.1:' + server.port.toString() + '/resume',
+        ),
+        filePath: media.path,
+      );
+      final running = store.download('job-resume');
+      await firstChunkSent.future;
+      await store.pause('job-resume');
+      expect(store.jobs.single.state, DownloadState.paused);
+      releaseFirstRequest.complete();
+      await running;
+
+      await store.resume('job-resume');
+      await store.download('job-resume');
+      expect(store.jobs.single.state, DownloadState.completed);
+      expect(await media.readAsBytes(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    },
+  );
+
+  test('download queue rejects a path outside its profile directory', () async {
+    final outside = File(directory.parent.path + '/outside.mp4');
+    await expectLater(
+      store.enqueue(
+        id: 'outside',
+        episodeId: 'tide-5',
+        url: Uri.parse('https://example.test/outside.mp4'),
+        filePath: outside.path,
+      ),
+      throwsA(isA<FormatException>()),
+    );
+  });
+
+  test('separate store instances preserve each other jobs', () async {
+    final second = DownloadStore(File(directory.path + '/downloads.json'));
+    await second.load();
+    await store.enqueue(
+      id: 'job-a',
+      episodeId: 'tide-6',
+      url: Uri.parse('https://example.test/a.mp4'),
+      filePath: directory.path + '/a.mp4',
+    );
+    await second.enqueue(
+      id: 'job-b',
+      episodeId: 'tide-7',
+      url: Uri.parse('https://example.test/b.mp4'),
+      filePath: directory.path + '/b.mp4',
+    );
+    second.dispose();
+
+    final restored = DownloadStore(File(directory.path + '/downloads.json'));
+    addTearDown(restored.dispose);
+    await restored.load();
+    expect(restored.jobs.map((job) => job.id).toSet(), {'job-a', 'job-b'});
   });
 }

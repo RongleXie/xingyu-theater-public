@@ -1,4 +1,5 @@
 import 'catalog.dart';
+import 'hongguo.dart';
 import 'media.dart';
 import 'online.dart';
 
@@ -22,7 +23,7 @@ abstract interface class SourceAdapter {
   SourceCapabilities get capabilities;
   Future<List<Drama>> list();
   Future<Drama> detail(String dramaId);
-  Future<MediaPlan> resolve(Episode episode);
+  Future<MediaPlan> resolve(Episode episode, {String? lineId, int? quality});
 }
 
 /// Adapts the existing public Blender source to the P1 source boundary.
@@ -49,7 +50,11 @@ class BlenderSourceAdapter implements SourceAdapter {
       (await _source.load()).firstWhere((drama) => drama.id == dramaId);
 
   @override
-  Future<MediaPlan> resolve(Episode episode) async => MediaPlan(
+  Future<MediaPlan> resolve(
+    Episode episode, {
+    String? lineId,
+    int? quality,
+  }) async => MediaPlan(
     episodeId: episode.id,
     url: await _source.resolve(episode),
     lineId: 'default',
@@ -57,72 +62,39 @@ class BlenderSourceAdapter implements SourceAdapter {
   );
 }
 
-/// Deterministic public fixture source used by offline tests and UI previews.
-class FixtureSourceAdapter implements SourceAdapter {
-  const FixtureSourceAdapter();
+class SourceAdapterResolver implements MediaResolver {
+  SourceAdapterResolver({
+    required Iterable<SourceAdapter> adapters,
+    required this.hongguo,
+  }) : _adapters = {for (final adapter in adapters) adapter.id: adapter};
 
-  static const _url = 'https://example.test/fixture.mp4';
+  final Map<String, SourceAdapter> _adapters;
+  final HongguoSource hongguo;
 
-  @override
-  String get id => 'fixture';
-
-  @override
-  String get name => 'Public Fixture';
-
-  @override
-  SourceCapabilities get capabilities =>
-      const SourceCapabilities(lines: true, seasons: true);
+  SourceAdapter? adapter(String id) => _adapters[id];
 
   @override
-  Future<List<Drama>> list() async => [await detail('fixture-drama')];
-
-  @override
-  Future<Drama> detail(String dramaId) async {
-    if (dramaId != 'fixture-drama') {
-      throw const FormatException('测试站源剧目不存在');
+  Future<MediaPlan> resolve(
+    EpisodeLike episode, {
+    String? lineId,
+    int? quality,
+  }) async {
+    if (episode.sourceId == 'hongguo') {
+      if (episode is! Episode) throw const FormatException('红果剧集类型无效');
+      final plan = await hongguo.resolvePlan(episode);
+      return MediaPlan(
+        episodeId: plan.episodeId,
+        url: plan.url,
+        headers: plan.headers,
+        quality: quality ?? plan.quality,
+        lineId: lineId ?? plan.lineId,
+        subtitleUrls: plan.subtitleUrls,
+      );
     }
-    final candidate = MediaCandidate(
-      id: 'fixture-720',
-      url: Uri.parse(_url),
-      quality: 720,
-      lineId: 'main',
-    );
-    final episode = Episode.online(
-      id: 'fixture-1',
-      title: '公开样片第1集',
-      remoteId: 'fixture-1',
-      sourceUrl: Uri.parse('https://example.test/detail/fixture-drama'),
-      mediaCandidates: [candidate],
-    );
-    return Drama.online(
-      id: dramaId,
-      title: '公开样片',
-      summary: '用于离线验收的公开媒体适配器样本。',
-      genre: '测试片源',
-      pinyin: 'gong kai yang pian',
-      sourceId: id,
-      playLines: [
-        PlayLine(id: 'main', label: '主线路', candidates: [candidate]),
-      ],
-      seasons: const [DramaSeason(id: '1', label: '第1季')],
-      episodes: [episode],
-    );
-  }
-
-  @override
-  Future<MediaPlan> resolve(Episode episode) async {
-    final candidate = chooseMediaCandidate(
-      episode.mediaCandidates,
-      lineId: 'main',
-    );
-    if (candidate == null) throw const MediaResolutionFailure('测试媒体不可用');
-    return MediaPlan(
-      episodeId: episode.id,
-      url: candidate.url,
-      headers: candidate.headers,
-      quality: candidate.quality,
-      lineId: candidate.lineId,
-      subtitleUrls: candidate.subtitleUrls,
-    );
+    final source = _adapters[episode.sourceId];
+    if (source == null || episode is! Episode) {
+      throw const MediaResolutionFailure('未安装或无权访问该站源', retryable: false);
+    }
+    return source.resolve(episode, lineId: lineId, quality: quality);
   }
 }

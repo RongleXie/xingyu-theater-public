@@ -159,21 +159,28 @@ class DramaSeason {
     required this.id,
     required this.label,
     this.upcoming = false,
+    this.episodes = const [],
   });
 
   final String id;
   final String label;
   final bool upcoming;
+  final List<EpisodeLike> episodes;
 }
 
 abstract interface class MediaResolver {
-  Future<MediaPlan> resolve(EpisodeLike episode);
+  Future<MediaPlan> resolve(
+    EpisodeLike episode, {
+    String? lineId,
+    int? quality,
+  });
 }
 
 /// Minimal structural contract used by adapters without importing Catalog.
 abstract interface class EpisodeLike {
   String get id;
   String get asset;
+  String get sourceId;
   List<MediaCandidate> get mediaCandidates;
 }
 

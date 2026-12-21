@@ -14,6 +14,14 @@ void main() {
     expect(text, contains('https://example.test/[已隐藏]'));
     expect(text, isNot(contains('hunter2')));
     expect(text, isNot(contains('token=abc')));
+    final json = diagnosticsJson({
+      'token': 'secret-value',
+      'nested': {'password': 'hunter2'},
+      'message': 'url https://example.test/a?cookie=private',
+    });
+    expect(json, isNot(contains('secret-value')));
+    expect(json, isNot(contains('hunter2')));
+    expect(json, isNot(contains('cookie=private')));
   });
 
   test('profile store persists current profile selection', () async {
@@ -21,8 +29,24 @@ void main() {
     addTearDown(() => directory.delete(recursive: true));
     final store = ProfileStore(File(directory.path + '/profiles.json'));
     await store.load();
-    await store.add(const UserProfile(id: 'guest', name: '访客', allowDownloads: false));
+    await store.add(
+      const UserProfile(id: 'guest', name: '访客', allowDownloads: false),
+    );
+    expect(
+      store.libraryFileFor('admin').path,
+      isNot(store.libraryFileFor('guest').path),
+    );
+    expect(
+      store.legacyLibraryFile.path,
+      isNot(store.libraryFileFor('admin').path),
+    );
+    expect(store.canAccessSource('hongguo'), isTrue);
     await store.switchTo('guest');
+    expect(store.canAccessSource('hongguo'), isFalse);
+    await expectLater(
+      store.add(const UserProfile(id: 'other', name: '其他')),
+      throwsA(isA<StateError>()),
+    );
     final restored = ProfileStore(File(directory.path + '/profiles.json'));
     addTearDown(restored.dispose);
     await restored.load();

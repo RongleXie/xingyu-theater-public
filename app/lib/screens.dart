@@ -165,21 +165,48 @@ extension _Screens on _LoungeState {
                               color: const Color(0xddffffff),
                             ),
                           ),
-                          if (d.playLines.length > 1) ...[
-                            const SizedBox(height: 14),
-                            Text(
-                              '线路：' +
-                                  d.playLines.map((line) => line.label).join('、'),
-                              style: const TextStyle(color: Colors.white70),
-                            ),
-                          ],
                           if (d.seasons.length > 1) ...[
                             const SizedBox(height: 8),
-                            Text(
-                              '分季：' +
-                                  d.seasons.map((season) => season.label).join('、'),
-                              style: const TextStyle(color: Colors.white70),
+                            Wrap(
+                              spacing: 8,
+                              children: [
+                                for (final season in d.seasons)
+                                  link(
+                                    season.upcoming
+                                        ? season.label + ' · 待上线'
+                                        : season.label,
+                                    season.upcoming || season.episodes.isEmpty
+                                        ? null
+                                        : () => openSeason(d, season),
+                                    selected: season.id == d.seasonId,
+                                  ),
+                              ],
                             ),
+                          ],
+                          if (d.playLines.length > 1) ...[
+                            const SizedBox(height: 14),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                for (final line in d.playLines)
+                                  link(
+                                    line.label,
+                                    () => unawaited(player.selectLine(line.id)),
+                                    selected:
+                                        player.selectedLineId == line.id ||
+                                        (player.selectedLineId == 'default' &&
+                                            line.id == d.playLines.first.id),
+                                  ),
+                              ],
+                            ),
+                            if (player.lineError case final lineError?)
+                              Text(
+                                lineError,
+                                style: const TextStyle(
+                                  color: Colors.orangeAccent,
+                                ),
+                              ),
                           ],
                           SizedBox(height: 24 * s),
                           Wrap(
@@ -229,6 +256,19 @@ extension _Screens on _LoungeState {
                                 icon: Icons.notifications_none,
                                 selected: reserved,
                               ),
+                              if (d.isOnline)
+                                link(
+                                  '下载本集',
+                                  () => unawaited(
+                                    downloadEpisode(
+                                      d,
+                                      d.sourceId == 'hongguo'
+                                          ? d.episodes.first
+                                          : next,
+                                    ),
+                                  ),
+                                  icon: Icons.download_outlined,
+                                ),
                             ],
                           ),
                         ],

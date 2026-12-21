@@ -612,6 +612,9 @@ extension _Discover on _LoungeState {
 
   Widget browse() {
     if (tab == _hongguoTab) {
+      if (!canAccessSource('hongguo')) {
+        return const Center(child: Text('当前用户没有权限访问红果站源'));
+      }
       return HongguoPanel(
         key: hongguoPanel,
         source: widget.hongguo,
@@ -621,7 +624,12 @@ extension _Discover on _LoungeState {
         onPreview: (d, e) => unawaited(watch(d, e, isPreview: true)),
       );
     }
-    if (tab == _onlineTab) return onlinePanel();
+    if (tab == _onlineTab) {
+      if (!canAccessSource('blender')) {
+        return const Center(child: Text('当前用户没有权限访问在线片库'));
+      }
+      return onlinePanel();
+    }
     final genres = ['全部', ...catalog.items.map((d) => d.genre).toSet()];
     final hot = usingHongguo ? feed.cardsFor(_hotRank) : const <HongguoCard>[];
     final loadingHome =
@@ -857,6 +865,40 @@ extension _Discover on _LoungeState {
                                     refresh(() => player.autoNext = v);
                                     saveSettings(autoNext: v);
                                   },
+                                ),
+                                ListTile(
+                                  title: const Text('片头跳过秒数'),
+                                  subtitle: Slider(
+                                    value: introSkipSeconds.toDouble(),
+                                    min: 0,
+                                    max: 60,
+                                    divisions: 60,
+                                    label: introSkipSeconds.toString(),
+                                    onChanged: (value) => refresh(
+                                      () => introSkipSeconds = value.round(),
+                                    ),
+                                    onChangeEnd: (value) => saveSettings(
+                                      introSkipSeconds: value.round(),
+                                    ),
+                                  ),
+                                  trailing: Text(introSkipSeconds.toString()),
+                                ),
+                                ListTile(
+                                  title: const Text('片尾跳过秒数'),
+                                  subtitle: Slider(
+                                    value: outroSkipSeconds.toDouble(),
+                                    min: 0,
+                                    max: 60,
+                                    divisions: 60,
+                                    label: outroSkipSeconds.toString(),
+                                    onChanged: (value) => refresh(
+                                      () => outroSkipSeconds = value.round(),
+                                    ),
+                                    onChangeEnd: (value) => saveSettings(
+                                      outroSkipSeconds: value.round(),
+                                    ),
+                                  ),
+                                  trailing: Text(outroSkipSeconds.toString()),
                                 ),
                                 ListTile(
                                   title: const Text('每行封面数'),

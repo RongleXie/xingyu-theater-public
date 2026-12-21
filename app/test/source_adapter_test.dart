@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../lib/hongguo.dart';
 import '../lib/source_adapter.dart';
+import 'support/fixture_source_adapter.dart';
 
 void main() {
   test(
@@ -11,8 +13,29 @@ void main() {
       final plan = await source.resolve(drama.episodes.single);
       expect(source.capabilities.lines, isTrue);
       expect(drama.playLines.single.id, 'main');
-      expect(drama.seasons.single.label, '第1季');
+      expect(drama.playLines.length, 2);
+      expect(drama.seasons.length, 2);
+      expect(
+        drama.forSeason(drama.seasons.last).episodes.single.id,
+        'fixture-2-1',
+      );
       expect(plan.quality, 720);
+      final backup = await source.resolve(
+        drama.episodes.single,
+        lineId: 'backup',
+      );
+      expect(backup.lineId, 'backup');
+      expect(backup.url.toString(), 'https://example.test/fixture-backup.mp4');
+      final composite = SourceAdapterResolver(
+        adapters: [source],
+        hongguo: const HongguoSource(),
+      );
+      final routed = await composite.resolve(
+        drama.episodes.single,
+        lineId: 'backup',
+      );
+      expect(routed.lineId, 'backup');
+      expect(routed.url.toString(), 'https://example.test/fixture-backup.mp4');
     },
   );
 }

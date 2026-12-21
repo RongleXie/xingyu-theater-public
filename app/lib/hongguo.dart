@@ -373,6 +373,7 @@ class HongguoSource {
             remoteId: seriesId,
             originalTitle: name,
             sourceUrl: Uri.parse(url),
+            sourceId: 'hongguo',
           );
         }
       }

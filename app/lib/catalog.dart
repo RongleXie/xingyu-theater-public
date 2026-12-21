@@ -39,6 +39,7 @@ class Episode implements EpisodeLike {
     this.originalTitle,
     this.sourceUrl,
     this.mediaCandidates = const [],
+    this.sourceId = '',
   ]);
 
   factory Episode.online({
@@ -48,6 +49,7 @@ class Episode implements EpisodeLike {
     String? originalTitle,
     Uri? sourceUrl,
     List<MediaCandidate> mediaCandidates = const [],
+    String sourceId = '',
   }) => Episode._(
     _id(id),
     _text(title),
@@ -56,6 +58,7 @@ class Episode implements EpisodeLike {
     _text(originalTitle ?? title),
     sourceUrl,
     mediaCandidates,
+    sourceId,
   );
 
   final String id;
@@ -66,6 +69,8 @@ class Episode implements EpisodeLike {
   final Uri? sourceUrl;
   @override
   final List<MediaCandidate> mediaCandidates;
+  @override
+  final String sourceId;
 
   factory Episode._parse(_Json data) {
     final asset = _text(data['asset']);
@@ -141,6 +146,27 @@ class Drama {
   final List<DramaSeason> seasons;
   bool get isOnline => episodes.first.remoteId != null;
   final String _pinyin;
+
+  Drama forSeason(DramaSeason season) {
+    final selected = season.episodes.whereType<Episode>().toList();
+    if (season.upcoming || selected.isEmpty) {
+      throw StateError('该分季没有可播放的剧集');
+    }
+    return Drama._(
+      id,
+      title,
+      summary,
+      genre,
+      _pinyin,
+      selected,
+      posterUrl,
+      sourceId,
+      season.id,
+      metadata,
+      playLines,
+      seasons,
+    );
+  }
 
   factory Drama._parse(_Json data) {
     final episodes = _list(data['episodes'])
@@ -256,10 +282,13 @@ class Preferences {
     this.backdrop = true,
     this.autoNext = false,
     this.localOnly = false,
+    this.introSkipSeconds = 0,
+    this.outroSkipSeconds = 0,
   });
   final int columns;
   final double gap;
   final bool backdrop, autoNext, localOnly;
+  final int introSkipSeconds, outroSkipSeconds;
   factory Preferences.read(Object? raw) {
     if (raw is! _Json) return const Preferences();
     final columns = raw['columns'], gap = raw['gap'];
@@ -269,6 +298,12 @@ class Preferences {
       backdrop: raw['backdrop'] != false,
       autoNext: raw['autoNext'] == true,
       localOnly: raw['localOnly'] == true,
+      introSkipSeconds: raw['introSkipSeconds'] is int
+          ? (raw['introSkipSeconds'] as int).clamp(0, 600)
+          : 0,
+      outroSkipSeconds: raw['outroSkipSeconds'] is int
+          ? (raw['outroSkipSeconds'] as int).clamp(0, 600)
+          : 0,
     );
   }
   Map<String, dynamic> toJson() => {
@@ -277,6 +312,8 @@ class Preferences {
     'backdrop': backdrop,
     'autoNext': autoNext,
     if (localOnly) 'localOnly': true,
+    'introSkipSeconds': introSkipSeconds,
+    'outroSkipSeconds': outroSkipSeconds,
   };
 }
 
@@ -748,6 +785,8 @@ class Library extends ChangeNotifier {
     bool? backdrop,
     bool? autoNext,
     bool? localOnly,
+    int? introSkipSeconds,
+    int? outroSkipSeconds,
   }) => _save(
     preferences: (latest) => Preferences(
       columns: columns ?? latest.columns,
@@ -755,6 +794,8 @@ class Library extends ChangeNotifier {
       backdrop: backdrop ?? latest.backdrop,
       autoNext: autoNext ?? latest.autoNext,
       localOnly: localOnly ?? latest.localOnly,
+      introSkipSeconds: introSkipSeconds ?? latest.introSkipSeconds,
+      outroSkipSeconds: outroSkipSeconds ?? latest.outroSkipSeconds,
     ),
   );
 

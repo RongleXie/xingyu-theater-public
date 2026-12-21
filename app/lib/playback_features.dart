@@ -6,11 +6,14 @@ class SkipRange {
   final int introSeconds;
   final int outroSeconds;
 
-  int? targetIntro(int position) => introSeconds > position ? introSeconds : null;
+  int? targetIntro(int position) =>
+      introSeconds > position ? introSeconds : null;
 
   int? targetOutro(int duration, int position) {
     final target = duration - outroSeconds;
-    return outroSeconds > 0 && target > position ? target : null;
+    return outroSeconds > 0 && position >= target && target > 0
+        ? duration
+        : null;
   }
 }
 
@@ -23,9 +26,7 @@ class WatchStatistics {
   String get totalLabel {
     final hours = totalSeconds ~/ 3600;
     final minutes = (totalSeconds % 3600) ~/ 60;
-    return hours > 0
-        ? hours.toString() + '小时' + minutes.toString() + '分钟'
-        : minutes.toString() + '分钟';
+    return hours > 0 ? '$hours小时$minutes分钟' : '$minutes分钟';
   }
 }
 
