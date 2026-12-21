@@ -90,6 +90,16 @@ Semantics(
 6. Tests. Hold writes for 16 seconds during seeks and pause. Verify the final checkpoint and that the decoder survives. Run `node tool/check_remote_search.mjs` in app and verify all eight titles, initials, spaced English and the empty state.
 7. Common mistake. Deleting literal s from the index breaks ttfys and yqsg. Share the same whitespace normalization for the index and query.
 
+## System media session and background playback
+
+1. Scope. Share one `Playback` session with OS media controls and keep active audio playing when the app is hidden on supported platforms.
+2. Boundary. `system_media_session.dart` owns platform integration. `Playback` remains the only owner of the episode, progress, decoder and command semantics. OS actions call back into that same `Playback` instance.
+3. Platforms. Android and Windows use the system media session adapter. Other targets use `UnsupportedPlaybackMediaSession` and must report background audio as unavailable.
+4. Lifecycle. Do not pause an already-playing supported session on `paused` or `hidden`. If a load completes after the app was backgrounded, clear autoplay and leave the session paused. Close and playback failure must release the OS session.
+5. State. Publish metadata on episode changes and playback state after play, pause, seek, speed changes, completion and native state transitions. Avoid sending a platform update for every position tick.
+6. Android. Restrict the foreground service to `mediaPlayback`. Keep playback permissions and the wake lock needed by background audio. Remove connected-device and Wi-Fi permissions when casting is not part of the Android build. Do not add a second audio-focus handler when the native player already owns focus.
+7. Tests. Inject a fake `PlaybackMediaSession` to cover background continuation, autoplay suppression during load, OS command routing and teardown.
+
 ## Playback speed after a pause or episode change
 
 1. Scope. Changing speed during pause or starting a decoder with a previous speed selection.
