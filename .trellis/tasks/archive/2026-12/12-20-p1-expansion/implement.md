@@ -13,4 +13,4 @@
 - [x] Preserve already-started playback when the app enters the background. Suppress autoplay when a load finishes after the app was backgrounded.
 - [x] Keep unsupported platforms on a no-op adapter and expose their unsupported background-audio status.
 - [x] Add playback coverage for background continuation, system commands, progress, and session teardown.
-- [ ] Run Flutter analysis, offline/widget tests, and Windows/Android builds in public CI. Flutter and Android SDK are unavailable locally.
+- [x] Run Flutter analysis, offline/widget tests, and Windows/Android builds in public CI. Public run 50819218026 passed after rerunning the failed Windows playback check.
