@@ -13,6 +13,7 @@ import 'app_capabilities.dart';
 import 'download_store.dart';
 import 'diagnostics.dart';
 import 'profile_store.dart';
+import 'media.dart';
 import 'hongguo.dart';
 import 'hongguo_feed.dart';
 import 'hongguo_panel.dart';
@@ -823,7 +824,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
 
   Future<void> editProfile(UserProfile profile) async {
     final store = profiles;
-    if (store?.canManageUsers != true) return;
+    if (store == null || !store.canManageUsers) return;
     final sourceIds = TextEditingController(text: profile.sources.join(', '));
     var allowDownloads = profile.allowDownloads;
     try {

@@ -28,7 +28,7 @@ abstract interface class SourceAdapter {
 
 /// Adapts the existing public Blender source to the P1 source boundary.
 class BlenderSourceAdapter implements SourceAdapter {
-  BlenderSourceAdapter({BlenderSource source = const BlenderSource()})
+  BlenderSourceAdapter({OnlineSource source = const BlenderSource()})
     : _source = source;
 
   final BlenderSource _source;
