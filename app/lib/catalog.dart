@@ -94,11 +94,11 @@ class Drama {
     this.sourceId = '',
     this.seasonId = '1',
     this.metadata = const {},
-    List<PlayLine> playLines = const [],
-    List<DramaSeason> seasons = const [],
+    List<PlayLine> rawPlayLines = const [],
+    List<DramaSeason> rawSeasons = const [],
   ]) : episodes = List.unmodifiable(episodes),
-       playLines = List.unmodifiable(playLines),
-       seasons = List.unmodifiable(seasons);
+       playLines = List.unmodifiable(rawPlayLines),
+       seasons = List.unmodifiable(rawSeasons);
 
   factory Drama.online({
     required String id,
