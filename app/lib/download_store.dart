@@ -252,15 +252,13 @@ class DownloadStore extends ChangeNotifier {
     final active = _activeDownloads[id];
     if (active != null) {
       active.pauseRequested = true;
-      // Give an already flushed response chunk a turn to reach the downloader
-      // before aborting the socket. This preserves the partial .part file and
-      // makes the next request carry the correct Range header.
-      for (var attempt = 0; attempt < 10; attempt++) {
-        if (active.finished.isCompleted || (_jobs[id]?.bytes ?? 0) > 0) {
-          break;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      // Preserve the first response chunk when the server has already sent it.
+      // The timeout keeps pause bounded when the connection is idle.
+      await Future.any([
+        active.firstChunk.future,
+        active.finished.future,
+        Future<void>.delayed(const Duration(seconds: 1)),
+      ]);
       active.request?.abort();
       await active.finished.future;
       return;
@@ -388,6 +386,7 @@ class DownloadStore extends ChangeNotifier {
         await for (final chunk in response) {
           sink.add(chunk);
           bytes += chunk.length;
+          if (!active.firstChunk.isCompleted) active.firstChunk.complete();
           _jobs[id] = (_jobs[id] ?? job).copyWith(
             state: DownloadState.downloading,
             bytes: bytes,
@@ -520,6 +519,7 @@ class DownloadStore extends ChangeNotifier {
 
 class _ActiveDownload {
   final finished = Completer<void>();
+  final firstChunk = Completer<void>();
   HttpClientRequest? request;
   bool pauseRequested = false;
 }

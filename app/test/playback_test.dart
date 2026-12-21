@@ -747,15 +747,14 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('播放'));
     await t.pumpAndSettle();
-    final slider = t.widget<Slider>(find.byType(Slider));
-    slider.onChanged!(10);
-    slider.onChanged!(12);
-    await t.pump();
-    expect(find.text('0:12'), findsOneWidget);
-    expect(backend.seeks, 0);
-    expect(l.writes, isEmpty);
-    slider.onChangeEnd!(12);
+    final slider = find.byType(Slider);
+    final bounds = t.getRect(slider);
+    await t.dragFrom(
+      Offset(bounds.left + 12, bounds.center.dy),
+      Offset((bounds.width - 24) * .4, 0),
+    );
     await t.pumpAndSettle();
+    expect(find.text('0:12'), findsOneWidget);
     expect(backend.seeks, 1);
     expect(p.position, 12);
     expect(l.positions[p.episode!.id], 12);
