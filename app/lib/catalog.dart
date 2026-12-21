@@ -299,10 +299,10 @@ class Preferences {
       autoNext: raw['autoNext'] == true,
       localOnly: raw['localOnly'] == true,
       introSkipSeconds: raw['introSkipSeconds'] is int
-          ? (raw['introSkipSeconds'] as int).clamp(0, 600)
+          ? (raw['introSkipSeconds'] as int).clamp(0, 600).toInt()
           : 0,
       outroSkipSeconds: raw['outroSkipSeconds'] is int
-          ? (raw['outroSkipSeconds'] as int).clamp(0, 600)
+          ? (raw['outroSkipSeconds'] as int).clamp(0, 600).toInt()
           : 0,
     );
   }

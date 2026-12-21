@@ -21,6 +21,19 @@ class UserProfile {
   final Set<String> sources;
   final bool allowDownloads;
 
+  UserProfile copyWith({
+    String? name,
+    bool? administrator,
+    Set<String>? sources,
+    bool? allowDownloads,
+  }) => UserProfile(
+    id: id,
+    name: name ?? this.name,
+    administrator: administrator ?? this.administrator,
+    sources: sources ?? this.sources,
+    allowDownloads: allowDownloads ?? this.allowDownloads,
+  );
+
   Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
