@@ -54,7 +54,8 @@ class _BootstrapState extends State<_Bootstrap> {
         profileLibrary = profiles.libraryFileFor(current.id);
         legacy = profiles.legacyLibraryFile;
       }
-      var file = widget.libraryFile ?? profileLibrary!;
+      var file = widget.libraryFile ??
+          (widget.localOnly ? legacy! : profileLibrary!);
       if (widget.libraryFile == null &&
           profiles != null &&
           legacy != null &&

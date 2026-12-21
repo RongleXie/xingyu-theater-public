@@ -4,7 +4,7 @@ import '../lib/media.dart';
 
 void main() {
   test('media plan round trips headers subtitles and local flag', () {
-    const plan = MediaPlan(
+    final plan = MediaPlan(
       episodeId: 'hg-123-1',
       url: Uri.parse('https://example.test/video.mp4'),
       lineId: 'hd',
