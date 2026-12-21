@@ -393,7 +393,7 @@ class DownloadStore extends ChangeNotifier {
         await sink.close();
       }
       if (active.pauseRequested) {
-          _jobs[id] = (_jobs[id] ?? job).copyWith(
+        _jobs[id] = (_jobs[id] ?? job).copyWith(
           state: DownloadState.paused,
           bytes: bytes,
           total: total,

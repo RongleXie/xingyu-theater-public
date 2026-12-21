@@ -7,9 +7,8 @@ const _attribution = 'Blender Studio / Blender Foundation  ·  CC BY';
 extension _OnlinePanel on _LoungeState {
   void openOnline() {
     if (!canAccessSource('blender')) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('当前用户没有权限访问在线片库')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('当前用户没有权限访问在线片库')));
       return;
     }
     navigate(_onlineTab);

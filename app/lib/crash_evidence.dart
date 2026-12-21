@@ -28,7 +28,11 @@ class CrashEvidenceStore {
   CrashEvidenceStore(this._file);
   final File _file;
 
-  Future<void> record(Object error, StackTrace stack, {String source = 'flutter'}) async {
+  Future<void> record(
+    Object error,
+    StackTrace stack, {
+    String source = 'flutter',
+  }) async {
     await _file.parent.create(recursive: true);
     final rows = <Object?>[];
     if (await _file.exists()) {
