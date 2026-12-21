@@ -1,7 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/hongguo.dart';
-import '../lib/source_adapter.dart';
+import 'package:xingyu/hongguo.dart';
+import 'package:xingyu/source_adapter.dart';
+
 import 'support/fixture_source_adapter.dart';
 
 void main() {
@@ -12,7 +13,7 @@ void main() {
       final drama = await source.detail('fixture-drama');
       final plan = await source.resolve(drama.episodes.single);
       expect(source.capabilities.lines, isTrue);
-      expect(drama.playLines.single.id, 'main');
+      expect(drama.playLines.first.id, 'main');
       expect(drama.playLines.length, 2);
       expect(drama.seasons.length, 2);
       expect(

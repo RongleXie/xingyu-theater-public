@@ -60,10 +60,7 @@ def check(process, profile, previous_owner=0, resume=0):
         break
     else:
         raise RuntimeError('Release did not create a Flutter view')
-    # Give the first process enough time to initialize its native surface.
-    # A resumed process already has a stable profile and can be sampled sooner
-    # so the short fixture does not reach completion before the clock check.
-    time.sleep(1.5 if previous_owner else 6)
+    time.sleep(6)
     for _ in range(2):
         selected_at = time.monotonic()
         scan = user.MapVirtualKeyW(13, 0) << 16
@@ -90,7 +87,7 @@ def check(process, profile, previous_owner=0, resume=0):
                 if previous_owner:
                     # A player restarted at zero cannot reach this checkpoint
                     # in the elapsed time at the fixture's normal playback rate.
-                    if seconds <= time.monotonic() - selected_at + 1:
+                    if seconds - resume < 5 or seconds <= time.monotonic() - selected_at + 1:
                         raise RuntimeError(f'Cannot verify resume from {resume} to {seconds}')
                     return owner, seconds
                 if len(readings) >= 1:

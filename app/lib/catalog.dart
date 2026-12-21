@@ -61,8 +61,10 @@ class Episode implements EpisodeLike {
     sourceId,
   );
 
+  @override
   final String id;
   final String title;
+  @override
   final String asset;
   final String? remoteId;
   final String? originalTitle;
@@ -436,10 +438,7 @@ class _LibrarySnapshot {
 /// Queue operations by absolute path and lock a separate file across windows
 /// so replacing the JSON atomically cannot invalidate the lock.
 class Library extends ChangeNotifier {
-  Library(File file, {File? profileFile})
-    : _file = file,
-      _profileFile = profileFile,
-      _session = null;
+  Library(File file, {this._profileFile}) : _file = file, _session = null;
 
   final File? _profileFile;
 

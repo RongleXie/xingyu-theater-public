@@ -48,7 +48,7 @@ class CrashEvidenceStore {
         source: source,
       ).toJson(),
     );
-    final temp = File(_file.path + '.tmp');
+    final temp = File('${_file.path}.tmp');
     await temp.writeAsString(jsonEncode(rows), flush: true);
     await temp.rename(_file.path);
   }

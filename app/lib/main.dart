@@ -193,9 +193,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       unawaited(
         downloads!.load().catchError((Object error) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('下载任务读取失败：' + error.toString())),
-            );
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text('下载任务读取失败：$error')));
           }
         }),
       );
@@ -227,9 +226,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
           Object error,
         ) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('用户资料加载失败：' + error.toString())),
-            );
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text('用户资料加载失败：$error')));
           }
         }),
       );
@@ -477,9 +475,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       final next = current.forSeason(season);
       setState(() => detail = next);
     } on StateError catch (error) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('分季不可用：' + error.message.toString())),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('分季不可用：${error.message}')));
     }
   }
 
@@ -602,11 +599,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                         ListTile(
                           title: Text(job.episodeId),
                           subtitle: Text(
-                            job.state.name +
-                                ' · ' +
-                                job.bytes.toString() +
-                                '/' +
-                                job.total.toString(),
+                            '${job.state.name} · ${job.bytes}/${job.total}',
                           ),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -679,12 +672,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
             );
       final root = library.downloadsFile!.parent;
       final path =
-          root.path +
-          Platform.pathSeparator +
-          'downloads' +
-          Platform.pathSeparator +
-          episode.id +
-          '.mp4';
+          '${root.path}${Platform.pathSeparator}downloads${Platform.pathSeparator}${episode.id}.mp4';
       await store.enqueue(
         id: episode.id,
         episodeId: episode.id,
@@ -695,7 +683,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('下载失败：' + error.toString())));
+            .showSnackBar(SnackBar(content: Text('下载失败：$error')));
       }
     }
   }
@@ -794,10 +782,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                                 Navigator.pop(
                                   context,
                                   UserProfile(
-                                    id:
-                                        'user-' +
-                                        DateTime.now().microsecondsSinceEpoch
-                                            .toString(),
+                                    id: 'user-${DateTime.now().microsecondsSinceEpoch}',
                                     name: userName,
                                     sources: allowed,
                                     allowDownloads: allowDownloads,
@@ -832,7 +817,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         context: context,
         builder: (context) => StatefulBuilder(
           builder: (context, refreshDialog) => AlertDialog(
-            title: Text('编辑 ' + profile.name),
+            title: Text('编辑 ${profile.name}'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -877,9 +862,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       if (edited != null) await profileStore.update(edited);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('保存用户权限失败：' + error.toString())));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('保存用户权限失败：$error')));
       }
     } finally {
       sourceIds.dispose();
@@ -894,16 +878,9 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     final text = redactDiagnostics(
       [
         '版本 1.0.0',
-        '片库 ' + (library.preferences.localOnly ? '本地' : '红果'),
-        '追剧 ' +
-            library.following.length.toString() +
-            ' · 收藏 ' +
-            library.favorites.length.toString(),
-        '已记录进度 ' +
-            statistics.totalLabel +
-            ' · ' +
-            statistics.episodes.toString() +
-            ' 集',
+        '片库 ${library.preferences.localOnly ? '本地' : '红果'}',
+        '追剧 ${library.following.length} · 收藏 ${library.favorites.length}',
+        '已记录进度 ${statistics.totalLabel} · ${statistics.episodes} 集',
         for (final capability in AppCapability.values)
           unsupportedCapabilityMessage(capability),
       ].where((line) => line.isNotEmpty).join('\n'),

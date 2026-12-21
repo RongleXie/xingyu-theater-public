@@ -95,17 +95,11 @@ class ProfileStore extends ChangeNotifier {
       _profiles.where((item) => item.id == id).firstOrNull;
 
   File libraryFileFor(String id) => File(
-    _file.parent.path +
-        Platform.pathSeparator +
-        'profiles' +
-        Platform.pathSeparator +
-        id +
-        Platform.pathSeparator +
-        'library.json',
+    '${_file.parent.path}${Platform.pathSeparator}profiles${Platform.pathSeparator}$id${Platform.pathSeparator}library.json',
   );
 
   File get legacyLibraryFile =>
-      File(_file.parent.path + Platform.pathSeparator + 'library.json');
+      File('${_file.parent.path}${Platform.pathSeparator}library.json');
 
   Future<bool> migrateCurrentLibrary() async {
     if (!_loaded) throw StateError('用户资料尚未加载');
@@ -162,8 +156,9 @@ class ProfileStore extends ChangeNotifier {
 
   Future<void> switchTo(String id) async {
     if (!_loaded) throw StateError('用户资料尚未加载');
-    if (!_profiles.any((profile) => profile.id == id))
+    if (!_profiles.any((profile) => profile.id == id)) {
       throw StateError('用户不存在');
+    }
     _currentId = id;
     await _write();
     notifyListeners();
@@ -174,8 +169,9 @@ class ProfileStore extends ChangeNotifier {
       throw StateError('只有管理员可以添加用户');
     }
     _validateProfile(profile);
-    if (_profiles.any((item) => item.id == profile.id))
+    if (_profiles.any((item) => item.id == profile.id)) {
       throw StateError('用户已存在');
+    }
     _profiles = [..._profiles, profile];
     await _write();
     notifyListeners();
@@ -208,7 +204,7 @@ class ProfileStore extends ChangeNotifier {
 
   Future<void> _write() async {
     await _file.parent.create(recursive: true);
-    final temp = File(_file.path + '.tmp');
+    final temp = File('${_file.path}.tmp');
     await temp.writeAsString(
       jsonEncode({
         'version': 1,

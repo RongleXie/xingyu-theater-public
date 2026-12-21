@@ -1,6 +1,6 @@
-import '../../lib/catalog.dart';
-import '../../lib/media.dart';
-import '../../lib/source_adapter.dart';
+import 'package:xingyu/catalog.dart';
+import 'package:xingyu/media.dart';
+import 'package:xingyu/source_adapter.dart';
 
 /// Deterministic second-source fixture for offline contract tests.
 class FixtureSourceAdapter implements SourceAdapter {

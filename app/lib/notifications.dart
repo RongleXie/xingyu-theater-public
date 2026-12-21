@@ -18,6 +18,6 @@ List<FollowNotification> buildFollowNotifications(
       FollowNotification(
         dramaId: update.dramaId,
         title: update.title,
-        message: '更新 ' + update.newEpisodes.toString() + ' 集',
+        message: '更新 ${update.newEpisodes} 集',
       ),
 ];

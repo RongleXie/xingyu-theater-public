@@ -14,6 +14,10 @@ import 'support/test_decoder.dart';
 // Real file I/O is covered in playback_test outside the widget fake clock.
 class _WidgetLibrary extends Library {
   _WidgetLibrary() : super(File('unused.json'));
+  @override
+  File? get downloadsFile => null;
+  @override
+  File? get profilesFile => null;
   int revision = 0;
   @override
   Future<ProgressSession> beginProgressSession(

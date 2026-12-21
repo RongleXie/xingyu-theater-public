@@ -25,11 +25,8 @@ class ProxySettings {
     if (mode != ProxyMode.manual || !valid) return '';
     final credentials = username.isEmpty
         ? ''
-        : Uri.encodeComponent(username) +
-              ':' +
-              Uri.encodeComponent(password) +
-              '@';
-    return 'http://' + credentials + host + ':' + port.toString();
+        : '${Uri.encodeComponent(username)}:${Uri.encodeComponent(password)}@';
+    return 'http://$credentials$host:$port';
   }
 
   Map<String, Object?> toJson() => {
@@ -58,8 +55,7 @@ class ProxySettings {
 
 void applyProxy(HttpClient client, ProxySettings settings) {
   if (settings.mode == ProxyMode.manual && settings.valid) {
-    client.findProxy = (_) =>
-        'PROXY ' + settings.host + ':' + settings.port.toString();
+    client.findProxy = (_) => 'PROXY ${settings.host}:${settings.port}';
   } else if (settings.mode == ProxyMode.direct) {
     client.findProxy = (_) => 'DIRECT';
   }

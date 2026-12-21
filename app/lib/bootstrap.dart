@@ -38,11 +38,13 @@ class _BootstrapState extends State<_Bootstrap> {
     final page = await rootBundle.loadString('remote_web/index.html');
     Library? library;
     try {
-      final support = await supportDirectory();
+      final support = widget.libraryFile == null && widget.profilesFile == null
+          ? await supportDirectory()
+          : null;
       final profileFile =
           widget.profilesFile ??
           (widget.libraryFile == null
-              ? File.fromUri(support.uri.resolve('profiles.json'))
+              ? File.fromUri(support!.uri.resolve('profiles.json'))
               : null);
       ProfileStore? profiles;
       File? profileLibrary;
@@ -63,14 +65,14 @@ class _BootstrapState extends State<_Bootstrap> {
           await profiles.migrateCurrentLibrary()) {
         await _migrateProfileSidecars(legacy, profileLibrary);
         if (profiles.migrationBackupName case final backup?) {
-          storageNotice = '原片库损坏，已隔离备份到原片库目录：' + backup;
+          storageNotice = '原片库损坏，已隔离备份到原片库目录：$backup';
         }
         file = profileLibrary;
       }
       library = Library(file, profileFile: profileFile);
       final backup = await library.loadOrQuarantine();
       if (backup != null) {
-        storageNotice = '个人片库损坏，原文件已备份，请保留 ' + backup + ' 以便恢复。';
+        storageNotice = '个人片库损坏，原文件已备份，请保留 $backup 以便恢复。';
       }
       return (catalog, library, page);
     } on Exception catch (error) {
@@ -99,24 +101,22 @@ class _BootstrapState extends State<_Bootstrap> {
   late Future<(Catalog, Library, String)> init = load();
 
   Future<void> _migrateProfileSidecars(File legacy, File target) async {
-    final oldCache = File(legacy.path + '.hongguo.json');
-    final newCache = File(target.path + '.hongguo.json');
+    final oldCache = File('${legacy.path}.hongguo.json');
+    final newCache = File('${target.path}.hongguo.json');
     if (await oldCache.exists() && !await newCache.exists()) {
       try {
         await newCache.parent.create(recursive: true);
         await oldCache.copy(newCache.path);
       } on FileSystemException catch (error) {
         debugPrint(
-          'Hongguo cache migration failed (' +
-              (error.osError?.errorCode.toString() ?? 'unknown') +
-              ')',
+          'Hongguo cache migration failed (${error.osError?.errorCode.toString() ?? 'unknown'})',
         );
         storageNotice = '红果缓存迁移未完成，旧缓存仍保留在原片库目录。';
       }
     }
 
-    final oldDownloads = File(legacy.path + '.downloads.json');
-    final newDownloads = File(target.path + '.downloads.json');
+    final oldDownloads = File('${legacy.path}.downloads.json');
+    final newDownloads = File('${target.path}.downloads.json');
     if (!await oldDownloads.exists() || await newDownloads.exists()) return;
     try {
       final decoded = jsonDecode(await oldDownloads.readAsString());
@@ -126,10 +126,10 @@ class _BootstrapState extends State<_Bootstrap> {
         return;
       }
       final oldRoot = Directory(
-        legacy.parent.path + Platform.pathSeparator + 'downloads',
+        '${legacy.parent.path}${Platform.pathSeparator}downloads',
       );
       final newRoot = Directory(
-        target.parent.path + Platform.pathSeparator + 'downloads',
+        '${target.parent.path}${Platform.pathSeparator}downloads',
       );
       final migratedJobs = <Map<String, Object?>>[];
       for (final item in decoded['jobs'] as List) {
@@ -152,33 +152,27 @@ class _BootstrapState extends State<_Bootstrap> {
             : oldPrefix;
         if (!normalizedOld.startsWith(normalizedPrefix)) continue;
         final newMedia = File(
-          newRoot.path + Platform.pathSeparator + episodeId + '.mp4',
+          '${newRoot.path}${Platform.pathSeparator}$episodeId.mp4',
         );
         await newMedia.parent.create(recursive: true);
         if (await oldMedia.exists()) await oldMedia.copy(newMedia.path);
-        final oldPart = File(oldMedia.path + '.part');
-        if (await oldPart.exists()) await oldPart.copy(newMedia.path + '.part');
+        final oldPart = File('${oldMedia.path}.part');
+        if (await oldPart.exists()) await oldPart.copy('${newMedia.path}.part');
         job['filePath'] = newMedia.path;
         migratedJobs.add(job);
       }
       await newDownloads.parent.create(recursive: true);
-      final temp = File(newDownloads.path + '.tmp');
+      final temp = File('${newDownloads.path}.tmp');
       await temp.writeAsString(
         jsonEncode({'version': 1, 'jobs': migratedJobs}),
         flush: true,
       );
       await temp.rename(newDownloads.path);
     } on FormatException catch (error) {
-      debugPrint(
-        'Download metadata migration failed (' +
-            error.runtimeType.toString() +
-            ')',
-      );
+      debugPrint('Download metadata migration failed (${error.runtimeType})');
     } on FileSystemException catch (error) {
       debugPrint(
-        'Download data migration failed (' +
-            (error.osError?.errorCode.toString() ?? 'unknown') +
-            ')',
+        'Download data migration failed (${error.osError?.errorCode.toString() ?? 'unknown'})',
       );
       storageNotice = '下载记录迁移未完成，旧下载数据仍保留在原片库目录。';
     }

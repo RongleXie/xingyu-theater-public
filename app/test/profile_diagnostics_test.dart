@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/app_capabilities.dart';
-import '../lib/diagnostics.dart';
-import '../lib/profile_store.dart';
+import 'package:xingyu/app_capabilities.dart';
+import 'package:xingyu/diagnostics.dart';
+import 'package:xingyu/profile_store.dart';
 
 void main() {
   test('diagnostics redact secrets and preserve safe URL origin', () {
@@ -27,7 +27,7 @@ void main() {
   test('profile store persists current profile selection', () async {
     final directory = await Directory.systemTemp.createTemp('xingyu-profile-');
     addTearDown(() => directory.delete(recursive: true));
-    final store = ProfileStore(File(directory.path + '/profiles.json'));
+    final store = ProfileStore(File('${directory.path}/profiles.json'));
     await store.load();
     await store.add(
       const UserProfile(id: 'guest', name: '访客', allowDownloads: false),
@@ -47,7 +47,7 @@ void main() {
       store.add(const UserProfile(id: 'other', name: '其他')),
       throwsA(isA<StateError>()),
     );
-    final restored = ProfileStore(File(directory.path + '/profiles.json'));
+    final restored = ProfileStore(File('${directory.path}/profiles.json'));
     addTearDown(restored.dispose);
     await restored.load();
     expect(restored.current?.id, 'guest');
