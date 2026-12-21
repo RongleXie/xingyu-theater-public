@@ -102,6 +102,7 @@ class BlenderSource implements OnlineSource {
           originalTitle: name,
           remoteId: id,
           sourceUrl: Uri.https(_host, '/videos/watch/$id'),
+          sourceId: 'blender',
         ),
         poster: preview is String && _preview.hasMatch(preview)
             ? Uri.https(_host, preview)
@@ -127,6 +128,8 @@ class BlenderSource implements OnlineSource {
           title: title,
           genre: '动画短片',
           pinyin: pinyin,
+          sourceId: 'blender',
+          seasonId: '1',
           summary: description,
           episodes: entries.map((e) => e.episode).toList(),
           posterUrl: entries.map((e) => e.poster).nonNulls.firstOrNull,

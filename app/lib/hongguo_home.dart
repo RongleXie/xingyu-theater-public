@@ -24,10 +24,12 @@ class _BrowseCard {
 }
 
 extension _HongguoHome on _LoungeState {
-  bool get canChangeSource => widget.enableHongguo && !widget.localOnly;
+  bool get canChangeSource =>
+      widget.enableHongguo && !widget.localOnly && canAccessSource('hongguo');
   bool get usingHongguo => canChangeSource && !feed.localOnly;
 
   void toggleSource() {
+    if (!canAccessSource('hongguo')) return;
     if (tab == 0 && scroll.hasClients) scroll.jumpTo(0);
     resetCardLimit();
     featuredId = null;

@@ -6,6 +6,11 @@ const _attribution = 'Blender Studio / Blender Foundation  ·  CC BY';
 
 extension _OnlinePanel on _LoungeState {
   void openOnline() {
+    if (!canAccessSource('blender')) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('当前用户没有权限访问在线片库')));
+      return;
+    }
     navigate(_onlineTab);
     unawaited(loadOnline());
   }
@@ -18,7 +23,9 @@ extension _OnlinePanel on _LoungeState {
       onlineFailed = false;
     });
     try {
-      final shows = await widget.source.load();
+      final shows =
+          await (sourceResolver.adapter('blender')?.list() ??
+              widget.source.load());
       if (!mounted || request != catalogRequest) return;
       // Preserve an open online collection. A phone can start an offline
       // episode during the first load, and mergeOnline keeps its IDs intact.

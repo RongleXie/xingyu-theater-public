@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/hongguo.dart';
+import 'package:xingyu/media.dart';
 import 'package:xingyu/online.dart';
 import 'package:xingyu/playback.dart';
 import 'package:xingyu/main.dart';
@@ -151,6 +152,30 @@ class _MemoryLibrary extends Library {
   }
 }
 
+class _RouteResolver implements MediaResolver {
+  bool failBackup = false;
+
+  @override
+  Future<MediaPlan> resolve(
+    EpisodeLike episode, {
+    String? lineId,
+    int? quality,
+  }) async {
+    if (lineId == 'backup' && failBackup) {
+      throw const MediaResolutionFailure('备用线路不可用');
+    }
+    return MediaPlan(
+      episodeId: episode.id,
+      url: Uri.parse(
+        lineId == 'backup'
+            ? 'https://example.test/backup.mp4'
+            : 'https://example.test/main.mp4',
+      ),
+      lineId: lineId ?? 'main',
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Playback playback;
@@ -177,6 +202,74 @@ void main() {
   });
 
   group('network playback', () {
+    test('failed line switch keeps current decoder and successful switch replaces it', () async {
+      playback.dispose();
+      final first = _Player();
+      final second = _Player();
+      final backends = [first, second];
+      final resolver = _RouteResolver();
+      final route = Episode.online(
+        id: 'route-1',
+        title: '线路测试',
+        remoteId: 'route',
+        sourceId: 'fixture',
+      );
+      playback = Playback(
+        library,
+        catalog,
+        resolver: resolver,
+        networkFactory: (_) => backends.removeAt(0),
+      );
+      await playback.select(route);
+      expect(first.value.isPlaying, isTrue);
+
+      resolver.failBackup = true;
+      await playback.selectLine('backup');
+      expect(first.closed, isFalse);
+      expect(playback.episode?.id, route.id);
+      expect(playback.lineError, contains('备用线路不可用'));
+
+      resolver.failBackup = false;
+      await playback.selectLine('backup');
+      expect(first.closed, isTrue);
+      expect(playback.selectedLineId, 'backup');
+      expect(playback.playing, isTrue);
+    });
+
+    test('failed line switch keeps current decoder and successful switch replaces it', () async {
+      playback.dispose();
+      final first = _Player();
+      final second = _Player();
+      final backends = [first, second];
+      final resolver = _RouteResolver();
+      final episode = Episode.online(
+        id: 'route-1',
+        title: '线路测试',
+        remoteId: 'route',
+        sourceId: 'fixture',
+      );
+      playback = Playback(
+        library,
+        catalog,
+        resolver: resolver,
+        networkFactory: (_) => backends.removeAt(0),
+      );
+      await playback.select(episode);
+      expect(first.value.isPlaying, isTrue);
+
+      resolver.failBackup = true;
+      await playback.selectLine('backup');
+      expect(first.closed, isFalse);
+      expect(playback.episode?.id, episode.id);
+      expect(playback.lineError, contains('备用线路不可用'));
+
+      resolver.failBackup = false;
+      await playback.selectLine('backup');
+      expect(first.closed, isTrue);
+      expect(playback.selectedLineId, 'backup');
+      expect(playback.playing, isTrue);
+    });
+
     test('malformed Hongguo preview fails without opening media', () async {
       playback.dispose();
       var requests = 0;

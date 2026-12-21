@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'catalog.dart';
+import 'media.dart';
 
 /// This order also determines which card wins when multiple lists overlap.
 const hongguoRanks = {
@@ -372,6 +373,7 @@ class HongguoSource {
             remoteId: seriesId,
             originalTitle: name,
             sourceUrl: Uri.parse(url),
+            sourceId: 'hongguo',
           );
         }
       }
@@ -409,6 +411,8 @@ class HongguoSource {
         title: title.trim(),
         genre: genre ?? '红果短剧',
         pinyin: 'hong guo',
+        sourceId: 'hongguo',
+        seasonId: '1',
         posterUrl: posterUrl,
         summary: summary,
         episodes: [for (final number in numbers) entries[number]!],
@@ -463,4 +467,11 @@ class HongguoSource {
     if (missing) throw const HongguoNoPreview();
     throw HongguoStructureError('红果首集页面结构或剧目信息不匹配', unavailable: !sawVideo);
   }
+
+  Future<MediaPlan> resolvePlan(Episode episode) async => MediaPlan(
+    episodeId: episode.id,
+    url: await resolve(episode),
+    lineId: 'preview-360p',
+    quality: 360,
+  );
 }

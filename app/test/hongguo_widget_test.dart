@@ -8,6 +8,7 @@ import 'package:xingyu/hongguo.dart';
 import 'package:xingyu/hongguo_feed.dart';
 import 'package:xingyu/hongguo_panel.dart';
 import 'package:xingyu/main.dart';
+import 'package:xingyu/media.dart';
 
 class _Source implements HongguoSource {
   final requests = <String>[];
@@ -36,6 +37,14 @@ class _Source implements HongguoSource {
     if (checking != null) return checking!.future;
     return Uri.https('hongguoduanju.com', '/video/public/v1_first/360p.mp4');
   }
+
+  @override
+  Future<MediaPlan> resolvePlan(Episode episode) async => MediaPlan(
+    episodeId: episode.id,
+    url: await resolve(episode),
+    lineId: 'preview-360p',
+    quality: 360,
+  );
 }
 
 void main() {
