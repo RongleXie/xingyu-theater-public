@@ -89,8 +89,7 @@ void main() {
         if (requests == 1) {
           final stream = StreamController<List<int>>();
           request.response
-            ..statusCode = HttpStatus.ok
-            ..chunkedTransferEncoding = true;
+            ..statusCode = HttpStatus.ok;
           unawaited(request.response.addStream(stream.stream));
           stream.add([1, 2, 3, 4, 5]);
           await Future<void>.delayed(const Duration(milliseconds: 50));
