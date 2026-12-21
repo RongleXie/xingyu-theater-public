@@ -6,7 +6,9 @@ import 'package:video_player/video_player.dart';
 
 import 'catalog.dart';
 import 'hongguo.dart';
+import 'media.dart';
 import 'online.dart';
+import 'playback_features.dart';
 
 /// The native player boundary is also the injection point for deterministic tests.
 abstract interface class PlaybackBackend {
@@ -22,15 +24,18 @@ abstract interface class PlaybackBackend {
   Future<void> dispose();
 }
 
+enum PlaybackCommand { play, pause, seekBack, seekForward, next }
+
 @visibleForTesting
 PlaybackBackend videoBackendForTesting(VideoPlayerController controller) =>
     _VideoBackend.withController(controller);
 
 class _VideoBackend implements PlaybackBackend {
   _VideoBackend(Episode episode) : _controller = _open(episode.asset);
-  _VideoBackend.network(Uri url)
+  _VideoBackend.network(Uri url, {Map<String, String> headers = const {}})
     : _controller = VideoPlayerController.networkUrl(
         url,
+        httpHeaders: headers,
         videoPlayerOptions: _options,
       );
   _VideoBackend.withController(this._controller);
@@ -101,11 +106,17 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     PlaybackBackend Function(Episode)? factory,
     OnlineSource? source,
     HongguoSource? hongguo,
+    MediaResolver? resolver,
     PlaybackBackend Function(Uri)? networkFactory,
+    PlaybackBackend Function(Uri, Map<String, String>)?
+    networkFactoryWithHeaders,
   }) : _factory = factory ?? _VideoBackend.new,
        _source = source ?? const BlenderSource(),
        _hongguo = hongguo ?? const HongguoSource(),
-       _networkFactory = networkFactory ?? _VideoBackend.network {
+       _resolver = resolver,
+       _networkFactory = networkFactory ?? _VideoBackend.network,
+       _networkFactoryWithHeaders =
+           networkFactoryWithHeaders ?? _networkWithHeaders {
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -113,8 +124,16 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   Catalog _catalog;
   final OnlineSource _source;
   final HongguoSource _hongguo;
+  final MediaResolver? _resolver;
   final PlaybackBackend Function(Episode) _factory;
   final PlaybackBackend Function(Uri) _networkFactory;
+  final PlaybackBackend Function(Uri, Map<String, String>)
+  _networkFactoryWithHeaders;
+
+  static PlaybackBackend _networkWithHeaders(
+    Uri url,
+    Map<String, String> headers,
+  ) => _VideoBackend.network(url, headers: headers);
 
   void updateCatalog(Catalog catalog) => _catalog = catalog;
 
@@ -125,6 +144,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool _disposed = false;
   bool _hidden = false;
   bool _loading = false;
+  bool _preloading = false;
+  String? _preloadingEpisodeId;
   bool _autoplay = false;
   String? _error;
   Object? _lookupError;
@@ -139,6 +160,25 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   int? _sessionRevision;
   PlaybackBackend? _releaseFailed;
   Future<bool>? _releasing;
+  String _selectedLineId = 'default';
+  int? _selectedQuality;
+  String? _lineError;
+  SkipRange _skipRange = const SkipRange();
+  bool _introSkipped = false;
+  bool _outroSkipped = false;
+  MediaPlan? _pendingPlan;
+  PlaybackBackend? _preparedBackend;
+  String? _preparedEpisodeId;
+  int _lineRequest = 0;
+  String? get selectedLineId => _selectedLineId;
+  String? get lineError => _lineError;
+
+  void setSkipRange(SkipRange range) {
+    _skipRange = range;
+    _introSkipped = false;
+    _outroSkipped = false;
+    notifyListeners();
+  }
   String get phase => _error != null
       ? 'failed'
       : _loading
@@ -148,6 +188,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       : playing
       ? 'playing'
       : 'paused';
+  bool get preloading => _preloading;
+  String? get preloadingEpisodeId => _preloadingEpisodeId;
   int _lastCheckpoint = 0;
   int? _seekBarrier;
   DateTime? _seekBarrierAt;
@@ -404,6 +446,22 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (_loading || !value.isInitialized) return;
+    if (!_introSkipped) {
+      final target = _skipRange.targetIntro(position);
+      if (target != null) {
+        _introSkipped = true;
+        unawaited(seek(target));
+        return;
+      }
+    }
+    if (!_outroSkipped) {
+      final target = _skipRange.targetOutro(duration, position);
+      if (target != null) {
+        _outroSkipped = true;
+        unawaited(seek(target));
+        return;
+      }
+    }
     final completedNow = !_wasComplete && value.isCompleted;
     _wasComplete = value.isCompleted;
     if (completedNow ||
@@ -535,6 +593,21 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> select(Episode e, {bool startOver = false}) async {
     if (_disposed) return;
+    if (_episode?.id != e.id) {
+      _selectedLineId = 'default';
+      _selectedQuality = null;
+      _lineError = null;
+      _introSkipped = false;
+      _outroSkipped = false;
+    }
+    final hasPrepared = _preparedEpisodeId == e.id && _preparedBackend != null;
+    if (!hasPrepared && _preparedBackend != null) {
+      final stale = _preparedBackend!;
+      _preparedBackend = null;
+      _preparedEpisodeId = null;
+      stale.dispose().ignore();
+    }
+    if (!hasPrepared && _pendingPlan?.episodeId != e.id) _pendingPlan = null;
     final token = ++_generation;
     final saved = _save();
     final released = _release();
@@ -568,12 +641,41 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     // Resolve afresh on every selection (including retry). A failed or stale
     // lookup must never take over another window's progress or start a decoder.
     Uri? url;
-    if (e.remoteId != null) {
+    Map<String, String> headers = const {};
+    if (!hasPrepared && e.remoteId != null) {
       try {
-        final resolving = e.id.startsWith('hg-')
-            ? _hongguo.resolve(e)
-            : _source.resolve(e);
-        url = await resolving.timeout(_deadline);
+        final pending = _pendingPlan;
+        if (pending != null && pending.episodeId == e.id) {
+          _pendingPlan = null;
+          url = pending.url;
+          headers = pending.headers;
+        } else if (_resolver case final resolver?) {
+          final plan = await resolver
+              .resolve(
+                e,
+                lineId: _selectedLineId == 'default' ? null : _selectedLineId,
+                quality: _selectedQuality,
+              )
+              .timeout(_deadline);
+          url = plan.url;
+          headers = plan.headers;
+        } else if (e.mediaCandidates.isNotEmpty) {
+          final candidate = chooseMediaCandidate(
+            e.mediaCandidates,
+            lineId: _selectedLineId == 'default' ? null : _selectedLineId,
+            quality: _selectedQuality,
+          );
+          if (candidate == null) {
+            throw const MediaResolutionFailure('当前线路没有可用媒体');
+          }
+          url = candidate.url;
+          headers = candidate.headers;
+        } else {
+          final resolving = e.id.startsWith('hg-')
+              ? _hongguo.resolve(e)
+              : _source.resolve(e);
+          url = await resolving.timeout(_deadline);
+        }
       } catch (error) {
         if (!_current(token)) return;
         _lookupError = error;
@@ -589,10 +691,21 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       if (!_current(token)) return;
     }
     try {
-      final backend = url == null ? _factory(e) : _networkFactory(url);
+      final prepared = _preparedEpisodeId == e.id ? _preparedBackend : null;
+      if (prepared != null) {
+        _preparedBackend = null;
+        _preparedEpisodeId = null;
+      }
+      final backend =
+          prepared ??
+          (url == null
+              ? _factory(e)
+              : headers.isEmpty
+              ? _networkFactory(url)
+              : _networkFactoryWithHeaders(url, headers));
       _backend = backend;
       backend.addListener(_onEvent);
-      await backend.initialize().timeout(_deadline);
+      if (prepared == null) await backend.initialize().timeout(_deadline);
       if (!_current(token) || _backend != backend) return;
       final initial = backend.value;
       if (!initial.isInitialized ||
@@ -668,6 +781,151 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         return true;
       }());
       _fail(token);
+    }
+  }
+
+  Future<void> selectLine(String lineId, {int? quality}) async {
+    final current = episode;
+    if (current == null || _disposed || lineId.trim().isEmpty) return;
+    if (lineId == _selectedLineId && quality == _selectedQuality) return;
+    final token = _generation;
+    final request = ++_lineRequest;
+    PlaybackBackend? prepared;
+    try {
+      MediaPlan? plan;
+      if (_resolver case final resolver?) {
+        plan = await resolver
+            .resolve(current, lineId: lineId, quality: quality)
+            .timeout(_deadline);
+      } else {
+        final candidate = chooseMediaCandidate(
+          current.mediaCandidates,
+          lineId: lineId,
+          quality: quality,
+        );
+        if (candidate != null) {
+          plan = MediaPlan(
+            episodeId: current.id,
+            url: candidate.url,
+            headers: candidate.headers,
+            quality: candidate.quality,
+            lineId: candidate.lineId,
+            subtitleUrls: candidate.subtitleUrls,
+          );
+        }
+      }
+      if (plan == null) throw const MediaResolutionFailure('当前线路不可用');
+      if (!_current(token) || request != _lineRequest) return;
+      prepared = plan.headers.isEmpty
+          ? _networkFactory(plan.url)
+          : _networkFactoryWithHeaders(plan.url, plan.headers);
+      await prepared.initialize().timeout(_deadline);
+      if (!prepared.value.isInitialized ||
+          prepared.value.hasError ||
+          prepared.value.duration <= Duration.zero) {
+        throw const MediaResolutionFailure('线路播放器无法初始化');
+      }
+      if (!_current(token) || request != _lineRequest) {
+        await prepared.dispose();
+        return;
+      }
+      _preparedBackend = prepared;
+      _preparedEpisodeId = current.id;
+      _lineError = null;
+      _selectedLineId = lineId;
+      _selectedQuality = quality;
+      _pendingPlan = plan;
+      await select(current);
+    } catch (error) {
+      await prepared?.dispose();
+      if (!_current(token)) return;
+      _lineError = error.toString();
+      notifyListeners();
+    }
+  }
+
+  Future<void> preload(Episode e) async {
+    if (_disposed || _preloading || episode?.id == e.id) return;
+    final token = _generation;
+    _preloading = true;
+    _preloadingEpisodeId = e.id;
+    notifyListeners();
+    PlaybackBackend? prepared;
+    try {
+      Uri? url;
+      Map<String, String> headers = const {};
+      if (_resolver case final resolver?) {
+        final plan = await resolver
+            .resolve(
+              e,
+              lineId: _selectedLineId == 'default' ? null : _selectedLineId,
+              quality: _selectedQuality,
+            )
+            .timeout(_deadline);
+        url = plan.url;
+        headers = plan.headers;
+      } else if (e.remoteId != null) {
+        if (e.mediaCandidates.isNotEmpty) {
+          final candidate = chooseMediaCandidate(
+            e.mediaCandidates,
+            lineId: _selectedLineId == 'default' ? null : _selectedLineId,
+            quality: _selectedQuality,
+          );
+          if (candidate == null) return;
+          url = candidate.url;
+          headers = candidate.headers;
+        } else {
+          url =
+              await (e.id.startsWith('hg-')
+                      ? _hongguo.resolve(e)
+                      : _source.resolve(e))
+                  .timeout(_deadline);
+        }
+      }
+      prepared = url == null
+          ? _factory(e)
+          : headers.isEmpty
+          ? _networkFactory(url)
+          : _networkFactoryWithHeaders(url, headers);
+      await prepared.initialize().timeout(_deadline);
+      if (!prepared.value.isInitialized ||
+          prepared.value.hasError ||
+          prepared.value.duration <= Duration.zero) {
+        throw const MediaResolutionFailure('下一集预加载失败');
+      }
+      if (!_current(token)) {
+        await prepared.dispose();
+        return;
+      }
+      final previous = _preparedBackend;
+      _preparedBackend = prepared;
+      _preparedEpisodeId = e.id;
+      if (previous != null && !identical(previous, prepared)) {
+        await previous.dispose();
+      }
+    } catch (_) {
+      await prepared?.dispose();
+    } finally {
+      if (_generation == token) {
+        _preloading = false;
+        _preloadingEpisodeId = null;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> handleSystemCommand(PlaybackCommand command) async {
+    switch (command) {
+      case PlaybackCommand.play:
+        await play();
+      case PlaybackCommand.pause:
+        await pause();
+      case PlaybackCommand.seekBack:
+        await seek((position - 5).clamp(0, duration).toInt());
+      case PlaybackCommand.seekForward:
+        await seek((position + 5).clamp(0, duration).toInt());
+      case PlaybackCommand.next:
+        await next();
     }
   }
 
@@ -768,6 +1026,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> close() async {
     if (_disposed) return;
     _generation++;
+    final prepared = _preparedBackend;
+    _preparedBackend = null;
+    _preparedEpisodeId = null;
+    _pendingPlan = null;
+    if (prepared != null) unawaited(prepared.dispose());
     final saved = _save();
     final released = _release();
     _episode = null;
@@ -787,6 +1050,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _disposed = true;
     _generation++;
+    final prepared = _preparedBackend;
+    _preparedBackend = null;
+    _preparedEpisodeId = null;
+    if (prepared != null) unawaited(prepared.dispose());
     unawaited(_save());
     _temporary?.dispose();
     _release().ignore();

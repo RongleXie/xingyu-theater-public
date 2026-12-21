@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'media.dart';
+
 typedef _Json = Map<String, dynamic>;
 
 _Json _object(Object? value) {
@@ -28,7 +30,7 @@ String _id(Object? value) {
 }
 
 @immutable
-class Episode {
+class Episode implements EpisodeLike {
   const Episode._(
     this.id,
     this.title,
@@ -36,6 +38,8 @@ class Episode {
     this.remoteId,
     this.originalTitle,
     this.sourceUrl,
+    this.mediaCandidates = const [],
+    this.sourceId = '',
   ]);
 
   factory Episode.online({
@@ -44,6 +48,8 @@ class Episode {
     required String remoteId,
     String? originalTitle,
     Uri? sourceUrl,
+    List<MediaCandidate> mediaCandidates = const [],
+    String sourceId = '',
   }) => Episode._(
     _id(id),
     _text(title),
@@ -51,6 +57,8 @@ class Episode {
     _text(remoteId),
     _text(originalTitle ?? title),
     sourceUrl,
+    mediaCandidates,
+    sourceId,
   );
 
   final String id;
@@ -59,6 +67,10 @@ class Episode {
   final String? remoteId;
   final String? originalTitle;
   final Uri? sourceUrl;
+  @override
+  final List<MediaCandidate> mediaCandidates;
+  @override
+  final String sourceId;
 
   factory Episode._parse(_Json data) {
     final asset = _text(data['asset']);
@@ -79,7 +91,14 @@ class Drama {
     this._pinyin,
     List<Episode> episodes, [
     this.posterUrl,
-  ]) : episodes = List.unmodifiable(episodes);
+    this.sourceId = '',
+    this.seasonId = '1',
+    this.metadata = const {},
+    this.playLines = const [],
+    this.seasons = const [],
+  ]) : episodes = List.unmodifiable(episodes),
+       playLines = List.unmodifiable(playLines),
+       seasons = List.unmodifiable(seasons);
 
   factory Drama.online({
     required String id,
@@ -89,6 +108,11 @@ class Drama {
     required String pinyin,
     required List<Episode> episodes,
     Uri? posterUrl,
+    String sourceId = 'blender',
+    String seasonId = '1',
+    Map<String, Object?> metadata = const {},
+    List<PlayLine> playLines = const [],
+    List<DramaSeason> seasons = const [],
   }) {
     if (episodes.isEmpty || episodes.any((e) => e.remoteId == null)) {
       throw const FormatException('在线合集需要在线剧集');
@@ -101,6 +125,11 @@ class Drama {
       _text(pinyin).toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
       episodes,
       posterUrl,
+      sourceId,
+      seasonId,
+      metadata,
+      playLines,
+      seasons,
     );
   }
 
@@ -110,8 +139,34 @@ class Drama {
   final String genre;
   final List<Episode> episodes;
   final Uri? posterUrl;
+  final String sourceId;
+  final String seasonId;
+  final Map<String, Object?> metadata;
+  final List<PlayLine> playLines;
+  final List<DramaSeason> seasons;
   bool get isOnline => episodes.first.remoteId != null;
   final String _pinyin;
+
+  Drama forSeason(DramaSeason season) {
+    final selected = season.episodes.whereType<Episode>().toList();
+    if (season.upcoming || selected.isEmpty) {
+      throw StateError('该分季没有可播放的剧集');
+    }
+    return Drama._(
+      id,
+      title,
+      summary,
+      genre,
+      _pinyin,
+      selected,
+      posterUrl,
+      sourceId,
+      season.id,
+      metadata,
+      playLines,
+      seasons,
+    );
+  }
 
   factory Drama._parse(_Json data) {
     final episodes = _list(data['episodes'])
@@ -227,10 +282,13 @@ class Preferences {
     this.backdrop = true,
     this.autoNext = false,
     this.localOnly = false,
+    this.introSkipSeconds = 0,
+    this.outroSkipSeconds = 0,
   });
   final int columns;
   final double gap;
   final bool backdrop, autoNext, localOnly;
+  final int introSkipSeconds, outroSkipSeconds;
   factory Preferences.read(Object? raw) {
     if (raw is! _Json) return const Preferences();
     final columns = raw['columns'], gap = raw['gap'];
@@ -240,6 +298,12 @@ class Preferences {
       backdrop: raw['backdrop'] != false,
       autoNext: raw['autoNext'] == true,
       localOnly: raw['localOnly'] == true,
+      introSkipSeconds: raw['introSkipSeconds'] is int
+          ? (raw['introSkipSeconds'] as int).clamp(0, 600).toInt()
+          : 0,
+      outroSkipSeconds: raw['outroSkipSeconds'] is int
+          ? (raw['outroSkipSeconds'] as int).clamp(0, 600).toInt()
+          : 0,
     );
   }
   Map<String, dynamic> toJson() => {
@@ -248,6 +312,8 @@ class Preferences {
     'backdrop': backdrop,
     'autoNext': autoNext,
     if (localOnly) 'localOnly': true,
+    'introSkipSeconds': introSkipSeconds,
+    'outroSkipSeconds': outroSkipSeconds,
   };
 }
 
@@ -370,7 +436,12 @@ class _LibrarySnapshot {
 /// Queue operations by absolute path and lock a separate file across windows
 /// so replacing the JSON atomically cannot invalidate the lock.
 class Library extends ChangeNotifier {
-  Library(File file) : _file = file, _session = null;
+  Library(File file, {File? profileFile})
+    : _file = file,
+      _profileFile = profileFile,
+      _session = null;
+
+  final File? _profileFile;
 
   /// Deliberately has no disk path, even if storage recovers later.
   Library._sessionOnly(_LibrarySnapshot snapshot)
@@ -468,6 +539,13 @@ class Library extends ChangeNotifier {
 
   File? get hongguoCacheFile =>
       _file == null ? null : File('$_absolutePath.hongguo.json');
+
+  File? get downloadsFile =>
+      _file == null ? null : File('$_absolutePath.downloads.json');
+
+  File? get profilesFile => _file == null
+      ? null
+      : (_profileFile ?? File('$_absolutePath.profiles.json'));
 
   /// Cache updates across windows share a queue and lock separate from the
   /// profile. A temporary library never has a disk cache.
@@ -582,6 +660,34 @@ class Library extends ChangeNotifier {
     () => _withFileLock(() async => _publishSnapshot(await _readSnapshot())),
   );
 
+  /// Export only user state. Download files and transient playback handles are
+  /// intentionally excluded so the result remains portable JSON.
+  Future<String> exportJson() =>
+      _enqueue(() async => jsonEncode((await _readSnapshot()).toJson()));
+
+  /// Validate a complete import before replacing the current snapshot. The
+  /// current file is untouched when JSON or any nested field is invalid.
+  Future<void> importJson(String json) => _enqueue(
+    () => _withFileLock(() async {
+      if (_session != null) {
+        throw StateError('临时片库不能导入到磁盘');
+      }
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      final candidateFile = File('$_absolutePath.import-$stamp');
+      await _LibraryOperation.write.run(
+        () => candidateFile.writeAsString(json, flush: true),
+      );
+      try {
+        final candidate = Library(candidateFile);
+        final snapshot = await candidate._readSnapshot();
+        await _writeSnapshot(snapshot);
+        _publishSnapshot(snapshot);
+      } finally {
+        await candidateFile.delete().catchError((_) => candidateFile);
+      }
+    }),
+  );
+
   /// Only at startup, keep the same lock from diagnosis through quarantine.
   /// A second window may otherwise replace the damaged file before the rename.
   /// Return only the backup filename so the UI never exposes a profile path.
@@ -679,6 +785,8 @@ class Library extends ChangeNotifier {
     bool? backdrop,
     bool? autoNext,
     bool? localOnly,
+    int? introSkipSeconds,
+    int? outroSkipSeconds,
   }) => _save(
     preferences: (latest) => Preferences(
       columns: columns ?? latest.columns,
@@ -686,6 +794,8 @@ class Library extends ChangeNotifier {
       backdrop: backdrop ?? latest.backdrop,
       autoNext: autoNext ?? latest.autoNext,
       localOnly: localOnly ?? latest.localOnly,
+      introSkipSeconds: introSkipSeconds ?? latest.introSkipSeconds,
+      outroSkipSeconds: outroSkipSeconds ?? latest.outroSkipSeconds,
     ),
   );
 

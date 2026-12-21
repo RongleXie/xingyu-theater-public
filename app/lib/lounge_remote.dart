@@ -20,7 +20,7 @@ extension _LoungeRemote on _LoungeState {
         entry.key: entry.value.map((d) => d.id).toList(),
     },
     'items': [
-      if (preview case final d?)
+      if (preview case final d? when canAccessSource('hongguo'))
         {
           'id': d.id,
           'title': d.title,
@@ -34,18 +34,19 @@ extension _LoungeRemote on _LoungeState {
           ],
         },
       for (final d in catalog.items)
-        {
-          'id': d.id,
-          'title': d.title,
-          'summary': d.summary,
-          'genre': d.genre,
-          'pinyin': d.pinyin,
-          'favorite': library.favorites.contains(d.id),
-          'reserved': library.reserved.contains(d.id),
-          'episodes': [
-            for (final e in d.episodes) {'id': e.id, 'title': e.title},
-          ],
-        },
+        if (!d.isOnline || canAccessSource(d.sourceId))
+          {
+            'id': d.id,
+            'title': d.title,
+            'summary': d.summary,
+            'genre': d.genre,
+            'pinyin': d.pinyin,
+            'favorite': library.favorites.contains(d.id),
+            'reserved': library.reserved.contains(d.id),
+            'episodes': [
+              for (final e in d.episodes) {'id': e.id, 'title': e.title},
+            ],
+          },
     ],
   };
   Future<void> command(String action, String? id, int generation) async {
@@ -56,12 +57,18 @@ extension _LoungeRemote on _LoungeState {
       case 'select':
         final current = preview;
         if (current != null && current.episodes.first.id == id) {
+          if (!canAccessSource('hongguo')) return;
           await watch(current, current.episodes.first, isPreview: true);
           return;
         }
-        final d = catalog.items.firstWhere(
-          (d) => d.episodes.any((e) => e.id == id),
-        );
+        final d = catalog.items
+            .where(
+              (d) =>
+                  d.episodes.any((e) => e.id == id) &&
+                  (!d.isOnline || canAccessSource(d.sourceId)),
+            )
+            .firstOrNull;
+        if (d == null) return;
         await watch(d, d.episodes.firstWhere((e) => e.id == id));
       case 'next':
         await player.next();

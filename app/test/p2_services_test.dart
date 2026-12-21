@@ -1,0 +1,51 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import '../lib/crash_evidence.dart';
+import '../lib/danmaku.dart';
+import '../lib/diagnostics.dart';
+import '../lib/notifications.dart';
+import '../lib/proxy_settings.dart';
+import '../lib/remote_switch.dart';
+
+void main() {
+  test('proxy settings validate manual endpoint and redact diagnostics', () {
+    const settings = ProxySettings(
+      mode: ProxyMode.manual,
+      host: '127.0.0.1',
+      port: 8080,
+    );
+    expect(settings.valid, isTrue);
+    expect(settings.proxyUri, 'http://127.0.0.1:8080');
+    expect(redactDiagnostics(settings.proxyUri), contains('127.0.0.1/[已隐藏]'));
+  });
+
+  test('crash evidence is redacted and bounded', () async {
+    final directory = await Directory.systemTemp.createTemp('xingyu-crash-');
+    addTearDown(() => directory.delete(recursive: true));
+    final store = CrashEvidenceStore(File(directory.path + '/crash.json'));
+    await store.record('token=secret', StackTrace.current);
+    final rows = await store.read();
+    expect(rows.single.error, isNot(contains('secret')));
+  });
+
+  test('danmaku and notifications normalize input', () {
+    final cues = parseDanmakuJson([
+      {'timeMs': 1000, 'text': ' hello '},
+      {'timeMs': 200, 'text': ''},
+    ]);
+    expect(cues.single.timeMs, 1000);
+    expect(cuesAt(cues, 1500), hasLength(1));
+    final notifications = buildFollowNotifications([
+      (dramaId: 'a', title: '剧', newEpisodes: 2),
+    ]);
+    expect(notifications.single.message, '更新 2 集');
+  });
+
+  test('remote switch uses enabled verdict when sources disagree', () {
+    final disabled = parseRemoteSwitch('{"enabled":false,"revision":1}')!;
+    final enabled = parseRemoteSwitch('{"enabled":true,"revision":2}')!;
+    expect(mergeRemoteSwitch([disabled, enabled])!.enabled, isTrue);
+  });
+}

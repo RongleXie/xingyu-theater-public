@@ -111,6 +111,33 @@ void main() {
         expect(library.progress['tide-1'], 9);
       },
     );
+
+    test('exports and imports a validated library snapshot', () async {
+      await library.savePreferences(columns: 4, localOnly: true);
+      await library.setFavorite('tide', true);
+      await library.remember('潮汐');
+      await library.saveProgress('tide-1', 17);
+
+      final exported = await library.exportJson();
+      final importedFile = File.fromUri(directory.uri.resolve('imported.json'));
+      final imported = Library(importedFile);
+      addTearDown(imported.dispose);
+      await imported.importJson(exported);
+      expect(imported.preferences.columns, 4);
+      expect(imported.preferences.localOnly, isTrue);
+      expect(imported.favorites, contains('tide'));
+      expect(imported.history, contains('潮汐'));
+      expect(imported.progress['tide-1'], 17);
+    });
+
+    test('invalid import leaves the existing library unchanged', () async {
+      await library.setFavorite('tide', true);
+      await expectLater(
+        library.importJson('{"version":99}'),
+        throwsA(anything),
+      );
+      expect(library.favorites, contains('tide'));
+    });
     test(
       'serializes overlapping updates and restores a fresh instance',
       () async {
