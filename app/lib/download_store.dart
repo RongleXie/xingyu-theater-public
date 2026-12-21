@@ -335,7 +335,10 @@ class DownloadStore extends ChangeNotifier {
       active.request = request;
       if (active.pauseRequested) {
         request.abort();
-        _jobs[id] = _jobs[id]!.copyWith(state: DownloadState.paused, error: '');
+        _jobs[id] = (_jobs[id] ?? job).copyWith(
+          state: DownloadState.paused,
+          error: '',
+        );
         _dirtyIds.add(id);
         await _write();
         _notify();
@@ -377,7 +380,7 @@ class DownloadStore extends ChangeNotifier {
         await for (final chunk in response) {
           sink.add(chunk);
           bytes += chunk.length;
-          _jobs[id] = _jobs[id]!.copyWith(
+          _jobs[id] = (_jobs[id] ?? job).copyWith(
             state: DownloadState.downloading,
             bytes: bytes,
             total: total,
@@ -390,7 +393,7 @@ class DownloadStore extends ChangeNotifier {
         await sink.close();
       }
       if (active.pauseRequested) {
-        _jobs[id] = _jobs[id]!.copyWith(
+          _jobs[id] = (_jobs[id] ?? job).copyWith(
           state: DownloadState.paused,
           bytes: bytes,
           total: total,
@@ -405,7 +408,7 @@ class DownloadStore extends ChangeNotifier {
         throw const FormatException('下载文件长度与服务器清单不一致');
       }
       await part.rename(job.filePath);
-      _jobs[id] = _jobs[id]!.copyWith(
+      _jobs[id] = (_jobs[id] ?? job).copyWith(
         state: DownloadState.completed,
         bytes: bytes,
         total: total,
@@ -415,7 +418,7 @@ class DownloadStore extends ChangeNotifier {
       await _write();
       _notify();
     } catch (error) {
-      _jobs[id] = _jobs[id]!.copyWith(
+      _jobs[id] = (_jobs[id] ?? job).copyWith(
         state: active.pauseRequested
             ? DownloadState.paused
             : DownloadState.failed,

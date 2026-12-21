@@ -823,8 +823,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   }
 
   Future<void> editProfile(UserProfile profile) async {
-    final store = profiles;
-    if (store == null || !store.canManageUsers) return;
+    final profileStore = profiles;
+    if (profileStore == null || !profileStore.canManageUsers) return;
     final sourceIds = TextEditingController(text: profile.sources.join(', '));
     var allowDownloads = profile.allowDownloads;
     try {
@@ -877,7 +877,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
           ),
         ),
       );
-      if (edited != null) await store.update(edited);
+      if (edited != null) await profileStore.update(edited);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

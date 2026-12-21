@@ -31,7 +31,7 @@ class BlenderSourceAdapter implements SourceAdapter {
   BlenderSourceAdapter({OnlineSource source = const BlenderSource()})
     : _source = source;
 
-  final BlenderSource _source;
+  final OnlineSource _source;
 
   @override
   String get id => 'blender';
