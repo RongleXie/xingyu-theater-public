@@ -1,7 +1,11 @@
 part of 'main.dart';
 
 class _Bootstrap extends StatefulWidget {
-  const _Bootstrap(this.libraryFile, this.profilesFile, {required this.localOnly});
+  const _Bootstrap(
+    this.libraryFile,
+    this.profilesFile, {
+    required this.localOnly,
+  });
   final File? libraryFile;
   final File? profilesFile;
   final bool localOnly;
@@ -35,7 +39,8 @@ class _BootstrapState extends State<_Bootstrap> {
     Library? library;
     try {
       final support = await supportDirectory();
-      final profileFile = widget.profilesFile ??
+      final profileFile =
+          widget.profilesFile ??
           (widget.libraryFile == null
               ? File.fromUri(support.uri.resolve('profiles.json'))
               : null);
@@ -114,11 +119,17 @@ class _BootstrapState extends State<_Bootstrap> {
     if (!await oldDownloads.exists() || await newDownloads.exists()) return;
     try {
       final decoded = jsonDecode(await oldDownloads.readAsString());
-      if (decoded is! Map || decoded['version'] != 1 || decoded['jobs'] is! List) {
+      if (decoded is! Map ||
+          decoded['version'] != 1 ||
+          decoded['jobs'] is! List) {
         return;
       }
-      final oldRoot = Directory(legacy.parent.path + Platform.pathSeparator + 'downloads');
-      final newRoot = Directory(target.parent.path + Platform.pathSeparator + 'downloads');
+      final oldRoot = Directory(
+        legacy.parent.path + Platform.pathSeparator + 'downloads',
+      );
+      final newRoot = Directory(
+        target.parent.path + Platform.pathSeparator + 'downloads',
+      );
       final migratedJobs = <Map<String, Object?>>[];
       for (final item in decoded['jobs'] as List) {
         if (item is! Map) continue;
@@ -135,9 +146,13 @@ class _BootstrapState extends State<_Bootstrap> {
         final normalizedOld = Platform.isWindows
             ? oldMedia.absolute.path.toLowerCase()
             : oldMedia.absolute.path;
-        final normalizedPrefix = Platform.isWindows ? oldPrefix.toLowerCase() : oldPrefix;
+        final normalizedPrefix = Platform.isWindows
+            ? oldPrefix.toLowerCase()
+            : oldPrefix;
         if (!normalizedOld.startsWith(normalizedPrefix)) continue;
-        final newMedia = File(newRoot.path + Platform.pathSeparator + episodeId + '.mp4');
+        final newMedia = File(
+          newRoot.path + Platform.pathSeparator + episodeId + '.mp4',
+        );
         await newMedia.parent.create(recursive: true);
         if (await oldMedia.exists()) await oldMedia.copy(newMedia.path);
         final oldPart = File(oldMedia.path + '.part');

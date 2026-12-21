@@ -17,15 +17,18 @@ class ProxySettings {
   final String username;
   final String password;
 
-  bool get valid => mode != ProxyMode.manual ||
+  bool get valid =>
+      mode != ProxyMode.manual ||
       (host.trim().isNotEmpty && port >= 1 && port <= 65535);
 
   String get proxyUri {
     if (mode != ProxyMode.manual || !valid) return '';
     final credentials = username.isEmpty
         ? ''
-        : Uri.encodeComponent(username) + ':' +
-            Uri.encodeComponent(password) + '@';
+        : Uri.encodeComponent(username) +
+              ':' +
+              Uri.encodeComponent(password) +
+              '@';
     return 'http://' + credentials + host + ':' + port.toString();
   }
 
@@ -55,7 +58,8 @@ class ProxySettings {
 
 void applyProxy(HttpClient client, ProxySettings settings) {
   if (settings.mode == ProxyMode.manual && settings.valid) {
-    client.findProxy = (_) => 'PROXY ' + settings.host + ':' + settings.port.toString();
+    client.findProxy = (_) =>
+        'PROXY ' + settings.host + ':' + settings.port.toString();
   } else if (settings.mode == ProxyMode.direct) {
     client.findProxy = (_) => 'DIRECT';
   }

@@ -22,9 +22,7 @@ RemoteSwitchVerdict? parseRemoteSwitch(String text) {
   );
 }
 
-RemoteSwitchVerdict? mergeRemoteSwitch(
-  Iterable<RemoteSwitchVerdict> verdicts,
-) {
+RemoteSwitchVerdict? mergeRemoteSwitch(Iterable<RemoteSwitchVerdict> verdicts) {
   final items = verdicts.toList();
   if (items.isEmpty) return null;
   items.sort((a, b) => b.revision.compareTo(a.revision));

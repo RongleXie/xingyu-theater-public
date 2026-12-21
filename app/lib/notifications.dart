@@ -1,5 +1,9 @@
 class FollowNotification {
-  const FollowNotification({required this.dramaId, required this.title, required this.message});
+  const FollowNotification({
+    required this.dramaId,
+    required this.title,
+    required this.message,
+  });
 
   final String dramaId;
   final String title;

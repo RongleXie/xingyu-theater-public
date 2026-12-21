@@ -838,17 +838,14 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
               children: [
                 TextField(
                   controller: sourceIds,
-                  decoration: const InputDecoration(
-                    labelText: '允许站源 ID（逗号分隔）',
-                  ),
+                  decoration: const InputDecoration(labelText: '允许站源 ID（逗号分隔）'),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('允许下载'),
                   value: allowDownloads,
-                  onChanged: (value) => refreshDialog(
-                    () => allowDownloads = value,
-                  ),
+                  onChanged: (value) =>
+                      refreshDialog(() => allowDownloads = value),
                 ),
               ],
             ),
@@ -880,9 +877,9 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       if (edited != null) await profileStore.update(edited);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('保存用户权限失败：' + error.toString())),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('保存用户权限失败：' + error.toString())));
       }
     } finally {
       sourceIds.dispose();
@@ -898,10 +895,15 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       [
         '版本 1.0.0',
         '片库 ' + (library.preferences.localOnly ? '本地' : '红果'),
-        '追剧 ' + library.following.length.toString() +
-            ' · 收藏 ' + library.favorites.length.toString(),
-        '已记录进度 ' + statistics.totalLabel +
-            ' · ' + statistics.episodes.toString() + ' 集',
+        '追剧 ' +
+            library.following.length.toString() +
+            ' · 收藏 ' +
+            library.favorites.length.toString(),
+        '已记录进度 ' +
+            statistics.totalLabel +
+            ' · ' +
+            statistics.episodes.toString() +
+            ' 集',
         for (final capability in AppCapability.values)
           unsupportedCapabilityMessage(capability),
       ].where((line) => line.isNotEmpty).join('\n'),

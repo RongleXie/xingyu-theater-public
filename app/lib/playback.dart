@@ -179,6 +179,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _outroSkipped = false;
     notifyListeners();
   }
+
   String get phase => _error != null
       ? 'failed'
       : _loading

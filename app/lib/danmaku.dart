@@ -1,5 +1,9 @@
 class DanmakuCue {
-  const DanmakuCue({required this.timeMs, required this.text, this.color = 0xffffffff});
+  const DanmakuCue({
+    required this.timeMs,
+    required this.text,
+    this.color = 0xffffffff,
+  });
 
   final int timeMs;
   final String text;
@@ -10,7 +14,8 @@ List<DanmakuCue> parseDanmakuJson(Object? value) {
   if (value is! List) return const [];
   final cues = <DanmakuCue>[];
   for (final item in value) {
-    if (item is! Map || item['timeMs'] is! int || item['text'] is! String) continue;
+    if (item is! Map || item['timeMs'] is! int || item['text'] is! String)
+      continue;
     final text = (item['text'] as String).trim();
     if (text.isEmpty) continue;
     cues.add(
