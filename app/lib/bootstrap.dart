@@ -38,18 +38,23 @@ class _BootstrapState extends State<_Bootstrap> {
       final profileFile = widget.profilesFile ??
           (widget.libraryFile == null
               ? File.fromUri(support.uri.resolve('profiles.json'))
-              : File(
-                  widget.libraryFile!.parent.path +
-                      Platform.pathSeparator +
-                      'profiles.json',
-                ));
-      final profiles = ProfileStore(profileFile);
-      await profiles.load();
-      final current = profiles.current!;
-      final profileLibrary = profiles.libraryFileFor(current.id);
-      final legacy = profiles.legacyLibraryFile;
-      var file = widget.libraryFile ?? profileLibrary;
-      if (widget.libraryFile == null && await profiles.migrateCurrentLibrary()) {
+              : null);
+      ProfileStore? profiles;
+      File? profileLibrary;
+      File? legacy;
+      if (profileFile != null) {
+        profiles = ProfileStore(profileFile);
+        await profiles.load();
+        final current = profiles.current!;
+        profileLibrary = profiles.libraryFileFor(current.id);
+        legacy = profiles.legacyLibraryFile;
+      }
+      var file = widget.libraryFile ?? profileLibrary!;
+      if (widget.libraryFile == null &&
+          profiles != null &&
+          legacy != null &&
+          profileLibrary != null &&
+          await profiles.migrateCurrentLibrary()) {
         await _migrateProfileSidecars(legacy, profileLibrary);
         if (profiles.migrationBackupName case final backup?) {
           storageNotice = '原片库损坏，已隔离备份到原片库目录：' + backup;
