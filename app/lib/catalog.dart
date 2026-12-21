@@ -94,8 +94,8 @@ class Drama {
     this.sourceId = '',
     this.seasonId = '1',
     this.metadata = const {},
-    this.playLines = const [],
-    this.seasons = const [],
+    List<PlayLine> playLines = const [],
+    List<DramaSeason> seasons = const [],
   ]) : episodes = List.unmodifiable(episodes),
        playLines = List.unmodifiable(playLines),
        seasons = List.unmodifiable(seasons);
@@ -446,6 +446,7 @@ class Library extends ChangeNotifier {
   /// Deliberately has no disk path, even if storage recovers later.
   Library._sessionOnly(_LibrarySnapshot snapshot)
     : _file = null,
+      _profileFile = null,
       _session = snapshot {
     _publishSnapshot(snapshot);
   }

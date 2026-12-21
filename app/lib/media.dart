@@ -140,6 +140,16 @@ class MediaPlan {
   }
 }
 
+class MediaResolutionFailure implements Exception {
+  const MediaResolutionFailure(this.message, {this.retryable = true});
+
+  final String message;
+  final bool retryable;
+
+  @override
+  String toString() => message;
+}
+
 @immutable
 class PlayLine {
   const PlayLine({
