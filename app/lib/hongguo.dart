@@ -149,10 +149,10 @@ typedef _Json = Map<String, dynamic>;
 /// Read only structured data published on Hongguo's public pages.
 class HongguoSource {
   const HongguoSource({
-    this.proxySettings = const ProxySettings(),
-    Future<String> Function(Uri)? fetch,
-  }) : _fetch = fetch;
-  final ProxySettings proxySettings;
+    this._proxySettings = const ProxySettings(),
+    this._fetch,
+  });
+  final ProxySettings _proxySettings;
   final Future<String> Function(Uri)? _fetch;
   static const _origin = 'https://hongguoduanju.com';
   static final _id = RegExp(r'^[1-9][0-9]{0,19}$');
@@ -186,7 +186,7 @@ class HongguoSource {
   }
 
   Future<String> _fetchPage(Uri uri) =>
-      _fetch?.call(uri) ?? _get(uri, proxySettings);
+      _fetch?.call(uri) ?? _get(uri, _proxySettings);
 
   static Future<String> _get(Uri uri, ProxySettings proxySettings) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);

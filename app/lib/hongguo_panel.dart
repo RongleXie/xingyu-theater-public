@@ -35,6 +35,7 @@ class HongguoPanel extends StatefulWidget {
 }
 
 class HongguoPanelState extends State<HongguoPanel> {
+  ProxySettings get proxySettings => widget.proxySettings;
   static const _batch = 24;
   final _search = TextEditingController();
   final _directFocus = FocusNode();
@@ -459,6 +460,7 @@ class HongguoDetails extends StatefulWidget {
 }
 
 class HongguoDetailsState extends State<HongguoDetails> {
+  ProxySettings get proxySettings => widget.library.preferences.proxySettings;
   int _generation = 0;
   Drama? _drama;
   bool _loading = true;
