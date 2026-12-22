@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 17
-- **Last Active**: 2026-12-21
+- **Total Sessions**: 18
+- **Last Active**: 2026-12-22
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~469 | Active |
+| `journal-1.md` | ~495 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 18 | 2026-12-22 | Complete P2 proxy routing and CI validation | `0259b2f`, `a753fcf`, `7534758`, `cd33c23`, `f5a7d91` | `main` |
 | 17 | 2026-12-21 | P1 media session and public CI | `2ca9d11` | `main` |
 | 16 | 2026-12-20 | 完成 Xingguo 与 guoapp 功能差距分析 | `e313f86` | `main` |
 | 15 | 2026-12-19 | 完成发布准备清理 | `1dfc18b` | `main` |

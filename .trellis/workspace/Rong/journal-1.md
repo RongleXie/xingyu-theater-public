@@ -467,3 +467,29 @@ Implemented Android and Windows system media controls with background playback. 
 ### Status
 
 [OK] **Completed**
+
+
+## Session 18: Complete P2 proxy routing and CI validation
+<!-- trellis-session: v=2 fp=633187ab9745128f -->
+
+**Date**: 2026-12-22
+**Task**: Complete P2 proxy routing and CI validation
+**Branch**: `main`
+
+### Summary
+
+Added profile-scoped poster and native media proxy routing, Range relay tests, capability feedback, Android loopback network config, and source lint fixes. Public CI run 50947634811 passed Flutter analyze, offline tests, visual checks, Android release, Windows release/player, and release-pair verification. Private CI was blocked by the exhausted Actions minutes budget.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `0259b2f` | feat: enforce profile proxy for posters and playback |
+| `a753fcf` | docs: record P2 proxy routing contract |
+| `7534758` | fix: complete proxy source compatibility |
+| `cd33c23` | fix: satisfy source lint |
+| `f5a7d91` | fix: satisfy Android proxy network lint |
+
+### Status
+
+[OK] **Completed**
