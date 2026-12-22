@@ -1000,6 +1000,16 @@ extension _Discover on _LoungeState {
                                   () => unawaited(diagnosticsDialog()),
                                   icon: Icons.health_and_safety_outlined,
                                 ),
+                                link(
+                                  '检查更新',
+                                  () => unawaited(updateDialog()),
+                                  icon: Icons.system_update_alt,
+                                ),
+                                link(
+                                  '远程开关诊断',
+                                  () => unawaited(remoteSwitchDialog()),
+                                  icon: Icons.cloud_sync_outlined,
+                                ),
                                 link('手机遥控', pairing, icon: Icons.phonelink),
                                 link('返回发现', back, icon: Icons.arrow_back),
                               ] else ...[
