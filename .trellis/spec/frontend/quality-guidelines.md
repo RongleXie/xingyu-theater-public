@@ -190,3 +190,60 @@ ProxyImage(
   settings: library.preferences.proxySettings,
 )
 ```
+
+## Runtime diagnostics and update checks
+
+### 1. Scope / Trigger
+
+Use this contract when wiring crash evidence, update metadata, or remote operational verdicts into the Flutter app.
+
+### 2. Signatures
+
+- `Library.crashEvidenceFile` is profile-scoped and returns null for temporary libraries.
+- `CrashEvidenceStore.record(Object, StackTrace, {String source})` stores redacted entries and returns a Future.
+- `UpdateManifest.fromJson(String)` accepts an HTTPS URL and an optional 64-character SHA-256.
+- `parseRemoteSwitch(String)` parses enabled, message and revision fields.
+
+### 3. Contracts
+
+- Install Flutter and platform error handlers against the current profile only, preserve and chain previous handlers, and restore them when Lounge is disposed.
+- Error-evidence write failures must never replace or suppress the original app error handler.
+- Serialize crash-evidence read/modify/write operations by absolute evidence path and hold a sibling lock file across the atomic rename.
+- Network checks use the active profile proxy and expose status or failure in the UI. A metadata check reports version information. Platform installation remains a separate verified flow.
+- Remote switch diagnostics remain read-only and preserve local playback.
+
+### 4. Validation & Error Matrix
+
+- Invalid or non-HTTPS update URL -> show validation failure before request.
+- Update server non-200, malformed JSON, or invalid digest -> show a redacted failure and keep local use available.
+- Remote switch non-200 or malformed verdict -> show a visible failure without changing profile data or playback.
+- Crash evidence storage unavailable -> preserve default Flutter/platform error handling.
+
+### 5. Good/Base/Bad Cases
+
+- Good: concurrent records from two stores retain all entries up to the configured cap.
+- Base: temporary library has no crash evidence file and still launches normally.
+- Bad: update metadata validation is described as package installation, or a failed remote check prevents local playback.
+
+### 6. Tests Required
+
+- Crash evidence tests assert redaction, bounded retention, concurrent writers and read-after-write completeness.
+- Widget tests assert update and remote diagnostics show HTTPS validation, loading, success and failure states.
+- Run `dart format`, `flutter analyze --no-pub` and the full Flutter suite in public CI.
+
+### 7. Wrong vs Correct
+
+Wrong
+
+```dart
+await fetch();
+setState(updateStatus);
+```
+
+Correct
+
+```dart
+final result = await fetch();
+if (!context.mounted) return;
+refreshDialog(() => status = result.label);
+```
