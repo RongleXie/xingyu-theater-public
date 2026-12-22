@@ -17,9 +17,27 @@ class ProxySettings {
   final String username;
   final String password;
 
-  bool get valid =>
-      mode != ProxyMode.manual ||
-      (host.trim().isNotEmpty && port >= 1 && port <= 65535);
+  bool get valid {
+    if (mode != ProxyMode.manual) return true;
+    return host.isNotEmpty &&
+        host == host.trim() &&
+        RegExp(
+          r'^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])$',
+        ).hasMatch(host) &&
+        port >= 1 &&
+        port <= 65535 &&
+        !(username.isEmpty && password.isNotEmpty);
+  }
+
+  bool get isDefault =>
+      mode == ProxyMode.system &&
+      host.isEmpty &&
+      port == 0 &&
+      username.isEmpty &&
+      password.isEmpty;
+
+  String get endpoint =>
+      mode == ProxyMode.manual && valid ? 'http://$host:$port' : '';
 
   String get proxyUri {
     if (mode != ProxyMode.manual || !valid) return '';
@@ -29,12 +47,12 @@ class ProxySettings {
     return 'http://$credentials$host:$port';
   }
 
-  Map<String, Object?> toJson() => {
+  Map<String, Object?> toJson({bool includeCredentials = true}) => {
     'mode': mode.name,
     'host': host,
     'port': port,
-    'username': username,
-    'password': password,
+    if (includeCredentials) 'username': username,
+    if (includeCredentials) 'password': password,
   };
 
   factory ProxySettings.fromJson(Object? value) {
@@ -54,9 +72,32 @@ class ProxySettings {
 }
 
 void applyProxy(HttpClient client, ProxySettings settings) {
-  if (settings.mode == ProxyMode.manual && settings.valid) {
+  if (settings.mode == ProxyMode.manual) {
+    if (!settings.valid) {
+      client.findProxy = (_) => throw const FormatException('代理配置无效');
+      return;
+    }
     client.findProxy = (_) => 'PROXY ${settings.host}:${settings.port}';
+    if (settings.username.isNotEmpty) {
+      final expectedHost = settings.host.replaceAll(RegExp(r'^\[|\]$'), '');
+      client.authenticateProxy = (host, port, scheme, realm) async {
+        if (host != expectedHost ||
+            port != settings.port ||
+            scheme.toLowerCase() != 'basic') {
+          return false;
+        }
+        client.addProxyCredentials(
+          host,
+          port,
+          realm ?? '',
+          HttpClientBasicCredentials(settings.username, settings.password),
+        );
+        return true;
+      };
+    }
   } else if (settings.mode == ProxyMode.direct) {
     client.findProxy = (_) => 'DIRECT';
+  } else {
+    client.findProxy = HttpClient.findProxyFromEnvironment;
   }
 }

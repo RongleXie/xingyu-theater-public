@@ -8,6 +8,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'catalog.dart';
 import 'hongguo.dart';
 import 'hongguo_feed.dart';
+import 'proxy_image.dart';
+import 'proxy_settings.dart';
 
 const _gold = Color(0xffffd4ac);
 const _heading = TextStyle(fontSize: 28, fontWeight: FontWeight.bold);
@@ -24,6 +26,7 @@ class HongguoPanel extends StatefulWidget {
   final HongguoSource source;
   final HongguoFeed feed;
   final Library library;
+  ProxySettings get proxySettings => library.preferences.proxySettings;
   final VoidCallback onBack;
   final void Function(Drama, Episode) onPreview;
 
@@ -396,7 +399,7 @@ class HongguoPanelState extends State<HongguoPanel> {
             borderRadius: BorderRadius.circular(14),
             child: Stack(
               children: [
-                _poster(card.posterUrl),
+                _poster(card.posterUrl, proxySettings),
                 DecoratedBox(
                   decoration: BoxDecoration(
                     color: index < 3 ? const Color(0xffbf422d) : Colors.black87,
@@ -620,7 +623,7 @@ class HongguoDetailsState extends State<HongguoDetails> {
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(14),
-                child: _poster(poster ?? widget.card.posterUrl),
+                child: _poster(poster ?? widget.card.posterUrl, proxySettings),
               ),
             ),
             const SizedBox(width: 20),
@@ -758,7 +761,7 @@ Widget _error(String message, VoidCallback retry) => Column(
   ],
 );
 
-Widget _poster(Uri? url) {
+Widget _poster(Uri? url, ProxySettings proxySettings) {
   const placeholder = ColoredBox(
     color: Color(0xff322723),
     child: Center(child: Icon(Icons.movie_outlined, color: _gold)),
@@ -767,12 +770,24 @@ Widget _poster(Uri? url) {
     aspectRatio: .75,
     child: url == null
         ? placeholder
-        : Image.network(
-            url.toString(),
+        : ProxyImage(
+            url: url,
+            settings: proxySettings,
             fit: BoxFit.cover,
             cacheWidth: 420,
             excludeFromSemantics: true,
-            errorBuilder: (_, _, _) => placeholder,
+            errorBuilder: (_, _, _) => const ColoredBox(
+              color: Color(0xff322723),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.broken_image_outlined, color: _gold),
+                    Text('封面加载失败'),
+                  ],
+                ),
+              ),
+            ),
           ),
   );
 }

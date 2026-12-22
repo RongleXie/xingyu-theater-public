@@ -126,7 +126,10 @@ extension _Screens on _LoungeState {
                       child: SizedBox(
                         width: box.maxWidth * .19,
                         height: box.maxWidth * .253,
-                        child: _PosterArt(d),
+                        child: _PosterArt(
+                          d,
+                          proxySettings: library.preferences.proxySettings,
+                        ),
                       ),
                     ),
                     SizedBox(width: 34 * s),
@@ -368,6 +371,12 @@ extension _Screens on _LoungeState {
       ),
     ),
   );
+
+  Widget capabilityControl(AppCapability capability, IconData icon) => Tooltip(
+    message: unsupportedCapabilityMessage(capability),
+    child: link(capabilityLabel(capability), null, icon: icon),
+  );
+
   Widget screen() {
     final d = preview ?? detail!;
     final e = player.episode!;
@@ -486,6 +495,18 @@ extension _Screens on _LoungeState {
                               ),
                               link(preview == null ? '选集' : '返回详情', back),
                               speedControl(),
+                              capabilityControl(
+                                AppCapability.pip,
+                                Icons.picture_in_picture_alt_outlined,
+                              ),
+                              capabilityControl(
+                                AppCapability.cast,
+                                Icons.cast_outlined,
+                              ),
+                              capabilityControl(
+                                AppCapability.danmaku,
+                                Icons.subtitles_outlined,
+                              ),
                               link('手机遥控', pairing),
                             ],
                           ),

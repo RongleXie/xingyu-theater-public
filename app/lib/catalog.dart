@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'media.dart';
+import 'proxy_settings.dart';
 
 typedef _Json = Map<String, dynamic>;
 
@@ -286,11 +287,13 @@ class Preferences {
     this.localOnly = false,
     this.introSkipSeconds = 0,
     this.outroSkipSeconds = 0,
+    this.proxySettings = const ProxySettings(),
   });
   final int columns;
   final double gap;
   final bool backdrop, autoNext, localOnly;
   final int introSkipSeconds, outroSkipSeconds;
+  final ProxySettings proxySettings;
   factory Preferences.read(Object? raw) {
     if (raw is! _Json) return const Preferences();
     final columns = raw['columns'], gap = raw['gap'];
@@ -306,9 +309,10 @@ class Preferences {
       outroSkipSeconds: raw['outroSkipSeconds'] is int
           ? (raw['outroSkipSeconds'] as int).clamp(0, 600).toInt()
           : 0,
+      proxySettings: ProxySettings.fromJson(raw['proxy']),
     );
   }
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson({bool includeProxySettings = true}) => {
     'columns': columns,
     'gap': gap,
     'backdrop': backdrop,
@@ -316,6 +320,8 @@ class Preferences {
     if (localOnly) 'localOnly': true,
     if (introSkipSeconds > 0) 'introSkipSeconds': introSkipSeconds,
     if (outroSkipSeconds > 0) 'outroSkipSeconds': outroSkipSeconds,
+    if (includeProxySettings && !proxySettings.isDefault)
+      'proxy': proxySettings.toJson(),
   };
 }
 
@@ -422,9 +428,11 @@ class _LibrarySnapshot {
   int progressSessionSequence;
   Map<String, int> progressSessionOwners;
 
-  Map<String, Object?> toJson() => {
+  Map<String, Object?> toJson({bool includeProxySettings = true}) => {
     'version': 2,
-    'preferences': preferences.toJson(),
+    'preferences': preferences.toJson(
+      includeProxySettings: includeProxySettings,
+    ),
     'history': history,
     'following': following.toList(),
     'favorites': favorites.toList(),
@@ -662,8 +670,10 @@ class Library extends ChangeNotifier {
 
   /// Export only user state. Download files and transient playback handles are
   /// intentionally excluded so the result remains portable JSON.
-  Future<String> exportJson() =>
-      _enqueue(() async => jsonEncode((await _readSnapshot()).toJson()));
+  Future<String> exportJson() => _enqueue(
+    () async =>
+        jsonEncode((await _readSnapshot()).toJson(includeProxySettings: false)),
+  );
 
   /// Validate a complete import before replacing the current snapshot. The
   /// current file is untouched when JSON or any nested field is invalid.
@@ -787,6 +797,7 @@ class Library extends ChangeNotifier {
     bool? localOnly,
     int? introSkipSeconds,
     int? outroSkipSeconds,
+    ProxySettings? proxySettings,
   }) => _save(
     preferences: (latest) => Preferences(
       columns: columns ?? latest.columns,
@@ -796,6 +807,7 @@ class Library extends ChangeNotifier {
       localOnly: localOnly ?? latest.localOnly,
       introSkipSeconds: introSkipSeconds ?? latest.introSkipSeconds,
       outroSkipSeconds: outroSkipSeconds ?? latest.outroSkipSeconds,
+      proxySettings: proxySettings ?? latest.proxySettings,
     ),
   );
 

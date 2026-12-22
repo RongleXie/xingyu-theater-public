@@ -22,3 +22,5 @@ String _label(AppCapability capability) => switch (capability) {
 
 String unsupportedCapabilityMessage(AppCapability capability) =>
     supportsCapability(capability) ? '' : '当前版本暂不支持${_label(capability)}';
+
+String capabilityLabel(AppCapability capability) => _label(capability);

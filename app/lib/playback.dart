@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 import 'catalog.dart';
 import 'hongguo.dart';
 import 'media.dart';
+import 'media_proxy.dart';
 import 'online.dart';
 import 'playback_features.dart';
 import 'system_media_session.dart';
@@ -89,6 +90,44 @@ class _VideoBackend implements PlaybackBackend {
   Future<void> dispose() => _disposal;
 }
 
+class _ProxiedBackend implements PlaybackBackend {
+  _ProxiedBackend(this._backend, this._route);
+
+  final PlaybackBackend _backend;
+  final MediaProxyRoute _route;
+  late final Future<void> _disposal = _dispose();
+
+  Future<void> _dispose() async {
+    try {
+      await _backend.dispose();
+    } finally {
+      await _route.close();
+    }
+  }
+
+  @override
+  VideoPlayerValue get value => _backend.value;
+  @override
+  Widget get surface => _backend.surface;
+  @override
+  void addListener(VoidCallback callback) => _backend.addListener(callback);
+  @override
+  void removeListener(VoidCallback callback) =>
+      _backend.removeListener(callback);
+  @override
+  Future<void> initialize() => _backend.initialize();
+  @override
+  Future<void> play() => _backend.play();
+  @override
+  Future<void> pause() => _backend.pause();
+  @override
+  Future<void> seekTo(Duration position) => _backend.seekTo(position);
+  @override
+  Future<void> setSpeed(double speed) => _backend.setSpeed(speed);
+  @override
+  Future<void> dispose() => _disposal;
+}
+
 class _PendingProgress {
   const _PendingProgress(this.seconds, this.revision, this.preserveOrder);
 
@@ -110,6 +149,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     PlaybackBackend Function(Uri, Map<String, String>)?
     networkFactoryWithHeaders,
     PlaybackMediaSession? systemMediaSession,
+    this.mediaProxy,
   }) : _factory = factory ?? _VideoBackend.new,
        _source = source ?? const BlenderSource(),
        _hongguo = hongguo ?? const HongguoSource(),
@@ -125,6 +165,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   final OnlineSource _source;
   final HongguoSource _hongguo;
   final MediaResolver? _resolver;
+  final MediaProxyServer? mediaProxy;
   final PlaybackMediaSession _systemMediaSession;
   bool _systemMediaSessionActive = false;
   bool? _lastSystemMediaPlaying;
@@ -138,6 +179,25 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     Uri url,
     Map<String, String> headers,
   ) => _VideoBackend.network(url, headers: headers);
+
+  Future<PlaybackBackend> _networkBackend(
+    Uri url,
+    Map<String, String> headers,
+  ) async {
+    final proxy = mediaProxy;
+    if (proxy == null || (url.scheme != 'http' && url.scheme != 'https')) {
+      return headers.isEmpty
+          ? _networkFactory(url)
+          : _networkFactoryWithHeaders(url, headers);
+    }
+    final route = await proxy.open(url, headers);
+    try {
+      return _ProxiedBackend(_networkFactory(route.uri), route);
+    } catch (_) {
+      await route.close();
+      rethrow;
+    }
+  }
 
   void updateCatalog(Catalog catalog) => _catalog = catalog;
 
@@ -709,11 +769,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       }
       final backend =
           prepared ??
-          (url == null
-              ? _factory(e)
-              : headers.isEmpty
-              ? _networkFactory(url)
-              : _networkFactoryWithHeaders(url, headers));
+          (url == null ? _factory(e) : await _networkBackend(url, headers));
       _backend = backend;
       backend.addListener(_onEvent);
       if (prepared == null) await backend.initialize().timeout(_deadline);
@@ -830,9 +886,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       }
       if (plan == null) throw const MediaResolutionFailure('当前线路不可用');
       if (!_current(token) || request != _lineRequest) return;
-      prepared = plan.headers.isEmpty
-          ? _networkFactory(plan.url)
-          : _networkFactoryWithHeaders(plan.url, plan.headers);
+      prepared = await _networkBackend(plan.url, plan.headers);
       await prepared.initialize().timeout(_deadline);
       if (!prepared.value.isInitialized ||
           prepared.value.hasError ||
@@ -898,9 +952,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       }
       prepared = url == null
           ? _factory(e)
-          : headers.isEmpty
-          ? _networkFactory(url)
-          : _networkFactoryWithHeaders(url, headers);
+          : await _networkBackend(url, headers);
       await prepared.initialize().timeout(_deadline);
       if (!prepared.value.isInitialized ||
           prepared.value.hasError ||
@@ -1178,6 +1230,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _temporary?.dispose();
     _release().ignore();
     _deactivateSystemMediaSession().ignore();
+    mediaProxy?.close().ignore();
     super.dispose();
   }
 }
