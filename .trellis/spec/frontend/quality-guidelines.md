@@ -135,3 +135,58 @@ Semantics(
 - A playback session is claimed after backend initialization and before normal playback controls are exposed. Initialization errors release the backend and never replace another window's session.
 - Explicit backward seeks create a progress barrier. Test delayed native values through pause, close and a fresh Library.load() before accepting the fix.
 - Run catalog and playback suites together when changing the progress session contract. The in-memory playback library test double must accept optional preserveOrder and record it for retry assertions.
+
+## Profile-scoped proxy routing
+
+### 1. Scope / Trigger
+
+Use this contract whenever a network request depends on the active profile's proxy settings. It covers source metadata, poster bytes, native media and downloads.
+
+### 2. Signatures
+
+- `ProxySettings` owns mode, host, port and optional Basic credentials.
+- `fetchProxyImage(Uri, ProxySettings)` returns bounded poster bytes.
+- `MediaProxyServer.open(Uri, Map<String, String>)` returns a loopback `MediaProxyRoute` for native playback.
+
+### 3. Contracts
+
+- `system` uses the platform environment, `direct` uses `DIRECT`, and `manual` uses `PROXY host:port`.
+- Manual proxy credentials are supplied only through `HttpClient.authenticateProxy`.
+- The media relay forwards source headers and native `Range` requests, and copies `206`, `Content-Range`, `Accept-Ranges`, length and content type response headers.
+- A relay route is bound to one source URL and is closed with its playback backend.
+
+### 4. Validation & Error Matrix
+
+- Invalid manual host, port or credentials -> fail before opening a route or request.
+- Non HTTP(S) poster/media URL -> visible request failure.
+- Upstream or proxy failure -> visible poster/playback error, with no direct fallback.
+- Closed or unknown relay token -> HTTP 404.
+
+### 5. Good/Base/Bad Cases
+
+- Good: profile proxy is applied to a Hongguo poster and a native `bytes=10-19` request returns the same `206` range.
+- Base: system mode keeps the standard image provider and environment proxy behavior.
+- Bad: a manual or direct caller uses `Image.network` or a raw `HttpClient` without the active profile settings.
+
+### 6. Tests Required
+
+- Poster fixture asserts proxy authentication, bounded bytes and redacted failure text.
+- Media relay fixture asserts source headers, `Range`, `Content-Range`, response status and route disposal.
+- Run `dart format`, `git diff --check`, Flutter analysis and the full Flutter suite in CI.
+
+### 7. Wrong vs Correct
+
+Wrong
+
+```dart
+Image.network(drama.posterUrl.toString());
+```
+
+Correct
+
+```dart
+ProxyImage(
+  url: drama.posterUrl!,
+  settings: library.preferences.proxySettings,
+)
+```
