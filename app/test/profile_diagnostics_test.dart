@@ -3,7 +3,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:xingyu/app_capabilities.dart';
+import 'package:xingyu/catalog.dart';
+import 'package:xingyu/crash_evidence.dart';
 import 'package:xingyu/diagnostics.dart';
+import 'package:xingyu/main.dart';
 import 'package:xingyu/profile_store.dart';
 
 void main() {
@@ -57,5 +60,38 @@ void main() {
 
   test('unsupported capability has visible reason', () {
     expect(unsupportedCapabilityMessage(AppCapability.ohos), isNotEmpty);
+  });
+
+  testWidgets('Lounge records redacted profile-scoped crash evidence', (
+    t,
+  ) async {
+    final previousErrorHandler = FlutterError.onError;
+    FlutterError.onError = (_) {};
+    addTearDown(() => FlutterError.onError = previousErrorHandler);
+    final directory = await Directory.systemTemp.createTemp('xingyu-crash-ui-');
+    addTearDown(() => directory.delete(recursive: true));
+    final library = Library(File('${directory.path}/library.json'));
+    await library.load();
+    final catalog = Catalog.parse(
+      await File('assets/catalog.json').readAsString(),
+    );
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(catalog: catalog, library: library, html: ''),
+      ),
+    );
+    await t.pump();
+
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: StateError('token=private-value'),
+        stack: StackTrace.current,
+      ),
+    );
+    final rows = await CrashEvidenceStore(library.crashEvidenceFile!).read();
+    expect(rows, hasLength(1));
+    expect(rows.single.error, isNot(contains('private-value')));
+
+    await t.pumpWidget(const SizedBox.shrink());
   });
 }
