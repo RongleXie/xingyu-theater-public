@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart' show SizedBox;
 
 import 'package:xingyu/app_capabilities.dart';
 import 'package:xingyu/catalog.dart';
