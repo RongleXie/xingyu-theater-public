@@ -47,6 +47,29 @@ void main() {
     expect(rows.single.error, isNot(contains('secret')));
   });
 
+  test('crash evidence serializes overlapping writers across stores', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'xingyu-crash-race-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/crash.json');
+    final first = CrashEvidenceStore(file);
+    final second = CrashEvidenceStore(file);
+    await Future.wait([
+      for (var index = 0; index < 40; index++)
+        (index.isEven ? first : second).record(
+          'failure $index',
+          StackTrace.empty,
+        ),
+    ]);
+
+    final rows = await first.read();
+    expect(rows, hasLength(40));
+    expect(rows.map((item) => item.error).toSet(), {
+      for (var index = 0; index < 40; index++) 'failure $index',
+    });
+  });
+
   test('danmaku and notifications normalize input', () {
     final cues = parseDanmakuJson([
       {'timeMs': 1000, 'text': ' hello '},

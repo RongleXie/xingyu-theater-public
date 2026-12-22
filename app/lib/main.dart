@@ -1122,7 +1122,10 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                           : '当前已是最新版本',
                     );
                   } catch (error) {
-                    refreshDialog(() => status = '检查失败：$error');
+                    final message = error is FormatException
+                        ? '更新清单格式无效'
+                        : '请求失败，请检查网络或代理设置';
+                    refreshDialog(() => status = message);
                   } finally {
                     client.close(force: true);
                   }
@@ -1191,7 +1194,10 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                           : '远程开关已停用：${verdict.message}',
                     );
                   } catch (error) {
-                    refreshDialog(() => status = '读取失败：$error');
+                    final message = error is FormatException
+                        ? '远程开关格式无效'
+                        : '请求失败，请检查网络或代理设置';
+                    refreshDialog(() => status = message);
                   } finally {
                     client.close(force: true);
                   }
