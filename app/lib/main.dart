@@ -1060,6 +1060,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         if (evidence.isNotEmpty) '已记录崩溃证据 ${evidence.length} 条',
       ].where((line) => line.isNotEmpty).join('\n'),
     );
+    if (!mounted) return;
     await showDialog<void>(
       context: context,
       builder: (context) =>
