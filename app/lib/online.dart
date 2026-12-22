@@ -14,8 +14,8 @@ abstract interface class OnlineSource {
 class BlenderSource implements OnlineSource {
   const BlenderSource({
     this.proxySettings = const ProxySettings(),
-    Future<Object?> Function(Uri)? fetch,
-  }) : _fetch = fetch;
+    this._fetch,
+  });
 
   final ProxySettings proxySettings;
   final Future<Object?> Function(Uri)? _fetch;
