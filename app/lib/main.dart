@@ -4,11 +4,13 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'catalog.dart';
+import 'crash_evidence.dart';
 import 'app_capabilities.dart';
 import 'download_store.dart';
 import 'diagnostics.dart';
@@ -24,7 +26,9 @@ import 'playback_features.dart';
 import 'proxy_image.dart';
 import 'proxy_settings.dart';
 import 'remote.dart';
+import 'remote_switch.dart';
 import 'source_adapter.dart';
+import 'update_manifest.dart';
 part 'bootstrap.dart';
 part 'lounge_remote.dart';
 part 'online_panel.dart';
@@ -178,10 +182,16 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   int outroSkipSeconds = 0;
   int calendarFilter = 0;
   Timer? hideTimer;
+  CrashEvidenceStore? crashEvidence;
+  FlutterExceptionHandler? _previousFlutterError;
+  FlutterExceptionHandler? _installedFlutterError;
+  bool Function(Object, StackTrace)? _previousPlatformError;
+  bool Function(Object, StackTrace)? _installedPlatformError;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _installCrashEvidence();
     if (Platform.isWindows) {
       ServicesBinding.instance.defaultBinaryMessenger.setMessageHandler(
         _exitChannel,
@@ -239,6 +249,38 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         }),
       );
     }
+  }
+
+  void _installCrashEvidence() {
+    final file = library.crashEvidenceFile;
+    if (file == null) return;
+    final store = CrashEvidenceStore(file);
+    crashEvidence = store;
+    _previousFlutterError = FlutterError.onError;
+    _installedFlutterError = (details) {
+      _previousFlutterError?.call(details);
+      unawaited(
+        store
+            .record(
+              details.exception,
+              details.stack ?? StackTrace.empty,
+              source: 'flutter',
+            )
+            .catchError((Object _) {}),
+      );
+    };
+    FlutterError.onError = _installedFlutterError;
+    final dispatcher = ui.PlatformDispatcher.instance;
+    _previousPlatformError = dispatcher.onError;
+    _installedPlatformError = (error, stack) {
+      unawaited(
+        store
+            .record(error, stack, source: 'platform')
+            .catchError((Object _) {}),
+      );
+      return _previousPlatformError?.call(error, stack) ?? false;
+    };
+    dispatcher.onError = _installedPlatformError;
   }
 
   bool canAccessSource(String id) {
@@ -1002,6 +1044,11 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       for (final entry in library.progress.entries)
         (seconds: entry.value, episodeId: entry.key),
     ]);
+    final evidence = crashEvidence == null
+        ? const <CrashEvidence>[]
+        : await crashEvidence!.read().catchError(
+            (_) => const <CrashEvidence>[],
+          );
     final text = redactDiagnostics(
       [
         '版本 1.0.0',
@@ -1010,6 +1057,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         '已记录进度 ${statistics.totalLabel} · ${statistics.episodes} 集',
         for (final capability in AppCapability.values)
           unsupportedCapabilityMessage(capability),
+        if (evidence.isNotEmpty) '已记录崩溃证据 ${evidence.length} 条',
       ].where((line) => line.isNotEmpty).join('\n'),
     );
     await showDialog<void>(
@@ -1017,6 +1065,145 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       builder: (context) =>
           AlertDialog(title: const Text('诊断信息'), content: SelectableText(text)),
     );
+  }
+
+  Future<void> updateDialog() async {
+    final address = TextEditingController();
+    var status = '输入 HTTPS 更新清单地址';
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, refreshDialog) => AlertDialog(
+            title: const Text('检查更新'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: address,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(labelText: '更新清单 HTTPS 地址'),
+                ),
+                const SizedBox(height: 12),
+                Text(status),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('关闭'),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  final uri = Uri.tryParse(address.text.trim());
+                  if (uri == null || uri.scheme != 'https') {
+                    refreshDialog(() => status = '更新地址必须使用 HTTPS');
+                    return;
+                  }
+                  refreshDialog(() => status = '正在检查…');
+                  final client = HttpClient();
+                  applyProxy(client, library.preferences.proxySettings);
+                  try {
+                    final response = await (await client.getUrl(uri)).close();
+                    final body = await response.transform(utf8.decoder).join();
+                    if (response.statusCode != HttpStatus.ok) {
+                      throw HttpException('HTTP ${response.statusCode}');
+                    }
+                    final manifest = UpdateManifest.fromJson(body);
+                    final comparison = compareVersions(
+                      manifest.version,
+                      '1.0.0',
+                    );
+                    if (!context.mounted) return;
+                    refreshDialog(
+                      () => status = comparison != null && comparison > 0
+                          ? '发现版本 ${manifest.version}'
+                          : '当前已是最新版本',
+                    );
+                  } catch (error) {
+                    refreshDialog(() => status = '检查失败：$error');
+                  } finally {
+                    client.close(force: true);
+                  }
+                },
+                child: const Text('检查'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      address.dispose();
+    }
+  }
+
+  Future<void> remoteSwitchDialog() async {
+    final address = TextEditingController();
+    var status = '输入 HTTPS 远程开关地址';
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, refreshDialog) => AlertDialog(
+            title: const Text('远程开关诊断'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: address,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(labelText: '开关 HTTPS 地址'),
+                ),
+                const SizedBox(height: 12),
+                Text(status),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('关闭'),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  final uri = Uri.tryParse(address.text.trim());
+                  if (uri == null || uri.scheme != 'https') {
+                    refreshDialog(() => status = '远程地址必须使用 HTTPS');
+                    return;
+                  }
+                  refreshDialog(() => status = '正在读取…');
+                  final client = HttpClient();
+                  applyProxy(client, library.preferences.proxySettings);
+                  try {
+                    final response = await (await client.getUrl(uri)).close();
+                    final body = await response.transform(utf8.decoder).join();
+                    if (response.statusCode != HttpStatus.ok) {
+                      throw HttpException('HTTP ${response.statusCode}');
+                    }
+                    final verdict = parseRemoteSwitch(body);
+                    if (verdict == null) {
+                      throw const FormatException('远程开关格式无效');
+                    }
+                    if (!context.mounted) return;
+                    refreshDialog(
+                      () => status = verdict.enabled
+                          ? '远程开关已启用'
+                          : '远程开关已停用：${verdict.message}',
+                    );
+                  } catch (error) {
+                    refreshDialog(() => status = '读取失败：$error');
+                  } finally {
+                    client.close(force: true);
+                  }
+                },
+                child: const Text('读取'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      address.dispose();
+    }
   }
 
   void back() {
@@ -1125,6 +1312,13 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     profiles?.removeListener(profilesChanged);
     profiles?.dispose();
     onlineSearch.dispose();
+    if (identical(FlutterError.onError, _installedFlutterError)) {
+      FlutterError.onError = _previousFlutterError;
+    }
+    final dispatcher = ui.PlatformDispatcher.instance;
+    if (identical(dispatcher.onError, _installedPlatformError)) {
+      dispatcher.onError = _previousPlatformError;
+    }
     super.dispose();
   }
 

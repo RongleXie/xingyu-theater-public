@@ -555,6 +555,9 @@ class Library extends ChangeNotifier {
       ? null
       : (_profileFile ?? File('$_absolutePath.profiles.json'));
 
+  File? get crashEvidenceFile =>
+      _file == null ? null : File('$_absolutePath.crash.json');
+
   /// Cache updates across windows share a queue and lock separate from the
   /// profile. A temporary library never has a disk cache.
   Future<void> updateHongguoCache(Future<void> Function(File) update) {
