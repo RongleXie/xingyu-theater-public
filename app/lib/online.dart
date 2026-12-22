@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'catalog.dart';
+import 'proxy_settings.dart';
 
 abstract interface class OnlineSource {
   Future<List<Drama>> load();
@@ -11,10 +12,13 @@ abstract interface class OnlineSource {
 
 /// PeerTube metadata is queried on demand. Never persist a playback URL.
 class BlenderSource implements OnlineSource {
-  const BlenderSource({Future<Object?> Function(Uri)? fetch})
-    : _fetch = fetch ?? _getJson;
+  const BlenderSource({
+    this.proxySettings = const ProxySettings(),
+    Future<Object?> Function(Uri)? fetch,
+  }) : _fetch = fetch;
 
-  final Future<Object?> Function(Uri) _fetch;
+  final ProxySettings proxySettings;
+  final Future<Object?> Function(Uri)? _fetch;
   static const _host = 'video.blender.org';
   static const _channel = 'blender_open_movies';
   static const _maxBytes = 2 * 1024 * 1024;
@@ -24,8 +28,12 @@ class BlenderSource implements OnlineSource {
     r'^https://video\.blender\.org/object-storage/web_videos/[a-f0-9-]+-([0-9]+)\.mp4$',
   );
 
-  static Future<Object?> _getJson(Uri uri) async {
+  Future<Object?> _fetchJson(Uri uri) =>
+      _fetch?.call(uri) ?? _getJson(uri, proxySettings);
+
+  static Future<Object?> _getJson(Uri uri, ProxySettings proxySettings) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    applyProxy(client, proxySettings);
     try {
       return await _read(client, uri).timeout(const Duration(seconds: 12));
     } finally {
@@ -67,7 +75,7 @@ class BlenderSource implements OnlineSource {
 
   @override
   Future<List<Drama>> load() async {
-    final response = await _fetch(
+    final response = await _fetchJson(
       Uri.https(_host, '/api/v1/video-channels/$_channel/videos', {
         'count': '100',
       }),
@@ -184,7 +192,7 @@ class BlenderSource implements OnlineSource {
     if (id == null || !_uuid.hasMatch(id) || episode.id != 'blender-$id') {
       throw const FormatException('无效的在线剧集');
     }
-    final video = await _fetch(Uri.https(_host, '/api/v1/videos/$id'));
+    final video = await _fetchJson(Uri.https(_host, '/api/v1/videos/$id'));
     if (video is! Map<String, dynamic> ||
         video['uuid'] != id ||
         !_eligible(video) ||

@@ -14,12 +14,15 @@ import 'download_store.dart';
 import 'diagnostics.dart';
 import 'profile_store.dart';
 import 'media.dart';
+import 'media_proxy.dart';
 import 'hongguo.dart';
 import 'hongguo_feed.dart';
 import 'hongguo_panel.dart';
 import 'online.dart';
 import 'playback.dart';
 import 'playback_features.dart';
+import 'proxy_image.dart';
+import 'proxy_settings.dart';
 import 'remote.dart';
 import 'source_adapter.dart';
 part 'bootstrap.dart';
@@ -131,6 +134,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         source: widget.source,
         hongguo: widget.hongguo,
         resolver: sourceResolver,
+        mediaProxy: MediaProxyServer(library.preferences.proxySettings),
       );
   final hongguoPanel = GlobalKey<HongguoPanelState>();
   late final feed = HongguoFeed(widget.hongguo, library);
@@ -189,7 +193,10 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     }
     final preferences = library.preferences;
     if (library.downloadsFile case final file?) {
-      downloads = DownloadStore(file);
+      downloads = DownloadStore(
+        file,
+        proxySettings: library.preferences.proxySettings,
+      );
       unawaited(
         downloads!.load().catchError((Object error) {
           if (mounted) {
@@ -324,6 +331,126 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       outroSkipSeconds: outroSkipSeconds,
     );
     unawaited(persist(write));
+  }
+
+  Future<void> proxyDialog() async {
+    final current = library.preferences.proxySettings;
+    final host = TextEditingController(text: current.host);
+    final port = TextEditingController(
+      text: current.port == 0 ? '' : current.port.toString(),
+    );
+    final username = TextEditingController(text: current.username);
+    final password = TextEditingController(text: current.password);
+    var mode = current.mode;
+    var error = '';
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, refreshDialog) => AlertDialog(
+            title: const Text('网络代理'),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<ProxyMode>(
+                  initialValue: mode,
+                  decoration: const InputDecoration(labelText: '代理模式'),
+                  items: const [
+                    DropdownMenuItem(
+                      value: ProxyMode.system,
+                      child: Text('环境变量代理'),
+                    ),
+                    DropdownMenuItem(
+                      value: ProxyMode.direct,
+                      child: Text('直接连接'),
+                    ),
+                    DropdownMenuItem(
+                      value: ProxyMode.manual,
+                      child: Text('手动 HTTP 代理'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) refreshDialog(() => mode = value);
+                  },
+                ),
+                if (mode == ProxyMode.manual) ...[
+                  TextField(
+                    controller: host,
+                    decoration: const InputDecoration(labelText: '代理主机'),
+                    keyboardType: TextInputType.url,
+                  ),
+                  TextField(
+                    controller: port,
+                    decoration: const InputDecoration(labelText: '端口'),
+                    keyboardType: TextInputType.number,
+                  ),
+                  TextField(
+                    controller: username,
+                    decoration: const InputDecoration(labelText: '用户名（可选）'),
+                    autocorrect: false,
+                  ),
+                  TextField(
+                    controller: password,
+                    decoration: const InputDecoration(labelText: '密码（可选）'),
+                    obscureText: true,
+                    autocorrect: false,
+                  ),
+                  const Text(
+                    '代理配置保存在当前用户的片库中。账号和密码仅用于代理认证。',
+                    style: TextStyle(color: Colors.white70),
+                  ),
+                ],
+                if (error.isNotEmpty)
+                  Text(error, style: const TextStyle(color: Colors.redAccent)),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  final settings = ProxySettings(
+                    mode: mode,
+                    host: host.text,
+                    port: int.tryParse(port.text) ?? 0,
+                    username: username.text,
+                    password: password.text,
+                  );
+                  if (!settings.valid) {
+                    refreshDialog(() => error = '请检查代理主机和 1–65535 范围内的端口');
+                    return;
+                  }
+                  try {
+                    await library.savePreferences(proxySettings: settings);
+                  } catch (failure) {
+                    if (context.mounted) {
+                      refreshDialog(() => error = '保存失败：$failure');
+                    }
+                    return;
+                  }
+                  if (!context.mounted) return;
+                  Navigator.pop(context);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('代理已保存，重启应用后生效')),
+                    );
+                  }
+                },
+                child: const Text('保存'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      host.dispose();
+      port.dispose();
+      username.dispose();
+      password.dispose();
+    }
   }
 
   void revealControls() {

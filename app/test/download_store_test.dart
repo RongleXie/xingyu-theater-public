@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:xingyu/download_store.dart';
+import 'package:xingyu/proxy_settings.dart';
 
 void main() {
   late Directory directory;
@@ -73,6 +74,81 @@ void main() {
     await store.download('job-3');
     expect(store.jobs.single.state, DownloadState.completed);
     expect(await media.readAsString(), 'hello');
+  });
+
+  test('downloads through the active profile proxy', () async {
+    final proxy = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(proxy.close);
+    String? requestedHost;
+    proxy.listen((request) {
+      requestedHost = request.headers.host;
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..write('proxied')
+        ..close();
+    });
+
+    final proxySettings = ProxySettings(
+      mode: ProxyMode.manual,
+      host: '127.0.0.1',
+      port: proxy.port,
+    );
+    final proxyStore = DownloadStore(
+      File.fromUri(directory.uri.resolve('proxy-downloads.json')),
+      mediaDirectory: directory,
+      proxySettings: proxySettings,
+    );
+    addTearDown(proxyStore.dispose);
+    await proxyStore.load();
+    final media = File.fromUri(directory.uri.resolve('proxied.txt'));
+    await proxyStore.enqueue(
+      id: 'job-proxy',
+      episodeId: 'tide-proxy',
+      url: Uri.parse('http://upstream.invalid/proxied.txt'),
+      filePath: media.path,
+    );
+
+    await proxyStore.download('job-proxy');
+
+    expect(requestedHost, 'upstream.invalid');
+    expect(proxyStore.jobs.single.state, DownloadState.completed);
+    expect(await media.readAsString(), 'proxied');
+  });
+
+  test('invalid manual proxy fails without connecting directly', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    var requestCount = 0;
+    server.listen((request) {
+      requestCount++;
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..write('must not bypass proxy')
+        ..close();
+    });
+
+    final guarded = DownloadStore(
+      File.fromUri(directory.uri.resolve('invalid-proxy-downloads.json')),
+      mediaDirectory: directory,
+      proxySettings: ProxySettings(
+        mode: ProxyMode.manual,
+        host: 'invalid host',
+        port: server.port,
+      ),
+    );
+    addTearDown(guarded.dispose);
+    await guarded.load();
+    await guarded.enqueue(
+      id: 'job-invalid-proxy',
+      episodeId: 'tide-invalid-proxy',
+      url: Uri.parse('http://127.0.0.1:${server.port}/private.txt'),
+      filePath: File.fromUri(directory.uri.resolve('private.txt')).path,
+    );
+
+    await guarded.download('job-invalid-proxy');
+
+    expect(requestCount, 0);
+    expect(guarded.jobs.single.state, DownloadState.failed);
   });
 
   test('resumes a partial transfer with only the remaining bytes', () async {

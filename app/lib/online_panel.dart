@@ -152,7 +152,12 @@ extension _OnlinePanel on _LoungeState {
                                   child: Stack(
                                     fit: StackFit.expand,
                                     children: [
-                                      _photo(d, width: 720),
+                                      _photo(
+                                        d,
+                                        width: 720,
+                                        proxySettings:
+                                            library.preferences.proxySettings,
+                                      ),
                                       const DecoratedBox(
                                         decoration: BoxDecoration(
                                           gradient: LinearGradient(

@@ -19,15 +19,29 @@ const _missingPhoto = ColoredBox(
   child: Center(child: Icon(Icons.movie_outlined)),
 );
 
-Widget _networkPhoto(Uri? url, int width, Alignment alignment) {
+Widget _networkPhoto(
+  Uri? url,
+  int width,
+  Alignment alignment,
+  ProxySettings proxySettings,
+) {
   if (url == null) return _missingPhoto;
-  return Image.network(
-    url.toString(),
+  return ProxyImage(
+    url: url,
+    settings: proxySettings,
     fit: BoxFit.cover,
     alignment: alignment,
     cacheWidth: width,
     excludeFromSemantics: true,
-    errorBuilder: (_, _, _) => _missingPhoto,
+    errorBuilder: (_, _, _) => const ColoredBox(
+      color: panel,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [Icon(Icons.broken_image_outlined), Text('封面加载失败')],
+        ),
+      ),
+    ),
   );
 }
 
@@ -35,8 +49,11 @@ Widget _photo(
   Drama d, {
   int width = 420,
   Alignment alignment = Alignment.center,
+  ProxySettings proxySettings = const ProxySettings(),
 }) {
-  if (d.isOnline) return _networkPhoto(d.posterUrl, width, alignment);
+  if (d.isOnline) {
+    return _networkPhoto(d.posterUrl, width, alignment, proxySettings);
+  }
   return Image.asset(
     'assets/posters/${d.id}.jpg',
     fit: BoxFit.cover,
@@ -109,7 +126,11 @@ extension _Discover on _LoungeState {
                 sigmaY: 34,
                 tileMode: ui.TileMode.clamp,
               ),
-              child: d.photo(width: 96, alignment: const Alignment(0, -.45)),
+              child: d.photo(
+                width: 96,
+                alignment: const Alignment(0, -.45),
+                proxySettings: library.preferences.proxySettings,
+              ),
             ),
           ),
         ),
@@ -336,6 +357,7 @@ extension _Discover on _LoungeState {
                     child: d.photo(
                       width: 1440,
                       alignment: const Alignment(0, -.68),
+                      proxySettings: library.preferences.proxySettings,
                     ),
                   ),
                   const DecoratedBox(
@@ -354,6 +376,7 @@ extension _Discover on _LoungeState {
                   d.photo(
                     width: 1280,
                     alignment: Alignment(0, show == null ? -.65 : -.2),
+                    proxySettings: library.preferences.proxySettings,
                   ),
                 const DecoratedBox(
                   decoration: BoxDecoration(
@@ -561,7 +584,15 @@ extension _Discover on _LoungeState {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      if (show == null) d.photo() else _PosterArt(show),
+                      if (show == null)
+                        d.photo(
+                          proxySettings: library.preferences.proxySettings,
+                        )
+                      else
+                        _PosterArt(
+                          show,
+                          proxySettings: library.preferences.proxySettings,
+                        ),
                       Positioned(
                         left: 6 * s,
                         bottom: 5 * s,
@@ -857,6 +888,20 @@ extension _Discover on _LoungeState {
                                     value: feed.localOnly,
                                     onChanged: (_) => toggleSource(),
                                   ),
+                                ListTile(
+                                  title: const Text('网络代理'),
+                                  subtitle: Text(switch (library
+                                      .preferences
+                                      .proxySettings
+                                      .mode) {
+                                    ProxyMode.system => '环境变量代理',
+                                    ProxyMode.direct => '直接连接',
+                                    ProxyMode.manual =>
+                                      'HTTP 代理 ${library.preferences.proxySettings.host}:${library.preferences.proxySettings.port}，重启后生效',
+                                  }),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => unawaited(proxyDialog()),
+                                ),
                                 SwitchListTile(
                                   title: const Text('自动连播'),
                                   subtitle: const Text('一集播完自动进入下一集'),

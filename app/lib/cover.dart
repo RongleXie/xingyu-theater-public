@@ -37,8 +37,9 @@ class _HeaderLights extends CustomPainter {
 }
 
 class _PosterArt extends StatelessWidget {
-  const _PosterArt(this.drama);
+  const _PosterArt(this.drama, {this.proxySettings = const ProxySettings()});
   final Drama drama;
+  final ProxySettings proxySettings;
   @override
   Widget build(BuildContext context) {
     final id = drama.id;
@@ -101,7 +102,11 @@ class _PosterArt extends StatelessWidget {
                     1,
                     0,
                   ]),
-                  child: _photo(drama, width: 720),
+                  child: _photo(
+                    drama,
+                    width: 720,
+                    proxySettings: proxySettings,
+                  ),
                 ),
               ),
               DecoratedBox(

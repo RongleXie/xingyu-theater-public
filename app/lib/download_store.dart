@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'proxy_settings.dart';
+
 enum DownloadState { queued, downloading, paused, failed, completed }
 
 @immutable
@@ -101,11 +103,15 @@ class DownloadJob {
 }
 
 class DownloadStore extends ChangeNotifier {
-  DownloadStore(this._file, {Directory? mediaDirectory})
-    : _mediaDirectory = mediaDirectory ?? _file.absolute.parent;
+  DownloadStore(
+    this._file, {
+    Directory? mediaDirectory,
+    this.proxySettings = const ProxySettings(),
+  }) : _mediaDirectory = mediaDirectory ?? _file.absolute.parent;
 
   final File _file;
   final Directory _mediaDirectory;
+  final ProxySettings proxySettings;
   final _jobs = <String, DownloadJob>{};
   final _dirtyIds = <String>{};
   final _deletedIds = <String>{};
@@ -334,7 +340,9 @@ class DownloadStore extends ChangeNotifier {
     );
     _dirtyIds.add(id);
     await _write();
-    final client = HttpClient();
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    applyProxy(client, proxySettings);
     try {
       final request = await client.getUrl(job.url);
       active.request = request;

@@ -188,6 +188,8 @@ class _BootstrapState extends State<_Bootstrap> {
           library: l,
           html: h,
           storageNotice: storageNotice,
+          source: BlenderSource(proxySettings: l.preferences.proxySettings),
+          hongguo: HongguoSource(proxySettings: l.preferences.proxySettings),
           enableHongguo: true,
           localOnly: widget.localOnly,
         );

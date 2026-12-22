@@ -16,10 +16,21 @@ class _BrowseCard {
   String get title => drama?.title ?? hongguo!.title;
   String get badge => drama == null ? '红果短剧' : '共 ${drama!.episodes.length} 集';
 
-  Widget photo({int width = 420, Alignment alignment = Alignment.center}) {
+  Widget photo({
+    int width = 420,
+    Alignment alignment = Alignment.center,
+    required ProxySettings proxySettings,
+  }) {
     final local = drama;
-    if (local != null) return _photo(local, width: width, alignment: alignment);
-    return _networkPhoto(hongguo!.posterUrl, width, alignment);
+    if (local != null) {
+      return _photo(
+        local,
+        width: width,
+        alignment: alignment,
+        proxySettings: proxySettings,
+      );
+    }
+    return _networkPhoto(hongguo!.posterUrl, width, alignment, proxySettings);
   }
 }
 

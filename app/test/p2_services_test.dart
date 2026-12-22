@@ -19,6 +19,23 @@ void main() {
     expect(settings.valid, isTrue);
     expect(settings.proxyUri, 'http://127.0.0.1:8080');
     expect(redactDiagnostics(settings.proxyUri), contains('127.0.0.1/[已隐藏]'));
+    expect(
+      const ProxySettings(
+        mode: ProxyMode.manual,
+        host: 'bad host',
+        port: 8080,
+      ).valid,
+      isFalse,
+    );
+    expect(
+      const ProxySettings(
+        mode: ProxyMode.manual,
+        host: '127.0.0.1',
+        port: 8080,
+        password: 'password-only',
+      ).valid,
+      isFalse,
+    );
   });
 
   test('crash evidence is redacted and bounded', () async {

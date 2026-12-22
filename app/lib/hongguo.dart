@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'catalog.dart';
 import 'media.dart';
+import 'proxy_settings.dart';
 
 /// This order also determines which card wins when multiple lists overlap.
 const hongguoRanks = {
@@ -147,9 +148,12 @@ typedef _Json = Map<String, dynamic>;
 
 /// Read only structured data published on Hongguo's public pages.
 class HongguoSource {
-  const HongguoSource({Future<String> Function(Uri)? fetch})
-    : _fetch = fetch ?? _get;
-  final Future<String> Function(Uri) _fetch;
+  const HongguoSource({
+    this.proxySettings = const ProxySettings(),
+    Future<String> Function(Uri)? fetch,
+  }) : _fetch = fetch;
+  final ProxySettings proxySettings;
+  final Future<String> Function(Uri)? _fetch;
   static const _origin = 'https://hongguoduanju.com';
   static final _id = RegExp(r'^[1-9][0-9]{0,19}$');
   static final _detailUrl = RegExp(
@@ -181,8 +185,12 @@ class HongguoSource {
     return uri;
   }
 
-  static Future<String> _get(Uri uri) async {
+  Future<String> _fetchPage(Uri uri) =>
+      _fetch?.call(uri) ?? _get(uri, proxySettings);
+
+  static Future<String> _get(Uri uri, ProxySettings proxySettings) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    applyProxy(client, proxySettings);
     Future<String> read(int attempt) async {
       final requestUri = attempt == 0
           ? uri
@@ -280,7 +288,7 @@ class HongguoSource {
     if (!hongguoRanks.containsKey(slug)) throw const FormatException('无效的红果榜单');
     final address = '$_origin/rank/$slug';
     var sawForeignList = false;
-    for (final node in _nodes(_checked(await _fetch(Uri.parse(address))))) {
+    for (final node in _nodes(_checked(await _fetchPage(Uri.parse(address))))) {
       if (node['@type'] != 'ItemList') continue;
       final entries = node['itemListElement'];
       if (node['url'] != address) {
@@ -324,7 +332,7 @@ class HongguoSource {
     final address = hongguoDetailUri(seriesId);
     HongguoNoEpisodes? empty;
     var sawForeignSeries = false;
-    for (final node in _nodes(_checked(await _fetch(address)))) {
+    for (final node in _nodes(_checked(await _fetchPage(address)))) {
       if (!const {'TVSeries', 'TVSeason'}.contains(node['@type'])) {
         continue;
       }
@@ -435,7 +443,7 @@ class HongguoSource {
     }
     var missing = false;
     var sawVideo = false;
-    for (final node in _nodes(_checked(await _fetch(episode.sourceUrl!)))) {
+    for (final node in _nodes(_checked(await _fetchPage(episode.sourceUrl!)))) {
       if (node['@type'] != 'VideoObject') continue;
       sawVideo = true;
       if (node case {

@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:xingyu/catalog.dart';
+import 'package:xingyu/proxy_settings.dart';
 
 void main() {
   final fixture = File('assets/catalog.json').readAsStringSync();
@@ -129,6 +130,44 @@ void main() {
       expect(imported.history, contains('潮汐'));
       expect(imported.progress['tide-1'], 17);
     });
+
+    test(
+      'persists proxy settings locally and omits them from exports',
+      () async {
+        const proxy = ProxySettings(
+          mode: ProxyMode.manual,
+          host: '127.0.0.1',
+          port: 8080,
+          username: 'proxy-user',
+          password: 'proxy-password-secret',
+        );
+        await library.savePreferences(proxySettings: proxy);
+
+        final restored = Library(file);
+        addTearDown(restored.dispose);
+        await restored.load();
+        expect(restored.preferences.proxySettings.mode, ProxyMode.manual);
+        expect(restored.preferences.proxySettings.host, '127.0.0.1');
+        expect(restored.preferences.proxySettings.port, 8080);
+        expect(restored.preferences.proxySettings.username, 'proxy-user');
+        expect(
+          restored.preferences.proxySettings.password,
+          'proxy-password-secret',
+        );
+
+        final exported = await restored.exportJson();
+        expect(exported, isNot(contains('proxy-password-secret')));
+        expect(exported, isNot(contains('proxy-user')));
+        expect(exported, isNot(contains('127.0.0.1')));
+        final importedFile = File.fromUri(
+          directory.uri.resolve('proxy-import.json'),
+        );
+        final imported = Library(importedFile);
+        addTearDown(imported.dispose);
+        await imported.importJson(exported);
+        expect(imported.preferences.proxySettings.isDefault, isTrue);
+      },
+    );
 
     test('invalid import leaves the existing library unchanged', () async {
       await library.setFavorite('tide', true);
