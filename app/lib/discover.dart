@@ -658,12 +658,9 @@ extension _Discover on _LoungeState {
                           top: 6 * s,
                           right: 6 * s,
                           child: Semantics(
-                            label:
-                                '更新 ' +
-                                followUpdate.newEpisodeCount.toString() +
-                                ' 集',
+                            label: '更新 ${followUpdate.newEpisodeCount} 集',
                             child: Container(
-                              key: ValueKey('follow-update-' + d.id),
+                              key: ValueKey('follow-update-${d.id}'),
                               padding: EdgeInsets.symmetric(
                                 horizontal: 7 * s,
                                 vertical: 3 * s,
@@ -673,9 +670,7 @@ extension _Discover on _LoungeState {
                                 borderRadius: BorderRadius.circular(7 * s),
                               ),
                               child: Text(
-                                '更新 ' +
-                                    followUpdate.newEpisodeCount.toString() +
-                                    ' 集',
+                                '更新 ${followUpdate.newEpisodeCount} 集',
                                 style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 11 * s,
