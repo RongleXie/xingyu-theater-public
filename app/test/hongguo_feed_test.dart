@@ -54,8 +54,8 @@ class _FollowingSource extends HongguoSource {
       await Future<void>.delayed(Duration.zero);
       if (unavailable) throw const SocketException('offline');
       return Drama.online(
-        id: 'hg-' + seriesId,
-        title: '剧目 ' + seriesId,
+        id: 'hg-$seriesId',
+        title: '剧目 $seriesId',
         summary: '官网已列分集',
         genre: '短剧',
         pinyin: 'hong guo',
@@ -63,11 +63,14 @@ class _FollowingSource extends HongguoSource {
         episodes: [
           for (final number in episodeNumbers)
             Episode.online(
-              id: 'hg-' + seriesId + '-' + number.toString(),
-              title: '第' + number.toString() + '集',
+              id: 'hg-$seriesId-$number',
+              title: '第$number集',
               remoteId: seriesId,
               sourceId: wrongEpisodeSource ? 'blender' : 'hongguo',
-              sourceUrl: Uri.https('hongguoduanju.com', '/player/' + seriesId),
+              sourceUrl: Uri.https(
+                'hongguoduanju.com',
+                '/player/$seriesId',
+              ),
             ),
         ],
       );
@@ -94,8 +97,8 @@ void main() {
         'following-updates-',
       );
       addTearDown(() => directory.delete(recursive: true));
-      final firstFile = File(directory.path + '/first/library.json');
-      final secondFile = File(directory.path + '/second/library.json');
+      final firstFile = File('${directory.path}/first/library.json');
+      final secondFile = File('${directory.path}/second/library.json');
       final firstLibrary = Library(firstFile);
       final secondLibrary = Library(secondFile);
       addTearDown(firstLibrary.dispose);
@@ -152,7 +155,7 @@ void main() {
         'following-refresh-',
       );
       addTearDown(() => directory.delete(recursive: true));
-      final library = Library(File(directory.path + '/library.json'));
+      final library = Library(File('${directory.path}/library.json'));
       addTearDown(library.dispose);
       for (final id in ['hg-101', 'hg-102', 'hg-103', 'hg-104']) {
         await library.setFollowing(id, true);
@@ -174,7 +177,7 @@ void main() {
       'following-source-',
     );
     addTearDown(() => directory.delete(recursive: true));
-    final library = Library(File(directory.path + '/library.json'));
+    final library = Library(File('${directory.path}/library.json'));
     addTearDown(library.dispose);
     await library.setFollowing('hg-123', true);
     final source = _FollowingSource()..wrongEpisodeSource = true;
@@ -192,7 +195,7 @@ void main() {
       'following-mode-switch-',
     );
     addTearDown(() => directory.delete(recursive: true));
-    final library = Library(File(directory.path + '/library.json'));
+    final library = Library(File('${directory.path}/library.json'));
     addTearDown(library.dispose);
     await library.setFollowing('hg-123', true);
     final source = _FollowingSource()..detailGate = Completer<void>();
