@@ -207,14 +207,19 @@ void main() {
             ),
           ),
         );
+        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE mounted');
         await _ioTurn(tester);
+        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE io home');
         await _frames(tester);
         if (screen == _FollowingScreen.loading) {
           expect(find.text('追剧'), findsWidgets);
         }
         await tester.tap(find.text('追剧').first);
+        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE tapped');
         await _ioTurn(tester);
+        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE io following');
         await _frames(tester);
+        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE frames following');
 
         switch (screen) {
           case _FollowingScreen.empty:
@@ -259,6 +264,7 @@ void main() {
               screen == _FollowingScreen.badge ||
               screen == _FollowingScreen.cachedFailure,
         );
+        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE decoded');
         expect(decoderAttempts, 0);
         expect(posters.unexpected, isEmpty);
         expect(tester.takeException(), isNull);
@@ -270,6 +276,7 @@ void main() {
           find.byKey(const ValueKey('visual-follow-capture')),
           matchesGoldenFile('goldens/$name.png'),
         );
+        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE golden');
       });
     }
   }
