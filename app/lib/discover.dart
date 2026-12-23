@@ -78,6 +78,62 @@ BoxDecoration _glass(double r) => BoxDecoration(
 );
 
 extension _Discover on _LoungeState {
+  Widget followingUpdateStatus(double s) {
+    final followed = library.following.where((id) => id.startsWith('hg-'));
+    if (followed.isEmpty) return const SizedBox.shrink();
+    final failed = feed.followingUpdateFailed
+        .where((id) => library.following.contains(id))
+        .length;
+    final cachedFailures = feed.followingUpdateFailed
+        .where(
+          (id) =>
+              library.following.contains(id) &&
+              feed.followingUpdates.containsKey(id),
+        )
+        .length;
+    final loading = feed.followingUpdateLoading
+        .where((id) => library.following.contains(id))
+        .length;
+    final checked = followed.every(
+      (id) => feed.followingUpdates[id]?.checkedAt != null,
+    );
+    final total = feed.newFollowingEpisodeCount;
+    final status = loading > 0
+        ? '正在检查 $loading 部红果追剧更新'
+        : failed > 0
+        ? cachedFailures == failed
+              ? '$failed 部剧暂时无法刷新，已保留上次结果'
+              : cachedFailures == 0
+              ? '$failed 部剧暂时无法获取更新，可重试'
+              : '$failed 部剧暂时无法刷新，$cachedFailures 部保留上次结果'
+        : total > 0
+        ? '发现 $total 集已公开的新分集'
+        : checked
+        ? '检查完成，暂未发现新分集'
+        : '打开本页后会检查已追剧目的公开分集';
+    return Padding(
+      padding: EdgeInsets.only(bottom: 8 * s),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 10 * s,
+        runSpacing: 4 * s,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(status, style: const TextStyle(color: Colors.white70)),
+          ),
+          if (failed > 0)
+            link(
+              '重试失败项',
+              () => unawaited(feed.retryFailedFollowingUpdates()),
+              key: const ValueKey('retryFollowingUpdates'),
+              icon: Icons.refresh,
+            ),
+        ],
+      ),
+    );
+  }
+
   Episode resumeEpisode(Drama d) {
     for (final id in library.progress.keys.toList().reversed) {
       for (final e in d.episodes) {
@@ -550,6 +606,9 @@ extension _Discover on _LoungeState {
 
   Widget poster(_BrowseCard d, int index, double s, {String? shelf}) {
     final show = d.drama;
+    final followUpdate = tab == 1 && d.hongguo != null
+        ? feed.followingUpdates[d.id]
+        : null;
     final episodeId = show == null ? '${d.id}-1' : resumeEpisode(show).id;
     final time = library.progress[episodeId] ?? 0;
     return SizedBox(
@@ -592,6 +651,39 @@ extension _Discover on _LoungeState {
                         _PosterArt(
                           show,
                           proxySettings: library.preferences.proxySettings,
+                        ),
+                      if (followUpdate != null &&
+                          followUpdate.newEpisodeCount > 0)
+                        Positioned(
+                          top: 6 * s,
+                          right: 6 * s,
+                          child: Semantics(
+                            label:
+                                '更新 ' +
+                                followUpdate.newEpisodeCount.toString() +
+                                ' 集',
+                            child: Container(
+                              key: ValueKey('follow-update-' + d.id),
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 7 * s,
+                                vertical: 3 * s,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xffa8482c),
+                                borderRadius: BorderRadius.circular(7 * s),
+                              ),
+                              child: Text(
+                                '更新 ' +
+                                    followUpdate.newEpisodeCount.toString() +
+                                    ' 集',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11 * s,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       Positioned(
                         left: 6 * s,
@@ -871,9 +963,32 @@ extension _Discover on _LoungeState {
                                       const Spacer(),
                                       homeSources(s),
                                     ],
+                                    if (tab == 1 &&
+                                        usingHongguo &&
+                                        library.following.any(
+                                          (id) => id.startsWith('hg-'),
+                                        )) ...[
+                                      const Spacer(),
+                                      link(
+                                        feed.followingUpdateLoading.isEmpty
+                                            ? '刷新追剧更新'
+                                            : '检查中…',
+                                        feed.followingUpdateLoading.isEmpty
+                                            ? () => unawaited(
+                                                feed.refreshFollowingUpdates(),
+                                              )
+                                            : null,
+                                        key: const ValueKey(
+                                          'refreshFollowingUpdates',
+                                        ),
+                                        icon: Icons.refresh,
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
+                              if (tab == 1 && usingHongguo)
+                                followingUpdateStatus(s),
                               if (usingHongguo &&
                                   ((tab == 0 && !loadingHome) ||
                                       tab == 4 ||

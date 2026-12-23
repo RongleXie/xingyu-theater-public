@@ -510,6 +510,11 @@ class HongguoDetailsState extends State<HongguoDetails> {
         throw const FormatException('红果剧目信息不匹配');
       }
       remember(show.title, show.posterUrl);
+      if (widget.library.following.contains(show.id)) {
+        unawaited(
+          widget.feed.markFollowingSeen(show).catchError((Object _) {}),
+        );
+      }
       setState(() => _drama = show);
       final first = show.episodes.first;
       if (first.id != 'hg-$id-1') throw const HongguoNoPreview();
@@ -720,7 +725,7 @@ class HongguoDetailsState extends State<HongguoDetails> {
         children: [
           TextButton.icon(
             key: const ValueKey('hgFollow'),
-            onPressed: () => _persist(library.setFollowing(id, !following)),
+            onPressed: () => _toggleFollowing(id, following),
             icon: Icon(following ? Icons.done : Icons.add),
             label: Text(following ? '已追剧' : '加入追剧'),
           ),
@@ -734,6 +739,22 @@ class HongguoDetailsState extends State<HongguoDetails> {
       );
     },
   );
+
+  Future<void> _toggleFollowing(String id, bool following) async {
+    await _persist(widget.library.setFollowing(id, !following));
+    if (following) {
+      if (!widget.library.following.contains(id)) {
+        unawaited(widget.feed.clearFollowingUpdate(id));
+      }
+    } else if (widget.library.following.contains(id)) {
+      final show = _drama;
+      if (show != null) {
+        unawaited(
+          widget.feed.markFollowingSeen(show).catchError((Object _) {}),
+        );
+      }
+    }
+  }
 }
 
 Widget _page(BuildContext context, List<Widget> children) => FocusScope(

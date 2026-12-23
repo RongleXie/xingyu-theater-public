@@ -24,6 +24,10 @@ class HongguoFeed extends ChangeNotifier {
   final _loaded = <String>{};
   final _failed = <String>{};
   final _byId = <String, HongguoCard>{};
+  final _followingLoading = <String>{};
+  final _followingFailed = <String>{};
+  Future<void>? _followingRefresh;
+  int _followingGeneration = 0;
   var _active = 0;
   var _disposed = false;
   bool _localOnly;
@@ -34,6 +38,14 @@ class HongguoFeed extends ChangeNotifier {
   Set<String> get failed => Set.unmodifiable(_failed);
   Set<String> get loaded => Set.unmodifiable(_loaded);
   List<HongguoCard> get cards => List.unmodifiable(_byId.values);
+  Map<String, HongguoFollowUpdate> get followingUpdates =>
+      Map.unmodifiable(_cache.followingUpdates);
+  Set<String> get followingUpdateLoading => Set.unmodifiable(_followingLoading);
+  Set<String> get followingUpdateFailed => Set.unmodifiable(_followingFailed);
+  int get newFollowingEpisodeCount => _library.following.fold(0, (total, id) {
+    final update = _cache.followingUpdates[id];
+    return total + (update?.newEpisodeCount ?? 0);
+  });
 
   List<HongguoCard> cardsFor(String slug) =>
       _cache.boards[slug]?.cards ?? const [];
@@ -56,11 +68,14 @@ class HongguoFeed extends ChangeNotifier {
       final saved = await _FeedCache.read(file);
       if (_disposed || saved == null) return;
       _cache.boards.addAll(saved.boards);
+      _cache.followingUpdates.addAll(saved.followingUpdates);
       for (final entry in saved.remembered.entries) {
         _cache.remembered.putIfAbsent(entry.key, () => entry.value);
       }
       _index();
-      if (saved.boards.isNotEmpty || saved.remembered.isNotEmpty) {
+      if (saved.boards.isNotEmpty ||
+          saved.remembered.isNotEmpty ||
+          saved.followingUpdates.isNotEmpty) {
         notifyListeners();
       }
     } on FileSystemException {
@@ -74,6 +89,10 @@ class HongguoFeed extends ChangeNotifier {
     if (_disposed || value == localOnly) return Future<void>.value();
     _localOnly = value;
     if (value) {
+      _followingGeneration++;
+      _followingRefresh = null;
+      _followingLoading.clear();
+      _followingFailed.clear();
       _cancelPending();
       _loaded.clear();
       _failed.clear();
@@ -82,6 +101,155 @@ class HongguoFeed extends ChangeNotifier {
       unawaited(start());
     }
     return _library.savePreferences(localOnly: value);
+  }
+
+  /// Refresh only currently followed Hongguo titles, preserving the last
+  /// successful snapshot for each title that is unavailable.
+  Future<void> refreshFollowingUpdates() {
+    return _runFollowingRefresh(_refreshFollowingUpdates);
+  }
+
+  Future<void> _runFollowingRefresh(Future<void> Function() action) {
+    if (_disposed || localOnly) return Future<void>.value();
+    final pending = _followingRefresh;
+    if (pending != null) return pending;
+    final refresh = action();
+    _followingRefresh = refresh;
+    return refresh.whenComplete(() {
+      if (identical(_followingRefresh, refresh)) _followingRefresh = null;
+    });
+  }
+
+  Future<void> retryFailedFollowingUpdates() {
+    if (_followingFailed.isEmpty || _disposed || localOnly) {
+      return Future<void>.value();
+    }
+    final failed = Set<String>.of(_followingFailed);
+    return _runFollowingRefresh(() => _refreshFollowingUpdates(only: failed));
+  }
+
+  Future<void> _refreshFollowingUpdates({Set<String>? only}) async {
+    await _restored;
+    if (_disposed || localOnly) return;
+    final ids =
+        _library.following
+            .where((id) => id.startsWith('hg-'))
+            .where((id) => only == null || only.contains(id))
+            .toList()
+          ..sort();
+    if (ids.isEmpty) {
+      _followingLoading.clear();
+      _followingFailed.clear();
+      notifyListeners();
+      return;
+    }
+    final generation = ++_followingGeneration;
+    bool current() =>
+        !_disposed && !localOnly && generation == _followingGeneration;
+    _followingLoading
+      ..clear()
+      ..addAll(ids);
+    _followingFailed.clear();
+    notifyListeners();
+    var next = 0;
+    Future<void> worker() async {
+      while (current() && next < ids.length) {
+        final id = ids[next++];
+        final seriesId = parseHongguoId(id.substring(3));
+        try {
+          if (seriesId == null) throw const FormatException('无效的红果剧目');
+          final drama = await _source.detail(seriesId);
+          if (!current() || !_library.following.contains(id)) return;
+          final numbers = _episodeNumbers(drama, seriesId);
+          final previous = _cache.followingUpdates[id];
+          final update = HongguoFollowUpdate(
+            episodeNumbers: numbers,
+            // Existing follow records have no historical snapshot. The first
+            // successful check establishes a baseline without false alerts.
+            seenThrough: previous?.seenThrough ?? numbers.last,
+            checkedAt: DateTime.now().millisecondsSinceEpoch,
+          );
+          _cache.followingUpdates[id] = update;
+          _followingFailed.remove(id);
+          _writing = _save((cache) => cache.followingUpdates[id] = update);
+          await _writing;
+        } on Exception {
+          if (current()) _followingFailed.add(id);
+        } finally {
+          if (current()) {
+            _followingLoading.remove(id);
+            notifyListeners();
+          }
+        }
+      }
+    }
+
+    await Future.wait([
+      for (
+        var workerIndex = 0;
+        workerIndex < (ids.length < 3 ? ids.length : 3);
+        workerIndex++
+      )
+        worker(),
+    ]);
+    if (current()) notifyListeners();
+  }
+
+  /// Mark the explicitly listed episodes as seen after a verified detail is
+  /// opened. This only changes state for a title in the current profile.
+  Future<void> markFollowingSeen(Drama drama) async {
+    await _restored;
+    if (_disposed || !_library.following.contains(drama.id)) return;
+    final seriesId = parseHongguoId(
+      drama.id.startsWith('hg-') ? drama.id.substring(3) : '',
+    );
+    if (seriesId == null) throw const FormatException('无效的红果剧目');
+    final numbers = _episodeNumbers(drama, seriesId);
+    final id = 'hg-$seriesId';
+    final update = HongguoFollowUpdate(
+      episodeNumbers: numbers,
+      seenThrough: numbers.last,
+      checkedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    _cache.followingUpdates[id] = update;
+    _writing = _save((cache) => cache.followingUpdates[id] = update);
+    notifyListeners();
+    await _writing;
+  }
+
+  Future<void> clearFollowingUpdate(String id) async {
+    await _restored;
+    if (_disposed) return;
+    _cache.followingUpdates.remove(id);
+    _followingFailed.remove(id);
+    _followingLoading.remove(id);
+    _writing = _save((cache) => cache.followingUpdates.remove(id));
+    notifyListeners();
+    await _writing;
+  }
+
+  static List<int> _episodeNumbers(Drama drama, String seriesId) {
+    if (drama.id != 'hg-$seriesId' || drama.sourceId != 'hongguo') {
+      throw const FormatException('红果剧目信息不匹配');
+    }
+    final numbers = <int>{};
+    for (final episode in drama.episodes) {
+      final prefix = 'hg-$seriesId-';
+      if (episode.remoteId != seriesId ||
+          episode.sourceId != 'hongguo' ||
+          !episode.id.startsWith(prefix)) {
+        throw const FormatException('红果分集与当前剧目不匹配');
+      }
+      final number = int.tryParse(episode.id.substring(prefix.length));
+      if (number == null || number < 1 || episode.id != '$prefix$number') {
+        throw const FormatException('红果分集序号无效');
+      }
+      if (!numbers.add(number)) {
+        throw const FormatException('红果分集序号重复');
+      }
+    }
+    if (numbers.isEmpty) throw const FormatException('红果剧目没有已列分集');
+    return numbers.toList()..sort();
   }
 
   Future<void> load(String slug, {bool refresh = false}) {
@@ -184,6 +352,7 @@ class HongguoFeed extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _followingGeneration++;
     _cancelPending();
     super.dispose();
   }
@@ -199,6 +368,29 @@ class _Board {
   Map<String, Object> toJson() => {
     'updatedAt': updatedAt,
     'cards': cards.map(_cardJson).toList(),
+  };
+}
+
+@immutable
+class HongguoFollowUpdate {
+  HongguoFollowUpdate({
+    required List<int> episodeNumbers,
+    required this.seenThrough,
+    required this.checkedAt,
+  }) : episodeNumbers = List.unmodifiable(episodeNumbers);
+
+  final List<int> episodeNumbers;
+  final int seenThrough;
+  final int checkedAt;
+
+  int get newEpisodeCount =>
+      episodeNumbers.where((number) => number > seenThrough).length;
+
+  Map<String, Object> toJson(String id) => {
+    'id': id,
+    'episodeNumbers': episodeNumbers,
+    'seenThrough': seenThrough,
+    'checkedAt': checkedAt,
   };
 }
 
@@ -234,6 +426,7 @@ List<HongguoCard> _readCards(List<Object?> items) {
 class _FeedCache {
   final boards = <String, _Board>{};
   final remembered = <String, HongguoCard>{};
+  final followingUpdates = <String, HongguoFollowUpdate>{};
 
   /// Never replace a cache written by a newer application.
   static Future<_FeedCache?> read(File file) async {
@@ -255,6 +448,36 @@ class _FeedCache {
             cache.remembered[card.id] = card;
           }
         }
+        if (data['followingUpdates'] case List<Object?> items) {
+          for (final item in items.whereType<Map<String, dynamic>>()) {
+            final id = item['id'];
+            final numbers = item['episodeNumbers'];
+            final seenThrough = item['seenThrough'];
+            final checkedAt = item['checkedAt'];
+            if (id is! String ||
+                !id.startsWith('hg-') ||
+                parseHongguoId(id.substring(3)) == null ||
+                numbers is! List ||
+                seenThrough is! int ||
+                seenThrough < 0 ||
+                checkedAt is! int ||
+                checkedAt <= 0) {
+              continue;
+            }
+            final validNumbers = numbers.whereType<int>().toList()..sort();
+            if (validNumbers.length != numbers.length ||
+                validNumbers.any((number) => number < 1) ||
+                validNumbers.toSet().length != validNumbers.length ||
+                validNumbers.isEmpty) {
+              continue;
+            }
+            cache.followingUpdates[id] = HongguoFollowUpdate(
+              episodeNumbers: validNumbers,
+              seenThrough: seenThrough,
+              checkedAt: checkedAt,
+            );
+          }
+        }
       }
     } on PathNotFoundException {
       // First run.
@@ -268,5 +491,9 @@ class _FeedCache {
     'version': 1,
     'boards': boards.map((key, board) => MapEntry(key, board.toJson())),
     'remembered': remembered.values.map(_cardJson).toList(),
+    'followingUpdates': [
+      for (final entry in followingUpdates.entries)
+        entry.value.toJson(entry.key),
+    ],
   };
 }
