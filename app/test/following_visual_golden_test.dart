@@ -165,22 +165,28 @@ void main() {
           hongguo: source,
         );
         addTearDown(() async {
-          if (screen == _FollowingScreen.badge) stderr.writeln('BADGE teardown start');
+          if (screen == _FollowingScreen.badge)
+            stderr.writeln('BADGE teardown start');
           try {
             await tester.pumpWidget(const SizedBox.shrink());
-            if (screen == _FollowingScreen.badge) stderr.writeln('BADGE teardown unmounted');
+            if (screen == _FollowingScreen.badge)
+              stderr.writeln('BADGE teardown unmounted');
             if (!source.pending.isCompleted) source.pending.complete('done');
             await tester.pump();
             await tester.runAsync(() async {
               await player.close();
-              if (screen == _FollowingScreen.badge) stderr.writeln('BADGE teardown player');
+              if (screen == _FollowingScreen.badge)
+                stderr.writeln('BADGE teardown player');
               await feed.flush();
-              if (screen == _FollowingScreen.badge) stderr.writeln('BADGE teardown feed');
+              if (screen == _FollowingScreen.badge)
+                stderr.writeln('BADGE teardown feed');
               await library.flush();
-              if (screen == _FollowingScreen.badge) stderr.writeln('BADGE teardown library');
+              if (screen == _FollowingScreen.badge)
+                stderr.writeln('BADGE teardown library');
               storage.dispose();
               await directory.delete(recursive: true);
-              if (screen == _FollowingScreen.badge) stderr.writeln('BADGE teardown directory');
+              if (screen == _FollowingScreen.badge)
+                stderr.writeln('BADGE teardown directory');
             });
           } finally {
             imageCache.clear();
