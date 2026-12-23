@@ -138,13 +138,18 @@ void main() {
         final directory = (await tester.runAsync(
           () => Directory.systemTemp.createTemp('xingyu-follow-visual-'),
         ))!;
-        final library = (await tester.runAsync(
+        final storage = (await tester.runAsync(
           () => _libraryFor(directory, screen),
         ))!;
         if (screen != _FollowingScreen.empty) {
-          expect(library.following, contains('hg-100'));
+          expect(storage.following, contains('hg-100'));
         }
         final source = _FollowingSource(screen);
+        final feed = HongguoFeed(source, storage);
+        await tester.runAsync(feed.start);
+        final library = (await tester.runAsync(
+          () => Library.temporary(source: storage),
+        ))!;
         var decoderAttempts = 0;
         PlaybackBackend unavailable(Object _) {
           decoderAttempts++;
@@ -165,7 +170,9 @@ void main() {
             await tester.pump();
             await tester.runAsync(() async {
               await player.close();
+              await feed.flush();
               await library.flush();
+              storage.dispose();
               await directory.delete(recursive: true);
             });
           } finally {
@@ -188,6 +195,7 @@ void main() {
                 library: library,
                 html: '',
                 player: player,
+                feed: feed,
                 enableHongguo: true,
                 hongguo: source,
                 source: BlenderSource(
