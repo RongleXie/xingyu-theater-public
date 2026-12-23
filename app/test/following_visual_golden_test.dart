@@ -205,6 +205,12 @@ void main() {
         await _ioTurn(tester);
         await _frames(tester);
         if (screen == _FollowingScreen.loading) {
+          await tester.tap(find.text('发现').first);
+          await _frames(tester);
+          expect(find.text('本地片库'), findsOneWidget);
+          await tester.tap(find.text('追剧').first);
+          await _ioTurn(tester);
+          await _frames(tester);
           expect(source.detailCalls, 1);
         }
         await tester.tap(find.text('追剧').first);
