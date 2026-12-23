@@ -13,6 +13,7 @@
 - 完整公开构建 `51371940471` 成功通过 Ubuntu、Windows 和 `verify-release-pair`。Android 与 Windows manifest 指向同一 head、run 和源码指纹。本地复核 APK 两个文件及 Windows 33 个 manifest 文件，共 35 个 SHA-256 全部匹配。
 - 私有实施分支 `feat/follow-update-inbox-12-23` 已推送。公开冲突 PR #1 已关闭，清洁 PR #2 已 squash merge 到 main。main merge commit 为 `46855d4f90a116029f70779306d2d7b01147e51d`，最终 main CI `51398218928` 的 Ubuntu、Windows 和 release-pair 均通过。
 - 最终 main artifacts：Android `17691705606`，Windows `17690852525`，visual evidence `17691670014`。两个 manifest 指向最终 main commit 和 run。源码指纹均为 `71727c1d7e7a50741bee62db26c2d648e771ae6ec47ddc7befc982638f58027a`，35 个 manifest 文件 SHA-256 全部本地核验通过。
+- 最后的确定性测试修正已通过专用视觉运行 `51441622299`，并 squash merge 到公开 main，提交 `9efb4d342b7271c26d7ade9c7107e37d2d742e75`。最终 main 构建 `51444574970` 的 Ubuntu、Windows 和 release-pair 均通过。
 - 最终 main artifacts：Android `17691705606`，Windows `17690852525`，visual evidence `17691670014`。本地 artifact SHA-256 清单和下载包哈希待最终下载后补入。
 - Windows 启动片库清理竞态已补充卸载和队列等待，最终 Windows job 通过。
 
