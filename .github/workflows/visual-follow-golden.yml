@@ -1,6 +1,11 @@
 name: Visual follow goldens
 on:
   workflow_dispatch:
+    inputs:
+      update_goldens:
+        description: Generate new candidate PNGs before comparing them
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -28,6 +33,7 @@ jobs:
           fi
           flutter analyze --no-pub
       - name: Generate follow update goldens
+        if: inputs.update_goldens
         shell: bash
         run: |
           set -euo pipefail
@@ -44,6 +50,7 @@ jobs:
               --name "^visual following${state}_" --reporter expanded
           done
       - name: Upload follow update goldens
+        if: inputs.update_goldens
         uses: actions/upload-artifact@v4
         with:
           name: following-visual-baselines
