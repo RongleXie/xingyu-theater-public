@@ -32,6 +32,51 @@ class _Source extends HongguoSource {
   }
 }
 
+class _FollowingSource extends HongguoSource {
+  List<int> episodeNumbers = [1, 2];
+  bool unavailable = false;
+  bool wrongEpisodeSource = false;
+  Completer<void>? detailGate;
+  final details = <String>[];
+  int active = 0;
+  int peak = 0;
+
+  @override
+  Future<List<HongguoCard>> rank(String slug) async => const [];
+
+  @override
+  Future<Drama> detail(String seriesId) async {
+    details.add(seriesId);
+    active++;
+    if (active > peak) peak = active;
+    try {
+      await detailGate?.future;
+      await Future<void>.delayed(Duration.zero);
+      if (unavailable) throw const SocketException('offline');
+      return Drama.online(
+        id: 'hg-' + seriesId,
+        title: '剧目 ' + seriesId,
+        summary: '官网已列分集',
+        genre: '短剧',
+        pinyin: 'hong guo',
+        sourceId: 'hongguo',
+        episodes: [
+          for (final number in episodeNumbers)
+            Episode.online(
+              id: 'hg-' + seriesId + '-' + number.toString(),
+              title: '第' + number.toString() + '集',
+              remoteId: seriesId,
+              sourceId: wrongEpisodeSource ? 'blender' : 'hongguo',
+              sourceUrl: Uri.https('hongguoduanju.com', '/player/' + seriesId),
+            ),
+        ],
+      );
+    } finally {
+      active--;
+    }
+  }
+}
+
 HongguoFeed _feed(Library library, _Source source) {
   final feed = HongguoFeed(source, library);
   addTearDown(() async {
@@ -42,6 +87,135 @@ HongguoFeed _feed(Library library, _Source source) {
 }
 
 void main() {
+  test(
+    'following updates set a baseline, retain cache and isolate profiles',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'following-updates-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final firstFile = File(directory.path + '/first/library.json');
+      final secondFile = File(directory.path + '/second/library.json');
+      final firstLibrary = Library(firstFile);
+      final secondLibrary = Library(secondFile);
+      addTearDown(firstLibrary.dispose);
+      addTearDown(secondLibrary.dispose);
+      await firstLibrary.setFollowing('hg-123', true);
+      await secondLibrary.setFollowing('hg-123', true);
+
+      final source = _FollowingSource();
+      final firstFeed = HongguoFeed(source, firstLibrary);
+      addTearDown(firstFeed.dispose);
+      await firstFeed.refreshFollowingUpdates();
+      expect(firstFeed.newFollowingEpisodeCount, 0);
+
+      source.episodeNumbers = [1, 2, 3];
+      await firstFeed.refreshFollowingUpdates();
+      expect(firstFeed.newFollowingEpisodeCount, 1);
+
+      source.unavailable = true;
+      await firstFeed.refreshFollowingUpdates();
+      expect(firstFeed.followingUpdateFailed, {'hg-123'});
+      expect(firstFeed.newFollowingEpisodeCount, 1);
+      expect(firstFeed.followingUpdates['hg-123']?.episodeNumbers, [1, 2, 3]);
+
+      final reopenedFeed = HongguoFeed(source, firstLibrary);
+      addTearDown(reopenedFeed.dispose);
+      await reopenedFeed.refreshFollowingUpdates();
+      expect(reopenedFeed.followingUpdates['hg-123']?.episodeNumbers, [
+        1,
+        2,
+        3,
+      ]);
+      expect(reopenedFeed.newFollowingEpisodeCount, 1);
+
+      source.unavailable = false;
+      source.episodeNumbers = [1, 2, 3, 4];
+      final secondFeed = HongguoFeed(source, secondLibrary);
+      addTearDown(secondFeed.dispose);
+      await secondFeed.refreshFollowingUpdates();
+      expect(secondFeed.newFollowingEpisodeCount, 0);
+      source.episodeNumbers = [1, 2, 3, 4, 5];
+      await secondFeed.refreshFollowingUpdates();
+      expect(secondFeed.newFollowingEpisodeCount, 1);
+      await secondLibrary.setFollowing('hg-123', false);
+      expect(secondFeed.newFollowingEpisodeCount, 0);
+      await secondFeed.clearFollowingUpdate('hg-123');
+      expect(secondFeed.followingUpdates, isEmpty);
+    },
+  );
+
+  test(
+    'following refresh coalesces repeated requests and caps concurrency',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'following-refresh-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final library = Library(File(directory.path + '/library.json'));
+      addTearDown(library.dispose);
+      for (final id in ['hg-101', 'hg-102', 'hg-103', 'hg-104']) {
+        await library.setFollowing(id, true);
+      }
+      final source = _FollowingSource();
+      final feed = HongguoFeed(source, library);
+      addTearDown(feed.dispose);
+      await Future.wait([
+        feed.refreshFollowingUpdates(),
+        feed.refreshFollowingUpdates(),
+      ]);
+      expect(source.details, ['101', '102', '103', '104']);
+      expect(source.peak, lessThanOrEqualTo(3));
+    },
+  );
+
+  test('following refresh rejects an episode from another source', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'following-source-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final library = Library(File(directory.path + '/library.json'));
+    addTearDown(library.dispose);
+    await library.setFollowing('hg-123', true);
+    final source = _FollowingSource()..wrongEpisodeSource = true;
+    final feed = HongguoFeed(source, library);
+    addTearDown(feed.dispose);
+
+    await feed.refreshFollowingUpdates();
+
+    expect(feed.followingUpdateFailed, {'hg-123'});
+    expect(feed.followingUpdates, isEmpty);
+  });
+
+  test('a retired mode refresh does not block the next refresh', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'following-mode-switch-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final library = Library(File(directory.path + '/library.json'));
+    addTearDown(library.dispose);
+    await library.setFollowing('hg-123', true);
+    final source = _FollowingSource()..detailGate = Completer<void>();
+    final feed = HongguoFeed(source, library);
+    addTearDown(feed.dispose);
+
+    final retired = feed.refreshFollowingUpdates();
+    await Future<void>.delayed(Duration.zero);
+    expect(source.details, ['123']);
+    await feed.setLocalOnly(true);
+    expect(feed.followingUpdateLoading, isEmpty);
+    await feed.setLocalOnly(false);
+    await feed.start();
+    final current = feed.refreshFollowingUpdates();
+    await Future<void>.delayed(Duration.zero);
+    expect(source.details, ['123', '123']);
+
+    source.detailGate!.complete();
+    await Future.wait([retired, current]);
+    expect(feed.followingUpdates['hg-123']?.episodeNumbers, [1, 2]);
+    expect(feed.newFollowingEpisodeCount, 0);
+  });
+
   test('cold start distinguishes offline from an empty hot board', () async {
     final library = await Library.temporary();
     addTearDown(library.dispose);

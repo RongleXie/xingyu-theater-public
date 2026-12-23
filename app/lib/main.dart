@@ -677,6 +677,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       hongguoDetail = null;
     });
     if (usingHongguo) {
+      if (i == 1) unawaited(feed.refreshFollowingUpdates());
       if (i == 4) unawaited(feed.load(_newRank));
       if (i == 5) unawaited(feed.load(rank));
       if (i == 8) unawaited(feed.loadAll());

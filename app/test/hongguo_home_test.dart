@@ -19,6 +19,7 @@ class _Source extends HongguoSource {
   final requests = <String>[];
   final details = <String>[];
   final resolved = <String>[];
+  List<int> episodeNumbers = [1];
   Future<List<HongguoCard>> Function(String)? respond;
 
   @override
@@ -38,13 +39,20 @@ class _Source extends HongguoSource {
       genre: '短剧',
       pinyin: 'hong guo',
       episodes: [
-        Episode.online(
-          id: 'hg-$seriesId-1',
-          title: '第1集',
-          remoteId: seriesId,
-          sourceUrl: Uri.parse('https://hongguoduanju.com/player/$seriesId'),
-        ),
+        for (final number in episodeNumbers)
+          Episode.online(
+            id: 'hg-$seriesId-$number',
+            title: '第$number集',
+            remoteId: seriesId,
+            sourceUrl: Uri.parse(
+              number == 1
+                  ? 'https://hongguoduanju.com/player/$seriesId'
+                  : 'https://hongguoduanju.com/player/$seriesId/v1_$number',
+            ),
+            sourceId: 'hongguo',
+          ),
       ],
+      sourceId: 'hongguo',
     );
   }
 
@@ -467,5 +475,29 @@ void main() {
       }
       expect(t.takeException(), isNull);
     }
+  });
+
+  testWidgets('following updates refresh, show a badge and clear on detail', (
+    t,
+  ) async {
+    final source = _Source();
+    final library = await Library.temporary();
+    await library.setFollowing('hg-100', true);
+    await boot(t, source, profile: library);
+    await tap(t, find.text('追剧'));
+    expect(source.details, ['100']);
+    expect(byKey('follow-update-hg-100'), findsNothing);
+
+    source.episodeNumbers = [1, 2, 3];
+    await tap(t, byKey('refreshFollowingUpdates'));
+    expect(source.details, ['100', '100']);
+    expect(byKey('follow-update-hg-100'), findsOneWidget);
+    expect(find.text('更新 2 集'), findsOneWidget);
+
+    await tap(t, byKey('hg-100'));
+    expect(source.details, ['100', '100', '100']);
+    await back(t);
+    expect(byKey('follow-update-hg-100'), findsNothing);
+    expect(t.takeException(), isNull);
   });
 }
