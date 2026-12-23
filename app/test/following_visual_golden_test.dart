@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/hongguo.dart';
+import 'package:xingyu/hongguo_feed.dart';
 import 'package:xingyu/main.dart';
 import 'package:xingyu/online.dart';
 import 'package:xingyu/playback.dart';
