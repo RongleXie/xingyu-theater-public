@@ -120,17 +120,22 @@ void main() {
       testWidgets('visual $name', (tester) async {
         stderr.writeln('FOLLOW TRACE start $name');
         tester.view.devicePixelRatio = 1;
+        stderr.writeln('FOLLOW TRACE dpr $name');
         tester.view.physicalSize = size;
+        stderr.writeln('FOLLOW TRACE size $name');
         tester.platformDispatcher.textScaleFactorTestValue = 1;
+        stderr.writeln('FOLLOW TRACE scale $name');
         final oldHighlight = FocusManager.instance.highlightStrategy;
         FocusManager.instance.highlightStrategy =
             FocusHighlightStrategy.alwaysTraditional;
+        stderr.writeln('FOLLOW TRACE focus $name');
         final oldClient = debugNetworkImageHttpClientProvider;
         final posters = VisualPosterClient({
           Uri.parse(_posterUrl): File('assets/posters/tide.jpg')
               .readAsBytesSync(),
         });
         debugNetworkImageHttpClientProvider = () => posters;
+        stderr.writeln('FOLLOW TRACE poster $name');
         final directory = await Directory.systemTemp.createTemp(
           'xingyu-follow-visual-',
         );
