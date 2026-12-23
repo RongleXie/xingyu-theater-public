@@ -118,6 +118,7 @@ void main() {
       final name =
           'following${screen.name}_${size.width.toInt()}x${size.height.toInt()}';
       testWidgets('visual $name', (tester) async {
+        stderr.writeln('FOLLOW TRACE start $name');
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         tester.platformDispatcher.textScaleFactorTestValue = 1;
@@ -133,7 +134,9 @@ void main() {
         final directory = await Directory.systemTemp.createTemp(
           'xingyu-follow-visual-',
         );
+        stderr.writeln('FOLLOW TRACE temp $name');
         final library = await _libraryFor(directory, screen);
+        stderr.writeln('FOLLOW TRACE library $name');
         final source = _FollowingSource(screen);
         var decoderAttempts = 0;
         PlaybackBackend unavailable(Object _) {
@@ -149,6 +152,7 @@ void main() {
           hongguo: source,
         );
         addTearDown(() async {
+          stderr.writeln('FOLLOW TRACE teardown $name');
           try {
             await tester.pumpWidget(const SizedBox.shrink());
             if (!source.pending.isCompleted) source.pending.complete('done');
@@ -186,9 +190,13 @@ void main() {
             ),
           ),
         );
+        stderr.writeln('FOLLOW TRACE mounted $name');
         await _frames(tester);
+        stderr.writeln('FOLLOW TRACE frames $name');
         await tester.tap(find.text('追剧').first);
+        stderr.writeln('FOLLOW TRACE tapped $name');
         await _frames(tester);
+        stderr.writeln('FOLLOW TRACE following $name');
 
         switch (screen) {
           case _FollowingScreen.empty:
@@ -246,6 +254,7 @@ void main() {
           find.byKey(const ValueKey('visual-follow-capture')),
           matchesGoldenFile('goldens/$name.png'),
         );
+        stderr.writeln('FOLLOW TRACE golden $name');
       });
     }
   }
