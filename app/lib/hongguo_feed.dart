@@ -11,11 +11,12 @@ import 'hongguo.dart';
 /// Shared by discovery, rankings and search. Cached cards are immediately
 /// usable, but only a successful response counts as loaded in this session.
 class HongguoFeed extends ChangeNotifier {
-  HongguoFeed(this._source, this._library)
+  HongguoFeed(this._source, this._library, {this.persist = true})
     : _localOnly = _library.preferences.localOnly;
 
   final HongguoSource _source;
   final Library _library;
+  final bool persist;
   final _cache = _FeedCache();
   late final Future<void> _restored = _restore();
   Future<void> _writing = Future<void>.value();
@@ -333,6 +334,7 @@ class HongguoFeed extends ChangeNotifier {
   }
 
   Future<void> _save(void Function(_FeedCache) update) async {
+    if (!persist) return;
     try {
       await _library.updateHongguoCache((file) async {
         final cache = await _FeedCache.read(file);

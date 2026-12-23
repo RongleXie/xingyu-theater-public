@@ -146,7 +146,7 @@ void main() {
           expect(storage.following, contains('hg-100'));
         }
         final source = _FollowingSource(screen);
-        final feed = HongguoFeed(source, storage);
+        final feed = HongguoFeed(source, storage, persist: false);
         await tester.runAsync(feed.start);
         final library = (await tester.runAsync(
           () => Library.temporary(source: storage),
