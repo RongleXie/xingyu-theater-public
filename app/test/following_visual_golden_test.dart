@@ -130,12 +130,12 @@ void main() {
               .readAsBytesSync(),
         });
         debugNetworkImageHttpClientProvider = () => posters;
-        final directory = await tester.runAsync(
+        final directory = (await tester.runAsync(
           () => Directory.systemTemp.createTemp('xingyu-follow-visual-'),
-        );
-        final library = await tester.runAsync(
+        ))!;
+        final library = (await tester.runAsync(
           () => _libraryFor(directory, screen),
-        );
+        ))!;
         final source = _FollowingSource(screen);
         var decoderAttempts = 0;
         PlaybackBackend unavailable(Object _) {
