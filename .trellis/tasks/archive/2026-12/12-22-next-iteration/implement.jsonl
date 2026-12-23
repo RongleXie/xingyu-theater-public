@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Apply playback, proxy, live CI and unsupported capability contracts."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Apply library, profile, storage and diagnostics contracts."}

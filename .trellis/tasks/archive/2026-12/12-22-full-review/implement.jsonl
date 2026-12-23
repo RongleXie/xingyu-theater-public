@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Use frontend quality contracts for playback lifecycle, proxy routing and CI evidence."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Use backend storage and library quality contracts during data isolation review."}
