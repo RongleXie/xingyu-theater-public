@@ -69,11 +69,6 @@ Future<void> _frames(WidgetTester tester) async {
   }
 }
 
-Future<void> _ioTurn(WidgetTester tester) async {
-  await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
-  await tester.pump();
-}
-
 Future<void> _focus(WidgetTester tester, Finder target) async {
   final text = find.descendant(of: target, matching: find.byType(Text));
   final element = tester.element(text.first);
@@ -206,14 +201,8 @@ void main() {
             ),
           ),
         );
-        await _ioTurn(tester);
         await _frames(tester);
-        if (screen == _FollowingScreen.loading) {
-          expect(find.text('追剧'), findsWidgets);
-        }
         await tester.tap(find.text('追剧').first);
-        await _ioTurn(tester);
-
         await _frames(tester);
 
         switch (screen) {
