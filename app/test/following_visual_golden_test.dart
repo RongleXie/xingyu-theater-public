@@ -27,6 +27,8 @@ class _FollowingSource extends HongguoSource {
   _FollowingSource(this.screen);
   final _FollowingScreen screen;
   final pending = Completer<String>();
+  final detailStarted = Completer<void>();
+  final detailFinished = Completer<void>();
 
   @override
   Future<List<HongguoCard>> rank(String slug) async => [
@@ -35,30 +37,35 @@ class _FollowingSource extends HongguoSource {
 
   @override
   Future<Drama> detail(String seriesId) async {
-    if (screen == _FollowingScreen.loading) await pending.future;
-    if (screen == _FollowingScreen.cachedFailure ||
-        screen == _FollowingScreen.coldFailure) {
-      throw const SocketException('following fixture offline');
+    if (!detailStarted.isCompleted) detailStarted.complete();
+    try {
+      if (screen == _FollowingScreen.loading) await pending.future;
+      if (screen == _FollowingScreen.cachedFailure ||
+          screen == _FollowingScreen.coldFailure) {
+        throw const SocketException('following fixture offline');
+      }
+      return Drama.online(
+        id: 'hg-$seriesId',
+        title: '追剧测试',
+        genre: '都市短剧',
+        pinyin: 'zhui ju ce shi',
+        summary: '追剧更新视觉 fixture',
+        posterUrl: Uri.parse(_posterUrl),
+        sourceId: 'hongguo',
+        episodes: [
+          for (var number = 1; number <= 3; number++)
+            Episode.online(
+              id: 'hg-$seriesId-$number',
+              title: '第$number集',
+              remoteId: seriesId,
+              sourceId: 'hongguo',
+              sourceUrl: Uri.https('hongguoduanju.com', '/player/$seriesId'),
+            ),
+        ],
+      );
+    } finally {
+      if (!detailFinished.isCompleted) detailFinished.complete();
     }
-    return Drama.online(
-      id: 'hg-$seriesId',
-      title: '追剧测试',
-      genre: '都市短剧',
-      pinyin: 'zhui ju ce shi',
-      summary: '追剧更新视觉 fixture',
-      posterUrl: Uri.parse(_posterUrl),
-      sourceId: 'hongguo',
-      episodes: [
-        for (var number = 1; number <= 3; number++)
-          Episode.online(
-            id: 'hg-$seriesId-$number',
-            title: '第$number集',
-            remoteId: seriesId,
-            sourceId: 'hongguo',
-            sourceUrl: Uri.https('hongguoduanju.com', '/player/$seriesId'),
-          ),
-      ],
-    );
   }
 }
 
@@ -67,11 +74,6 @@ Future<void> _frames(WidgetTester tester) async {
   for (var frame = 0; frame < 8; frame++) {
     await tester.pump(const Duration(milliseconds: 50));
   }
-}
-
-Future<void> _ioTurn(WidgetTester tester) async {
-  await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
-  await tester.pump();
 }
 
 Future<void> _focus(WidgetTester tester, Finder target) async {
@@ -206,14 +208,15 @@ void main() {
             ),
           ),
         );
-        await _ioTurn(tester);
         await _frames(tester);
-        if (screen == _FollowingScreen.loading) {
-          expect(find.text('追剧'), findsWidgets);
-        }
         await tester.tap(find.text('追剧').first);
-        await _ioTurn(tester);
-
+        if (screen != _FollowingScreen.empty) {
+          await tester.runAsync(() => source.detailStarted.future);
+          if (screen != _FollowingScreen.loading) {
+            await tester.runAsync(() => source.detailFinished.future);
+          }
+        }
+        await tester.pump();
         await _frames(tester);
 
         switch (screen) {
