@@ -165,6 +165,11 @@ void main() {
     expect(find.textContaining('仅在本窗口有效'), findsNothing);
     expect(reopened.progress['tide-1'], 10);
     expect(reopened.favorites, {'roof'});
+    // Unmount the final Lounge before the outer tearDown removes the profile.
+    // Windows can still hold the lock file while a disposed widget's queued
+    // startup or shutdown work is draining.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(reopened.flush);
   });
 
   testWidgets('unavailable profile still opens with a temporary library', (
