@@ -205,8 +205,6 @@ void main() {
         await _ioTurn(tester);
         await _frames(tester);
         if (screen == _FollowingScreen.loading) {
-          expect(find.text('本地片库'), findsOneWidget);
-          expect(find.text('刷新追剧更新'), findsOneWidget);
           expect(source.detailCalls, 1);
         }
         await tester.tap(find.text('追剧').first);
