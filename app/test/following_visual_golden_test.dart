@@ -1,5 +1,3 @@
-// ignore_for_file: avoid_print
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -169,7 +167,6 @@ void main() {
           }
         });
 
-        print('follow visual before mount $name');
         await tester.pumpWidget(
           RepaintBoundary(
             key: const ValueKey('visual-follow-capture'),
@@ -189,12 +186,9 @@ void main() {
             ),
           ),
         );
-        print('follow visual mounted $name');
         await _frames(tester);
-        print('follow visual initial frames $name');
         await tester.tap(find.text('追剧').first);
         await _frames(tester);
-        print('follow visual following frames $name');
 
         switch (screen) {
           case _FollowingScreen.empty:
@@ -248,12 +242,10 @@ void main() {
           tester.getSize(find.byKey(const ValueKey('visual-follow-capture'))),
           size,
         );
-        print('follow visual before golden $name');
         await expectLater(
           find.byKey(const ValueKey('visual-follow-capture')),
           matchesGoldenFile('goldens/$name.png'),
         );
-        print('follow visual after golden $name');
       });
     }
   }
