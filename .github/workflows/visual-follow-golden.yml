@@ -1,0 +1,33 @@
+name: Visual follow goldens
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  visual-follow:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+      - name: Install locked dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Check formatting and analysis
+        run: |
+          dart format --output=none --set-exit-if-changed lib test integration_test
+          flutter analyze --no-pub
+      - name: Generate follow update goldens
+        run: flutter test --no-pub --update-goldens test/following_visual_golden_test.dart --reporter expanded
+      - name: Compare follow update goldens
+        run: flutter test --no-pub test/following_visual_golden_test.dart --reporter expanded
+      - name: Upload follow update goldens
+        uses: actions/upload-artifact@v4
+        with:
+          name: following-visual-baselines
+          path: app/test/goldens/following*.png
+          if-no-files-found: error
