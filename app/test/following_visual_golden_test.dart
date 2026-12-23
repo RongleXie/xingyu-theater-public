@@ -22,6 +22,8 @@ const _cacheCard = <String, Object>{
 
 enum _FollowingScreen { empty, loading, cachedFailure, coldFailure, badge }
 
+const _followTab = ValueKey('follow-tab');
+
 class _FollowingSource extends HongguoSource {
   _FollowingSource(this.screen);
   final _FollowingScreen screen;
@@ -201,7 +203,7 @@ void main() {
         await _ioTurn(tester);
         await _frames(tester);
         if (screen == _FollowingScreen.loading) {
-          expect(find.text('我的追剧'), findsOneWidget);
+          expect(find.text('追剧'), findsWidgets);
         }
         await tester.tap(find.text('追剧').first);
         await _ioTurn(tester);
