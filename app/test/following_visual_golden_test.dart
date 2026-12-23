@@ -150,11 +150,15 @@ void main() {
         final source = _FollowingSource(screen);
         final feed = HongguoFeed(source, storage, persist: false);
         await tester.runAsync(feed.start);
-        if (screen == _FollowingScreen.loading) {
+        if (screen != _FollowingScreen.empty) {
           await tester.runAsync(() async {
             unawaited(feed.refreshFollowingUpdates());
             await Future<void>.delayed(Duration.zero);
           });
+          await tester.runAsync(() => source.detailStarted.future);
+          if (screen != _FollowingScreen.loading) {
+            await tester.runAsync(() => source.detailFinished.future);
+          }
         }
         final library = (await tester.runAsync(
           () => Library.temporary(source: storage),
@@ -216,11 +220,6 @@ void main() {
         );
         await _frames(tester);
         await tester.tap(find.text('追剧').first);
-        if (screen != _FollowingScreen.empty) {
-          if (screen != _FollowingScreen.loading) {
-            await tester.runAsync(() => source.detailFinished.future);
-          }
-        }
         await tester.pump();
         await _frames(tester);
 
