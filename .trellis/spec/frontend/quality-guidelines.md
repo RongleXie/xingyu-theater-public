@@ -129,6 +129,7 @@ Semantics(
 5. Cases. Cover local home, default Hongguo home, loading, failed refresh with local fallback, local details, Hongguo details with first preview and Hongguo details without preview.
 6. Tests required. Generate candidates once in public CI, review every image and metadata record, then run the offline suite and the visual test twice without `update_goldens`. Preserve expected, actual and diff files from failed comparisons.
 7. Wrong vs correct. Do not use live poster requests or sleep-based timing in a golden test. Use the allowlisted client, fixed frame pumps and explicit teardown so a network response or stale image cache cannot change the pixels.
+8. Disk-backed fixtures. Create and seed temporary files inside `tester.runAsync`. If a widget consumes a restored feed or cache, warm that dependency before mounting and inject the warmed instance. Do not use real-time delay loops to wait for disk I/O.
 
 ## I1 playback and progress validation
 

@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Check golden determinism, focus restoration, accessibility labels and three viewport sizes."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Check that fixtures do not bypass Hongguo source identity, cache isolation or failure semantics."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Review the full path from deterministic fixture data to visual artifact and CI release evidence."}

@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Visual golden changes must preserve fixed sizes, focus, accessibility, fixture lifecycle and CI validation."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Follow update fixture states must respect profile-scoped cache, Hongguo identity checks, failure retention and storage boundaries."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "The visual states connect feed data, profile storage, discovery UI, semantics and release CI."}
