@@ -6,6 +6,7 @@ permissions:
 jobs:
   visual-follow:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: app
@@ -22,9 +23,21 @@ jobs:
           dart format --output=none --set-exit-if-changed lib test integration_test
           flutter analyze --no-pub
       - name: Generate follow update goldens
-        run: flutter test --no-pub --update-goldens test/following_visual_golden_test.dart --reporter expanded
+        shell: bash
+        run: |
+          set -euo pipefail
+          for state in empty loading cachedFailure coldFailure badge; do
+            timeout 180s flutter test --no-pub --update-goldens test/following_visual_golden_test.dart \
+              --name "^visual following${state}_" --reporter expanded
+          done
       - name: Compare follow update goldens
-        run: flutter test --no-pub test/following_visual_golden_test.dart --reporter expanded
+        shell: bash
+        run: |
+          set -euo pipefail
+          for state in empty loading cachedFailure coldFailure badge; do
+            timeout 180s flutter test --no-pub test/following_visual_golden_test.dart \
+              --name "^visual following${state}_" --reporter expanded
+          done
       - name: Upload follow update goldens
         uses: actions/upload-artifact@v4
         with:
