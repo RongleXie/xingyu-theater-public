@@ -22,8 +22,6 @@ const _cacheCard = <String, Object>{
 
 enum _FollowingScreen { empty, loading, cachedFailure, coldFailure, badge }
 
-const _followTab = ValueKey('follow-tab');
-
 class _FollowingSource extends HongguoSource {
   _FollowingSource(this.screen);
   final _FollowingScreen screen;
