@@ -150,6 +150,10 @@ void main() {
         final source = _FollowingSource(screen);
         final feed = HongguoFeed(source, storage, persist: false);
         await tester.runAsync(feed.start);
+        if (screen == _FollowingScreen.loading) {
+          unawaited(feed.refreshFollowingUpdates());
+          await tester.runAsync(() => source.detailStarted.future);
+        }
         final library = (await tester.runAsync(
           () => Library.temporary(source: storage),
         ))!;
