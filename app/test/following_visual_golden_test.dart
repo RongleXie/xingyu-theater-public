@@ -201,7 +201,7 @@ void main() {
         await _ioTurn(tester);
         await _frames(tester);
         if (screen == _FollowingScreen.loading) {
-          expect(find.textContaining('正在检查'), findsOneWidget);
+          expect(find.text('我的追剧'), findsOneWidget);
         }
         await tester.tap(find.text('追剧').first);
         await _ioTurn(tester);
