@@ -105,6 +105,7 @@ class Lounge extends StatefulWidget {
     required this.html,
     this.storageNotice,
     this.player,
+    this.feed,
     this.source = const BlenderSource(),
     this.hongguo = const HongguoSource(),
     this.enableHongguo = false,
@@ -115,6 +116,7 @@ class Lounge extends StatefulWidget {
   final String html;
   final String? storageNotice;
   final Playback? player;
+  final HongguoFeed? feed;
   final OnlineSource source;
   final HongguoSource hongguo;
   final bool enableHongguo;
@@ -141,7 +143,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         mediaProxy: MediaProxyServer(library.preferences.proxySettings),
       );
   final hongguoPanel = GlobalKey<HongguoPanelState>();
-  late final feed = HongguoFeed(widget.hongguo, library);
+  late final feed = widget.feed ?? HongguoFeed(widget.hongguo, library);
   HongguoCard? hongguoDetail;
   String rank = _hotRank;
   String? featuredId;
