@@ -211,7 +211,10 @@ void main() {
           case _FollowingScreen.empty:
             expect(find.text('还没有追剧，在详情中选择「加入追剧」'), findsOneWidget);
           case _FollowingScreen.loading:
-            expect(find.byKey(const ValueKey('refreshFollowingUpdates')), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey('refreshFollowingUpdates')),
+              findsOneWidget,
+            );
           case _FollowingScreen.cachedFailure:
             expect(find.text('1 部剧暂时无法刷新，已保留上次结果'), findsOneWidget);
             expect(
