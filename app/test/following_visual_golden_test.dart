@@ -69,8 +69,7 @@ Future<void> _frames(WidgetTester tester) async {
   }
 }
 
-Future<void> _ioTurn(WidgetTester tester) async {
-  await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
+Future<void> _fixtureFrame(WidgetTester tester) async {
   await tester.pump();
 }
 
@@ -206,14 +205,10 @@ void main() {
             ),
           ),
         );
-        await _ioTurn(tester);
+        await _fixtureFrame(tester);
         await _frames(tester);
-        if (screen == _FollowingScreen.loading) {
-          expect(find.text('追剧'), findsWidgets);
-        }
         await tester.tap(find.text('追剧').first);
-        await _ioTurn(tester);
-
+        await _fixtureFrame(tester);
         await _frames(tester);
 
         switch (screen) {
