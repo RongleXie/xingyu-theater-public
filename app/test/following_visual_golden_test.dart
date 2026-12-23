@@ -81,8 +81,9 @@ Future<Library> _libraryFor(
   _FollowingScreen screen,
 ) async {
   final library = Library(File('${directory.path}/library.json'));
-  if (screen != _FollowingScreen.empty)
+  if (screen != _FollowingScreen.empty) {
     await library.setFollowing('hg-100', true);
+  }
   if (screen == _FollowingScreen.cachedFailure ||
       screen == _FollowingScreen.badge) {
     final cache = library.hongguoCacheFile!;
