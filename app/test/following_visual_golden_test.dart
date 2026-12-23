@@ -69,9 +69,7 @@ Future<void> _frames(WidgetTester tester) async {
 }
 
 Future<void> _ioTurn(WidgetTester tester) async {
-  await tester.runAsync(
-    () => Future<void>.delayed(const Duration(seconds: 1)),
-  );
+  await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
   await tester.pump();
 }
 
