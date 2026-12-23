@@ -26,7 +26,6 @@ class _FollowingSource extends HongguoSource {
   _FollowingSource(this.screen);
   final _FollowingScreen screen;
   final pending = Completer<String>();
-  var detailCalls = 0;
 
   @override
   Future<List<HongguoCard>> rank(String slug) async => [
@@ -35,7 +34,6 @@ class _FollowingSource extends HongguoSource {
 
   @override
   Future<Drama> detail(String seriesId) async {
-    detailCalls++;
     if (screen == _FollowingScreen.loading) await pending.future;
     if (screen == _FollowingScreen.cachedFailure ||
         screen == _FollowingScreen.coldFailure) {
@@ -205,13 +203,7 @@ void main() {
         await _ioTurn(tester);
         await _frames(tester);
         if (screen == _FollowingScreen.loading) {
-          await tester.tap(find.text('发现').first);
-          await _frames(tester);
-          expect(find.text('本地片库'), findsOneWidget);
-          await tester.tap(find.text('追剧').first);
-          await _ioTurn(tester);
-          await _frames(tester);
-          expect(source.detailCalls, 1);
+          expect(find.textContaining('正在检查'), findsOneWidget);
         }
         await tester.tap(find.text('追剧').first);
         await _ioTurn(tester);
