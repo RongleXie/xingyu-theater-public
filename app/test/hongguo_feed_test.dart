@@ -67,10 +67,7 @@ class _FollowingSource extends HongguoSource {
               title: '第$number集',
               remoteId: seriesId,
               sourceId: wrongEpisodeSource ? 'blender' : 'hongguo',
-              sourceUrl: Uri.https(
-                'hongguoduanju.com',
-                '/player/$seriesId',
-              ),
+              sourceUrl: Uri.https('hongguoduanju.com', '/player/$seriesId'),
             ),
         ],
       );
