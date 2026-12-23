@@ -70,7 +70,7 @@ Future<void> _frames(WidgetTester tester) async {
 
 Future<void> _ioTurn(WidgetTester tester) async {
   await tester.runAsync(
-    () => Future<void>.delayed(const Duration(milliseconds: 40)),
+    () => Future<void>.delayed(const Duration(milliseconds: 250)),
   );
   await tester.pump();
 }
@@ -143,6 +143,9 @@ void main() {
         final library = (await tester.runAsync(
           () => _libraryFor(directory, screen),
         ))!;
+        if (screen != _FollowingScreen.empty) {
+          expect(library.following, contains('hg-100'));
+        }
         final source = _FollowingSource(screen);
         var decoderAttempts = 0;
         PlaybackBackend unavailable(Object _) {
