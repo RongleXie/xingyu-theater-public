@@ -217,11 +217,13 @@ void main() {
         await tester.tap(find.text('追剧').first);
         if (screen == _FollowingScreen.badge) stderr.writeln('BADGE tapped');
         await _ioTurn(tester);
-        if (screen == _FollowingScreen.badge)
+        if (screen == _FollowingScreen.badge) {
           stderr.writeln('BADGE io following');
+        }
         await _frames(tester);
-        if (screen == _FollowingScreen.badge)
+        if (screen == _FollowingScreen.badge) {
           stderr.writeln('BADGE frames following');
+        }
 
         switch (screen) {
           case _FollowingScreen.empty:
