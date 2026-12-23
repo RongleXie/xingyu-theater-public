@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/hongguo.dart';
@@ -186,12 +187,12 @@ void main() {
             ),
           ),
         );
-        print('follow visual mounted $name');
+        debugPrint('follow visual mounted $name');
         await _frames(tester);
-        print('follow visual initial frames $name');
+        debugPrint('follow visual initial frames $name');
         await tester.tap(find.text('追剧').first);
         await _frames(tester);
-        print('follow visual following frames $name');
+        debugPrint('follow visual following frames $name');
 
         switch (screen) {
           case _FollowingScreen.empty:
@@ -245,12 +246,12 @@ void main() {
           tester.getSize(find.byKey(const ValueKey('visual-follow-capture'))),
           size,
         );
-        print('follow visual before golden $name');
+        debugPrint('follow visual before golden $name');
         await expectLater(
           find.byKey(const ValueKey('visual-follow-capture')),
           matchesGoldenFile('goldens/$name.png'),
         );
-        print('follow visual after golden $name');
+        debugPrint('follow visual after golden $name');
       });
     }
   }
