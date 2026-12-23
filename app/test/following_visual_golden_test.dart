@@ -167,6 +167,7 @@ void main() {
           }
         });
 
+        debugPrintSynchronously('follow visual before mount $name');
         await tester.pumpWidget(
           RepaintBoundary(
             key: const ValueKey('visual-follow-capture'),
@@ -186,12 +187,12 @@ void main() {
             ),
           ),
         );
-        debugPrint('follow visual mounted $name');
+        debugPrintSynchronously('follow visual mounted $name');
         await _frames(tester);
-        debugPrint('follow visual initial frames $name');
+        debugPrintSynchronously('follow visual initial frames $name');
         await tester.tap(find.text('追剧').first);
         await _frames(tester);
-        debugPrint('follow visual following frames $name');
+        debugPrintSynchronously('follow visual following frames $name');
 
         switch (screen) {
           case _FollowingScreen.empty:
@@ -245,12 +246,12 @@ void main() {
           tester.getSize(find.byKey(const ValueKey('visual-follow-capture'))),
           size,
         );
-        debugPrint('follow visual before golden $name');
+        debugPrintSynchronously('follow visual before golden $name');
         await expectLater(
           find.byKey(const ValueKey('visual-follow-capture')),
           matchesGoldenFile('goldens/$name.png'),
         );
-        debugPrint('follow visual after golden $name');
+        debugPrintSynchronously('follow visual after golden $name');
       });
     }
   }
