@@ -165,34 +165,15 @@ void main() {
           hongguo: source,
         );
         addTearDown(() async {
-          if (screen == _FollowingScreen.badge) {
-            stderr.writeln('BADGE teardown start');
-          }
           try {
             await tester.pumpWidget(const SizedBox.shrink());
-            if (screen == _FollowingScreen.badge) {
-              stderr.writeln('BADGE teardown unmounted');
-            }
             if (!source.pending.isCompleted) source.pending.complete('done');
             await tester.pump();
             await tester.runAsync(() async {
               await player.close();
-              if (screen == _FollowingScreen.badge) {
-                stderr.writeln('BADGE teardown player');
-              }
-              await feed.flush();
-              if (screen == _FollowingScreen.badge) {
-                stderr.writeln('BADGE teardown feed');
-              }
               await library.flush();
-              if (screen == _FollowingScreen.badge) {
-                stderr.writeln('BADGE teardown library');
-              }
               storage.dispose();
               await directory.delete(recursive: true);
-              if (screen == _FollowingScreen.badge) {
-                stderr.writeln('BADGE teardown directory');
-              }
             });
           } finally {
             imageCache.clear();
@@ -225,23 +206,15 @@ void main() {
             ),
           ),
         );
-        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE mounted');
         await _ioTurn(tester);
-        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE io home');
         await _frames(tester);
         if (screen == _FollowingScreen.loading) {
           expect(find.text('追剧'), findsWidgets);
         }
         await tester.tap(find.text('追剧').first);
-        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE tapped');
         await _ioTurn(tester);
-        if (screen == _FollowingScreen.badge) {
-          stderr.writeln('BADGE io following');
-        }
+
         await _frames(tester);
-        if (screen == _FollowingScreen.badge) {
-          stderr.writeln('BADGE frames following');
-        }
 
         switch (screen) {
           case _FollowingScreen.empty:
@@ -286,7 +259,6 @@ void main() {
               screen == _FollowingScreen.badge ||
               screen == _FollowingScreen.cachedFailure,
         );
-        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE decoded');
         expect(decoderAttempts, 0);
         expect(posters.unexpected, isEmpty);
         expect(tester.takeException(), isNull);
@@ -298,7 +270,6 @@ void main() {
           find.byKey(const ValueKey('visual-follow-capture')),
           matchesGoldenFile('goldens/$name.png'),
         );
-        if (screen == _FollowingScreen.badge) stderr.writeln('BADGE golden');
       });
     }
   }
