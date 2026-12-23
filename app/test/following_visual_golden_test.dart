@@ -151,8 +151,10 @@ void main() {
         final feed = HongguoFeed(source, storage, persist: false);
         await tester.runAsync(feed.start);
         if (screen == _FollowingScreen.loading) {
-          unawaited(feed.refreshFollowingUpdates());
-          await tester.runAsync(() => source.detailStarted.future);
+          await tester.runAsync(() async {
+            unawaited(feed.refreshFollowingUpdates());
+            await Future<void>.delayed(Duration.zero);
+          });
         }
         final library = (await tester.runAsync(
           () => Library.temporary(source: storage),
@@ -215,7 +217,6 @@ void main() {
         await _frames(tester);
         await tester.tap(find.text('追剧').first);
         if (screen != _FollowingScreen.empty) {
-          await tester.runAsync(() => source.detailStarted.future);
           if (screen != _FollowingScreen.loading) {
             await tester.runAsync(() => source.detailFinished.future);
           }
