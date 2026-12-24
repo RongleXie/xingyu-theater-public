@@ -9,6 +9,28 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+    val signingStore = System.getenv("XINGYU_KEYSTORE_PATH")
+    val signingStorePassword = System.getenv("XINGYU_KEYSTORE_PASSWORD")
+    val signingAlias = System.getenv("XINGYU_KEY_ALIAS")
+    val signingKeyPassword = System.getenv("XINGYU_KEY_PASSWORD")
+    val hasReleaseSigning = listOf(
+        signingStore,
+        signingStorePassword,
+        signingAlias,
+        signingKeyPassword,
+    ).all { !it.isNullOrBlank() }
+
+    signingConfigs {
+        create("xingyuRelease") {
+            if (hasReleaseSigning) {
+                storeFile = file(signingStore!!)
+                storePassword = signingStorePassword
+                keyAlias = signingAlias
+                keyPassword = signingKeyPassword
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -33,7 +55,18 @@ android {
         release {
             // Internal demo only. Never publish this build to a store.
             // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            val requireReleaseSigning =
+                System.getenv("XINGYU_RELEASE_SIGNING_REQUIRED") == "true"
+            if (requireReleaseSigning && !hasReleaseSigning) {
+                throw GradleException(
+                    "Release signing is required but XINGYU_KEYSTORE_* variables are incomplete",
+                )
+            }
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("xingyuRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

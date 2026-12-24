@@ -88,4 +88,11 @@ void main() {
     final enabled = parseRemoteSwitch('{"enabled":true,"revision":2}')!;
     expect(mergeRemoteSwitch([disabled, enabled])!.enabled, isTrue);
   });
+
+  test('remote switch client rejects HTTP before opening a request', () async {
+    await expectLater(
+      const RemoteSwitchClient().fetch(Uri.parse('http://example.test/switch')),
+      throwsA(isA<FormatException>()),
+    );
+  });
 }

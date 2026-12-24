@@ -558,6 +558,16 @@ class Library extends ChangeNotifier {
   File? get crashEvidenceFile =>
       _file == null ? null : File('$_absolutePath.crash.json');
 
+  File? updatePackageFile(String version) {
+    if (_file == null || !RegExp(r'^[0-9A-Za-z._-]+$').hasMatch(version)) {
+      return null;
+    }
+    final root = Directory(
+      '${_file.parent.path}${Platform.pathSeparator}updates',
+    );
+    return File('${root.path}${Platform.pathSeparator}xingyu-$version.package');
+  }
+
   /// Cache updates across windows share a queue and lock separate from the
   /// profile. A temporary library never has a disk cache.
   Future<void> updateHongguoCache(Future<void> Function(File) update) {
