@@ -194,6 +194,7 @@ void main() {
   test('retry is an alias for play and keeps generation validation', () async {
     await start();
     await pair();
+    state['episode'] = 'one';
     state['generation'] = 1;
     await post('command', body: {'action': 'retry', 'generation': 1});
     expect(actions, ['retry']);
