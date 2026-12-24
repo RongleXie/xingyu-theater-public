@@ -119,14 +119,12 @@ class HongguoPanelState extends State<HongguoPanel> {
       );
     } on FileSystemException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(libraryFailureMessage(error))),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(libraryFailureMessage(error))));
     } on NewerLibraryVersion catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.message)),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
     }
   }
 
@@ -184,12 +182,7 @@ class HongguoPanelState extends State<HongguoPanel> {
       _slug = slug;
     });
     if (slug != null) {
-      unawaited(
-        _persistPreferences(
-          hongguoRank: slug,
-          hongguoAllRanks: false,
-        ),
-      );
+      unawaited(_persistPreferences(hongguoRank: slug, hongguoAllRanks: false));
     } else {
       unawaited(_persistPreferences(hongguoAllRanks: true));
     }
