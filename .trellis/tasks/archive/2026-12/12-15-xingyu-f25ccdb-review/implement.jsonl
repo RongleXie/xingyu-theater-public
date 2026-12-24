@@ -1,6 +1,0 @@
-{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"播放、界面与交付要求"}
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"片库和手机操作要求"}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"排查跨层状态变更"}
-{"file":".trellis/tasks/12-15-xingyu-f25ccdb-review/hongguo-default-proposal.md","reason":"本次批准的默认内容源方案，覆盖原启动离线要求"}
-{"file":".trellis/tasks/12-15-xingyu-f25ccdb-review/review.md","reason":"复审核对 R9 和 R10"}
-{"file":".trellis/tasks/archive/2026-12/12-15-xingyu-review-fixes/evidence.md","reason":"上一轮实测和交付记录"}

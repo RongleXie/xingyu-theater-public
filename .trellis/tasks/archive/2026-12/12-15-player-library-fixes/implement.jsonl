@@ -1,4 +1,0 @@
-{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"播放器生命周期、退出与调速"}
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"进度归属、锁、旧库和临时模式"}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"检查异步状态与跨层契约"}
-{"file":".trellis/tasks/12-15-xingyu-version-review/review.md","reason":"本轮缺陷触发条件与定位"}

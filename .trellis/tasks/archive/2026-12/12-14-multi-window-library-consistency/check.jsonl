@@ -1,4 +1,0 @@
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Verify persistence locking, migration and multi-instance behavior"}
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Verify Playback integration and regression coverage"}
-{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Audit UI to storage contract and round-trip state"}
-{"file": ".trellis/tasks/archive/2026-12/12-14-multi-window-library-consistency/research/current-state.md", "reason": "Compare implementation against confirmed failures"}

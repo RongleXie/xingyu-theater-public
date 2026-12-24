@@ -1,3 +1,0 @@
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Review source validation, file-lock behavior, profile boundaries and recovery semantics."}
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Review TV focus, screen states, visual coverage and supported-platform behavior."}
-{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Review the full data flow from official details through persistence into user-visible state."}

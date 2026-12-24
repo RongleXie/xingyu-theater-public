@@ -1,2 +1,0 @@
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "检查源兼容、数据边界和 CI 证据"}
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "检查视觉和设备验收边界"}

@@ -1,2 +1,0 @@
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Check runtime services, playback, live evidence and visual/CI effects."}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Check storage isolation, diagnostics and service failure behavior."}

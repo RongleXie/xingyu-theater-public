@@ -1,4 +1,0 @@
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "检查后端和源数据边界"}
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "检查前端、设备和视觉边界"}
-{"file": ".trellis/tasks/12-17-xingyu-next-roadmap/research/hongguo-public-probe.json", "reason": "核对真实响应 fixture 与应用身份校验、媒体范围验证的覆盖"}
-{"file": ".trellis/spec/guides/index.md", "reason": "核对跨层契约与必要验证"}

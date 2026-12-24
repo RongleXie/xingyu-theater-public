@@ -1,3 +1,0 @@
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "复核后端和数据边界"}
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "复核前端和交互边界"}
-{"file": ".trellis/tasks/archive/2026-12/12-16-xingyu-next-iteration-plan/i2-i3-evidence.md", "reason": "核对前三批公开 CI 证据和剩余阻断"}

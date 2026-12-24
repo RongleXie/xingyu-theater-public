@@ -1,3 +1,0 @@
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Follow updates must preserve source identity, profile storage isolation, locking, atomic writes and offline behavior."}
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "The TV and desktop follow page must retain focus behavior, loading/error states, layout coverage and CI validation."}
-{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "The feature connects Hongguo parsing, profile persistence, discovery UI and tests."}

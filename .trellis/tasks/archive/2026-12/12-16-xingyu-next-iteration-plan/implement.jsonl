@@ -1,3 +1,0 @@
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"片库并发、进度会话、红果源错误分类和缓存契约"}
-{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"播放器生命周期、焦点恢复、首页视觉基准和 CI 验收"}
-{"file":".trellis/tasks/archive/2026-12/12-15-xingyu-f25ccdb-review/evidence.md","reason":"上一轮默认红果实施、CI、交付和未完成风险"}
