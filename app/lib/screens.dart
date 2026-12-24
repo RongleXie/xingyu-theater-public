@@ -419,7 +419,7 @@ extension _Screens on _LoungeState {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 link(
-                                  '重试播放',
+                                  '重试',
                                   player.play,
                                   key: const ValueKey('retryPlayback'),
                                   icon: Icons.refresh,

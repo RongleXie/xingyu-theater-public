@@ -73,6 +73,7 @@ void main() {
   late HongguoFeed feed;
   late GlobalKey<HongguoPanelState> key;
   late List<String> previews;
+  late List<String> previewPlans;
   Future<void> boot(WidgetTester t, Size size) async {
     t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
@@ -85,6 +86,7 @@ void main() {
     addTearDown(feed.dispose);
     key = GlobalKey<HongguoPanelState>();
     previews = [];
+    previewPlans = [];
     await t.pumpWidget(
       Theater(
         home: Scaffold(
@@ -96,7 +98,7 @@ void main() {
             onBack: () {},
             onPreview: (d, e) => previews.add(e.id),
             onPreviewWithPlan: (d, e, plan) {
-              previews.add([e.id, plan?.episodeId ?? ''].join(':'));
+              previewPlans.add([e.id, plan?.episodeId ?? ''].join(':'));
             },
           ),
         ),
@@ -160,7 +162,8 @@ void main() {
     source.details.single.complete(show());
     await t.pumpAndSettle();
     await tap(t, preview);
-    expect(previews, ['hg-123-1:hg-123-1']);
+    expect(previews, ['hg-123-1']);
+    expect(previewPlans, ['hg-123-1:hg-123-1']);
     expect(official, findsOneWidget);
     expect(find.byKey(const ValueKey('hg-123-2')), findsOneWidget);
   });
