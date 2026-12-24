@@ -8,11 +8,18 @@ import 'package:url_launcher/url_launcher.dart';
 import 'catalog.dart';
 import 'hongguo.dart';
 import 'hongguo_feed.dart';
+import 'media.dart';
 import 'proxy_image.dart';
 import 'proxy_settings.dart';
 
 const _gold = Color(0xffffd4ac);
 const _heading = TextStyle(fontSize: 28, fontWeight: FontWeight.bold);
+
+typedef HongguoPreviewCallback = void Function(
+  Drama drama,
+  Episode episode,
+  MediaPlan? plan,
+);
 
 class HongguoPanel extends StatefulWidget {
   const HongguoPanel({
@@ -22,6 +29,7 @@ class HongguoPanel extends StatefulWidget {
     required this.library,
     required this.onBack,
     required this.onPreview,
+    this.onPreviewWithPlan,
   });
   final HongguoSource source;
   final HongguoFeed feed;
@@ -29,6 +37,7 @@ class HongguoPanel extends StatefulWidget {
   ProxySettings get proxySettings => library.preferences.proxySettings;
   final VoidCallback onBack;
   final void Function(Drama, Episode) onPreview;
+  final HongguoPreviewCallback? onPreviewWithPlan;
 
   @override
   HongguoPanelState createState() => HongguoPanelState();
@@ -118,9 +127,11 @@ class HongguoPanelState extends State<HongguoPanel> {
       _slug = slug;
     });
     unawaited(
-      slug == null
-          ? widget.feed.loadAll(refresh: refresh)
-          : widget.feed.load(slug, refresh: refresh),
+      refresh
+          ? widget.feed.refreshVisible(slug)
+          : slug == null
+          ? widget.feed.loadAll()
+          : widget.feed.load(slug),
     );
   }
 
@@ -206,6 +217,7 @@ class HongguoPanelState extends State<HongguoPanel> {
                 ),
                 const Spacer(),
                 TextButton.icon(
+                  key: const ValueKey('hgRefresh'),
                   onPressed: () => _load(_slug, refresh: true),
                   icon: const Icon(Icons.refresh),
                   label: const Text('刷新'),
@@ -294,6 +306,7 @@ class HongguoPanelState extends State<HongguoPanel> {
           feed: widget.feed,
           library: widget.library,
           onPreview: widget.onPreview,
+          onPreviewWithPlan: widget.onPreviewWithPlan,
           onBack: goBack,
           backLabel: '返回榜单',
         ),
@@ -444,6 +457,7 @@ class HongguoDetails extends StatefulWidget {
     required this.feed,
     required this.onBack,
     required this.onPreview,
+    this.onPreviewWithPlan,
     this.backLabel = '返回',
   });
 
@@ -453,6 +467,7 @@ class HongguoDetails extends StatefulWidget {
   final HongguoFeed feed;
   final VoidCallback onBack;
   final void Function(Drama, Episode) onPreview;
+  final HongguoPreviewCallback? onPreviewWithPlan;
   final String backLabel;
 
   @override
@@ -463,6 +478,7 @@ class HongguoDetailsState extends State<HongguoDetails> {
   ProxySettings get proxySettings => widget.library.preferences.proxySettings;
   int _generation = 0;
   Drama? _drama;
+  MediaPlan? _previewPlan;
   bool _loading = true;
   Object? _lookupError;
   Object? get lookupError => _lookupError;
@@ -503,6 +519,7 @@ class HongguoDetailsState extends State<HongguoDetails> {
     _loading = true;
     _lookupError = null;
     _drama = null;
+    _previewPlan = null;
     try {
       final show = await widget.source.detail(id);
       if (!current()) return;
@@ -515,11 +532,15 @@ class HongguoDetailsState extends State<HongguoDetails> {
           widget.feed.markFollowingSeen(show).catchError((Object _) {}),
         );
       }
-      setState(() => _drama = show);
       final first = show.episodes.first;
       if (first.id != 'hg-$id-1') throw const HongguoNoPreview();
-      // Only a checked first episode is playable. Never retain its media URL.
-      await widget.source.resolve(first);
+      setState(() => _drama = show);
+      // Only a checked first episode is playable. Pass the verified plan to
+      // Playback so the normal preview path does not resolve it twice.
+      final plan = await widget.source.resolvePlan(first);
+      if (!current()) return;
+      _previewPlan = plan;
+      setState(() {});
     } catch (error) {
       if (!current()) return;
       if (error is HongguoNoEpisodes) remember(error.title, error.posterUrl);
@@ -611,7 +632,7 @@ class HongguoDetailsState extends State<HongguoDetails> {
 
   Widget _show(String title, String summary, Uri? poster, {Drama? show}) {
     final first = show?.episodes.first;
-    final preview = !_loading && _lookupError == null;
+    final preview = !_loading && _lookupError == null && _previewPlan != null;
     final retry =
         !_loading &&
         _lookupError != null &&
@@ -651,7 +672,14 @@ class HongguoDetailsState extends State<HongguoDetails> {
                         FilledButton.icon(
                           key: const ValueKey('hgPreview'),
                           autofocus: true,
-                          onPressed: () => widget.onPreview(show, first),
+                          onPressed: () {
+                            final plan = _previewPlan;
+                            if (widget.onPreviewWithPlan case final callback?) {
+                              callback(show, first, plan);
+                            } else {
+                              widget.onPreview(show, first);
+                            }
+                          },
                           icon: const Icon(Icons.play_arrow),
                           label: const Text('首集试看'),
                         ),

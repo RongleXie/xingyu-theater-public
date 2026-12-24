@@ -277,6 +277,19 @@ class HongguoFeed extends ChangeNotifier {
     ]);
   }
 
+  /// Refresh the board currently visible to the user. Combined search only
+  /// refreshes boards that have already been requested, plus failed boards.
+  /// This keeps a manual refresh bounded and preserves untouched cache data.
+  Future<void> refreshVisible(String? slug) {
+    if (slug != null) return load(slug, refresh: true);
+    final targets = <String>{..._loaded, ..._failed};
+    if (targets.isEmpty) return loadAll(refresh: true);
+    return Future.wait([
+      for (final board in hongguoRanks.keys)
+        if (targets.contains(board)) load(board, refresh: true),
+    ]);
+  }
+
   Future<void> retryFailed() async {
     await Future.wait([for (final slug in failed) load(slug, refresh: true)]);
   }

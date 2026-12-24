@@ -95,6 +95,9 @@ void main() {
             feed: feed,
             onBack: () {},
             onPreview: (d, e) => previews.add(e.id),
+            onPreviewWithPlan: (d, e, plan) {
+              previews.add([e.id, plan?.episodeId ?? ''].join(':'));
+            },
           ),
         ),
       ),
@@ -117,6 +120,22 @@ void main() {
   final submit = find.byKey(const ValueKey('hgDirectSubmit'));
   final official = find.byKey(const ValueKey('hgOfficial'));
   final search = find.byKey(const ValueKey('hgSearch'));
+  final refresh = find.byKey(const ValueKey('hgRefresh'));
+
+  testWidgets('refresh keeps the previous rank visible while retrying', (
+    t,
+  ) async {
+    await boot(t, const Size(640, 360));
+    source.ranks.single.complete(cards);
+    await t.pumpAndSettle();
+    await tap(t, refresh);
+    expect(source.requests, ['hot-real-drama', 'hot-real-drama']);
+    expect(find.text('星河'), findsOneWidget);
+    source.ranks[1].completeError(TimeoutException('offline'));
+    await t.pumpAndSettle();
+    expect(find.text('星河'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
+  });
 
   testWidgets('direct lookup works when all ranks time out', (t) async {
     await boot(t, const Size(640, 360));
@@ -141,7 +160,7 @@ void main() {
     source.details.single.complete(show());
     await t.pumpAndSettle();
     await tap(t, preview);
-    expect(previews, ['hg-123-1']);
+    expect(previews, ['hg-123-1:hg-123-1']);
     expect(official, findsOneWidget);
     expect(find.byKey(const ValueKey('hg-123-2')), findsOneWidget);
   });

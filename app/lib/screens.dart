@@ -398,8 +398,48 @@ extension _Screens on _LoungeState {
               player.surface,
               if (player.loading)
                 const Center(child: CircularProgressIndicator()),
-              if (player.error != null) Center(child: Text(player.error!)),
-              if (show)
+              if (player.error case final error?)
+                Center(
+                  child: Semantics(
+                    label: '播放失败：$error',
+                    liveRegion: true,
+                    container: true,
+                    explicitChildNodes: true,
+                    child: Material(
+                      color: const Color(0xdd2b1712),
+                      borderRadius: BorderRadius.circular(14),
+                      child: Padding(
+                        padding: const EdgeInsets.all(18),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ExcludeSemantics(child: Text(error)),
+                            const SizedBox(height: 12),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                link(
+                                  '重试播放',
+                                  player.play,
+                                  key: const ValueKey('retryPlayback'),
+                                  icon: Icons.refresh,
+                                  focus: true,
+                                ),
+                                link(
+                                  '返回详情',
+                                  back,
+                                  key: const ValueKey('returnPlaybackDetail'),
+                                  icon: Icons.arrow_back,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (show && player.error == null)
                 Align(
                   alignment: Alignment.topLeft,
                   child: Container(
@@ -422,7 +462,7 @@ extension _Screens on _LoungeState {
                     ),
                   ),
                 ),
-              if (show)
+              if (show && player.error == null)
                 Align(
                   alignment: Alignment.bottomCenter,
                   child: Container(

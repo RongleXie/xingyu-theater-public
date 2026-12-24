@@ -155,6 +155,7 @@ class _MemoryLibrary extends Library {
 
 class _RouteResolver implements MediaResolver {
   bool failBackup = false;
+  int calls = 0;
 
   @override
   Future<MediaPlan> resolve(
@@ -162,6 +163,7 @@ class _RouteResolver implements MediaResolver {
     String? lineId,
     int? quality,
   }) async {
+    calls++;
     if (lineId == 'backup' && failBackup) {
       throw const MediaResolutionFailure('备用线路不可用');
     }
@@ -235,6 +237,45 @@ void main() {
   });
 
   group('network playback', () {
+    test('reuses a verified media plan only for its episode', () async {
+      playback.dispose();
+      final resolver = _RouteResolver();
+      final first = Episode.online(
+        id: 'plan-1',
+        title: '计划一',
+        remoteId: 'plan-1',
+        sourceId: 'fixture',
+      );
+      final second = Episode.online(
+        id: 'plan-2',
+        title: '计划二',
+        remoteId: 'plan-2',
+        sourceId: 'fixture',
+      );
+      final backends = [_Player(), _Player(), _Player()];
+      final opened = <Uri>[];
+      playback = Playback(
+        library,
+        catalog,
+        resolver: resolver,
+        networkFactory: (url) {
+          opened.add(url);
+          return backends.removeAt(0);
+        },
+      );
+      final verified = MediaPlan(
+        episodeId: first.id,
+        url: Uri.parse('https://example.test/verified.mp4'),
+      );
+      await playback.select(first, plan: verified);
+      expect(resolver.calls, 0);
+      expect(opened.single, verified.url);
+
+      await playback.select(second, plan: verified);
+      expect(resolver.calls, 1);
+      expect(opened.last, Uri.parse('https://example.test/main.mp4'));
+    });
+
     test('failed line switch keeps current decoder and successful switch replaces it', () async {
       playback.dispose();
       final first = _Player();

@@ -313,6 +313,45 @@ void main() {
     expect(feed.failed, isEmpty);
     expect(source.calls, [_hot, _hot, _hot]);
   });
+
+  test(
+    'refreshVisible keeps the cached board and refreshes requested boards',
+    () async {
+      final library = await Library.temporary();
+      addTearDown(library.dispose);
+      var attempt = 0;
+      final source = _Source((slug) async {
+        attempt++;
+        if (attempt == 2) throw const SocketException('offline');
+        return [HongguoCard(id: '$slug-$attempt', title: '$slug $attempt')];
+      });
+      final feed = _feed(library, source);
+      await feed.start();
+      expect(feed.cardsFor(_hot).single.title, '$_hot 1');
+
+      await feed.refreshVisible(_hot);
+      expect(feed.cardsFor(_hot).single.title, '$_hot 1');
+      expect(feed.failed, {_hot});
+
+      await feed.retryFailed();
+      expect(feed.cardsFor(_hot).single.title, '$_hot 3');
+      expect(feed.failed, isEmpty);
+      expect(source.calls, [_hot, _hot, _hot]);
+    },
+  );
+
+  test('combined refresh does not request untouched boards', () async {
+    final library = await Library.temporary();
+    addTearDown(library.dispose);
+    final source = _Source(
+      (slug) async => [HongguoCard(id: slug, title: slug)],
+    );
+    final feed = _feed(library, source);
+    await feed.load(_hot);
+    await feed.refreshVisible(null);
+    expect(source.calls, [_hot, _hot]);
+  });
+
   test('exposes cached board update time while refreshing', () async {
     final library = await Library.temporary();
     addTearDown(library.dispose);

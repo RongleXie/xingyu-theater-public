@@ -662,8 +662,15 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     return session;
   }
 
-  Future<void> select(Episode e, {bool startOver = false}) async {
+  Future<void> select(
+    Episode e, {
+    bool startOver = false,
+    MediaPlan? plan,
+  }) async {
     if (_disposed) return;
+    if (plan != null) {
+      _pendingPlan = plan.episodeId == e.id ? plan : null;
+    }
     if (_episode?.id != e.id) {
       _selectedLineId = 'default';
       _selectedQuality = null;
