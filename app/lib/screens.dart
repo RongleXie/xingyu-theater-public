@@ -439,7 +439,7 @@ extension _Screens on _LoungeState {
                     ),
                   ),
                 ),
-              if (show && player.error == null)
+              if (show)
                 Align(
                   alignment: Alignment.topLeft,
                   child: Container(
