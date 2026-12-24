@@ -119,7 +119,12 @@ void main() {
       ),
     );
     await t.pump();
-    expect(source.requests, ['hot-real-drama']);
+    expect(
+      source.requests,
+      savedAllRanks
+          ? ['hot-real-drama', 'hot-drama', 'hot-comic-drama']
+          : [savedRank ?? 'hot-real-drama'],
+    );
   }
 
   Future<void> tap(WidgetTester t, Finder target) async {
@@ -216,47 +221,56 @@ void main() {
     t,
   ) async {
     final semantics = t.ensureSemantics();
-    addTearDown(semantics.dispose);
-    await boot(t, const Size(640, 360));
-    source.ranks.single.complete(cards);
-    await t.pumpAndSettle();
-    await tap(t, first);
-    expect(find.byKey(const ValueKey('hgDetailLoading')), findsOneWidget);
-    source.details.single.complete(show());
-    await t.pumpAndSettle();
-    expect(find.byKey(const ValueKey('hgDetailStatus')), findsOneWidget);
-    expect(find.bySemanticsLabel('红果首集试看可用'), findsOneWidget);
+    try {
+      await boot(t, const Size(640, 360));
+      source.ranks.single.complete(cards);
+      await t.pumpAndSettle();
+      await tap(t, first);
+      expect(find.byKey(const ValueKey('hgDetailLoading')), findsOneWidget);
+      source.details.single.complete(show());
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('hgDetailStatus')), findsOneWidget);
+      expect(find.bySemanticsLabel('红果首集试看可用'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets('official-only detail exposes its state and official entry', (
     t,
   ) async {
     final semantics = t.ensureSemantics();
-    addTearDown(semantics.dispose);
-    await boot(t, const Size(640, 360));
-    source.ranks.single.complete(cards);
-    await t.pumpAndSettle();
-    await tap(t, first);
-    source.details.single.complete(show(start: 2));
-    await t.pumpAndSettle();
-    expect(find.bySemanticsLabel('红果详情仅支持前往官网观看'), findsOneWidget);
-    expect(official, findsOneWidget);
-    expect(preview, findsNothing);
+    try {
+      await boot(t, const Size(640, 360));
+      source.ranks.single.complete(cards);
+      await t.pumpAndSettle();
+      await tap(t, first);
+      source.details.single.complete(show(start: 2));
+      await t.pumpAndSettle();
+      expect(find.bySemanticsLabel('红果详情仅支持前往官网观看'), findsOneWidget);
+      expect(official, findsOneWidget);
+      expect(preview, findsNothing);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets('detail lookup failure exposes semantic status and retry key', (
     t,
   ) async {
     final semantics = t.ensureSemantics();
-    addTearDown(semantics.dispose);
-    await boot(t, const Size(640, 360));
-    source.ranks.single.complete(cards);
-    await t.pumpAndSettle();
-    await tap(t, first);
-    source.details.single.completeError(const FormatException());
-    await t.pumpAndSettle();
-    expect(find.bySemanticsLabel('红果详情加载失败'), findsOneWidget);
-    expect(find.byKey(const ValueKey('hgDetailRetryLookup')), findsOneWidget);
+    try {
+      await boot(t, const Size(640, 360));
+      source.ranks.single.complete(cards);
+      await t.pumpAndSettle();
+      await tap(t, first);
+      source.details.single.completeError(const FormatException());
+      await t.pumpAndSettle();
+      expect(find.bySemanticsLabel('红果详情加载失败'), findsOneWidget);
+      expect(find.byKey(const ValueKey('hgDetailRetryLookup')), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets(

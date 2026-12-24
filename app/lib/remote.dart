@@ -250,6 +250,7 @@ class RemoteServer {
         !const {
           'select',
           'play',
+          'retry',
           'pause',
           'next',
           'cancelSpeed',

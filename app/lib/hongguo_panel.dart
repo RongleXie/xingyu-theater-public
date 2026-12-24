@@ -645,6 +645,8 @@ class HongguoDetailsState extends State<HongguoDetails> {
       Semantics(
         label: '正在加载红果剧目详情',
         liveRegion: true,
+        container: true,
+        explicitChildNodes: true,
         child: const LinearProgressIndicator(key: ValueKey('hgDetailLoading')),
       ),
     if (_drama case final show?)
@@ -656,6 +658,7 @@ class HongguoDetailsState extends State<HongguoDetails> {
         label: '红果详情加载失败',
         liveRegion: true,
         container: true,
+        explicitChildNodes: true,
         child: Column(
           key: const ValueKey('hgDetailFailure'),
           children: [_error('剧集加载失败', _retry), _officialButton()],
@@ -780,6 +783,7 @@ class HongguoDetailsState extends State<HongguoDetails> {
                     label: stateLabel,
                     liveRegion: true,
                     container: true,
+                    explicitChildNodes: true,
                     child: ExcludeSemantics(
                       child: Text(
                         _loading
