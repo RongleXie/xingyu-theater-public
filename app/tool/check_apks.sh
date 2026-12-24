@@ -7,6 +7,7 @@ cd build/app/outputs/flutter-apk
 exec > >(tee verification.txt) 2>&1
 signer=''
 expected_signer="${XINGYU_EXPECTED_CERT_SHA256:-}"
+expected_signer="${expected_signer,,}"
 if [[ "${XINGYU_RELEASE_SIGNING_REQUIRED:-false}" == 'true' && -z "$expected_signer" ]]; then
   echo 'XINGYU_EXPECTED_CERT_SHA256 is required for a release-signed build' >&2
   exit 1
