@@ -272,9 +272,12 @@ jobs:
           name: windows-x64
           path: ${{ runner.temp }}/windows
       - name: Verify release identity and complete artifact hashes
+        env:
+          REQUIRE_RELEASE: ${{ inputs.release_signing && '--require-release' || '' }}
         run: >-
           python app/tool/verify_release_pair.py
           --android "${{ runner.temp }}/android"
           --windows "${{ runner.temp }}/windows"
           --commit "${{ github.sha }}"
-          --run "${{ github.run_id }}" +          ${{ inputs.release_signing && '--require-release' || '' }}
+          --run "${{ github.run_id }}"
+          $REQUIRE_RELEASE
