@@ -85,6 +85,9 @@ jobs:
           else
             echo 'present=false' >> "$GITHUB_OUTPUT"
           fi
+      - name: Verify visual golden matrix
+        if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
+        run: python3 tool/verify_visual_goldens.py
       - name: Run offline tests
         id: offline
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
@@ -118,6 +121,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: visual-evidence
+          retention-days: 14
           path: |
             app/build/visual/metadata.json
             app/test/**/failures/**
@@ -158,6 +162,7 @@ jobs:
         if: runner.os == 'Linux'
         with:
           name: android-internal
+          retention-days: 30
           path: |
             app/build/app/outputs/flutter-apk/*-release.apk
             app/build/app/outputs/flutter-apk/verification.txt
@@ -176,6 +181,7 @@ jobs:
         if: runner.os == 'Windows'
         with:
           name: windows-x64
+          retention-days: 30
           path: app/build/windows/x64/runner/Release/
           if-no-files-found: error
       - name: Exercise Windows player

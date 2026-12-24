@@ -29,6 +29,7 @@ import 'remote.dart';
 import 'remote_switch.dart';
 import 'source_adapter.dart';
 import 'update_manifest.dart';
+import 'update_store.dart';
 part 'bootstrap.dart';
 part 'lounge_remote.dart';
 part 'online_panel.dart';
@@ -1074,6 +1075,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   Future<void> updateDialog() async {
     final address = TextEditingController();
     var status = '输入 HTTPS 更新清单地址';
+    UpdateManifest? available;
+    File? packageFile;
     try {
       await showDialog<void>(
         context: context,
@@ -1119,11 +1122,23 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                       '1.0.0',
                     );
                     if (!context.mounted) return;
-                    refreshDialog(
-                      () => status = comparison != null && comparison > 0
-                          ? '发现版本 ${manifest.version}'
-                          : '当前已是最新版本',
-                    );
+                    refreshDialog(() {
+                      if (comparison != null && comparison > 0) {
+                        available = manifest.sha256.isEmpty ? null : manifest;
+                        packageFile = library.updatePackageFile(
+                          manifest.version,
+                        );
+                        status = manifest.sha256.isEmpty
+                            ? '发现版本 ${manifest.version}，清单缺少摘要'
+                            : packageFile == null
+                            ? '发现版本 ${manifest.version}，无法创建下载路径'
+                            : '发现版本 ${manifest.version}，可下载更新包';
+                      } else {
+                        available = null;
+                        packageFile = null;
+                        status = '当前已是最新版本';
+                      }
+                    });
                   } catch (error) {
                     final message = error is FormatException
                         ? '更新清单格式无效'
@@ -1135,6 +1150,33 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                 },
                 child: const Text('检查'),
               ),
+              if (available != null && packageFile != null)
+                FilledButton(
+                  onPressed: () async {
+                    final manifest = available!;
+                    final target = packageFile!;
+                    refreshDialog(() => status = '正在下载更新包…');
+                    try {
+                      await UpdatePackageStore(
+                        proxySettings: library.preferences.proxySettings,
+                      ).install(manifest, target);
+                      if (context.mounted) {
+                        refreshDialog(
+                          () => status = '更新包已下载到 ${target.path}，请按平台安装',
+                        );
+                      }
+                    } catch (error) {
+                      if (context.mounted) {
+                        refreshDialog(
+                          () => status = error is UpdateIntegrityError
+                              ? '更新包摘要校验失败，旧文件未改变'
+                              : '更新包下载失败，请稍后重试',
+                        );
+                      }
+                    }
+                  },
+                  child: const Text('下载更新包'),
+                ),
             ],
           ),
         ),
@@ -1178,18 +1220,10 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                     return;
                   }
                   refreshDialog(() => status = '正在读取…');
-                  final client = HttpClient();
-                  applyProxy(client, library.preferences.proxySettings);
                   try {
-                    final response = await (await client.getUrl(uri)).close();
-                    final body = await response.transform(utf8.decoder).join();
-                    if (response.statusCode != HttpStatus.ok) {
-                      throw HttpException('HTTP ${response.statusCode}');
-                    }
-                    final verdict = parseRemoteSwitch(body);
-                    if (verdict == null) {
-                      throw const FormatException('远程开关格式无效');
-                    }
+                    final verdict = await RemoteSwitchClient(
+                      proxySettings: library.preferences.proxySettings,
+                    ).fetch(uri);
                     if (!context.mounted) return;
                     refreshDialog(
                       () => status = verdict.enabled
@@ -1201,8 +1235,6 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                         ? '远程开关格式无效'
                         : '请求失败，请检查网络或代理设置';
                     refreshDialog(() => status = message);
-                  } finally {
-                    client.close(force: true);
                   }
                 },
                 child: const Text('读取'),

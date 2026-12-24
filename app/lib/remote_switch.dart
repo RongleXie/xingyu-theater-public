@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'proxy_settings.dart';
 
 class RemoteSwitchVerdict {
   const RemoteSwitchVerdict({
@@ -30,4 +33,34 @@ RemoteSwitchVerdict? mergeRemoteSwitch(Iterable<RemoteSwitchVerdict> verdicts) {
     if (item.enabled) return item;
   }
   return items.first;
+}
+
+class RemoteSwitchClient {
+  const RemoteSwitchClient({this.proxySettings = const ProxySettings()});
+
+  final ProxySettings proxySettings;
+
+  Future<RemoteSwitchVerdict> fetch(Uri uri) async {
+    if (uri.scheme != 'https') {
+      throw const FormatException('远程地址必须使用 HTTPS');
+    }
+    final client = HttpClient();
+    applyProxy(client, proxySettings);
+    try {
+      final request = await client.getUrl(uri);
+      request.followRedirects = false;
+      final response = await request.close().timeout(
+        const Duration(seconds: 12),
+      );
+      if (response.statusCode != HttpStatus.ok) {
+        throw HttpException('HTTP ${response.statusCode}');
+      }
+      final body = await response.transform(utf8.decoder).join();
+      final verdict = parseRemoteSwitch(body);
+      if (verdict == null) throw const FormatException('远程开关格式无效');
+      return verdict;
+    } finally {
+      client.close(force: true);
+    }
+  }
 }

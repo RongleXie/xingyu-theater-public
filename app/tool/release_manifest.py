@@ -52,6 +52,7 @@ def generate(platform):
         'platform': platform,
         'commit': os.environ.get('GITHUB_SHA'),
         'run': os.environ.get('GITHUB_RUN_ID'),
+        'signingMode': os.environ.get('XINGYU_SIGNING_MODE', 'debug-internal'),
         'pubspecLockSha256': text_digest(ROOT / 'pubspec.lock'),
         'sourceTreeSha256': source_tree_sha256(ROOT),
         'sha256': {p.relative_to(folder).as_posix(): digest(p) for p in files},

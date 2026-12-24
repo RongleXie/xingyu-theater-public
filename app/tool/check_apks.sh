@@ -6,6 +6,15 @@ tools=$(dirname "$bt")
 cd build/app/outputs/flutter-apk
 exec > >(tee verification.txt) 2>&1
 signer=''
+expected_signer="${XINGYU_EXPECTED_CERT_SHA256:-}"
+if [[ "${XINGYU_RELEASE_SIGNING_REQUIRED:-false}" == 'true' && -z "$expected_signer" ]]; then
+  echo 'XINGYU_EXPECTED_CERT_SHA256 is required for a release-signed build' >&2
+  exit 1
+fi
+if [[ -n "$expected_signer" && ! "$expected_signer" =~ ^[a-fA-F0-9]{64}$ ]]; then
+  echo 'XINGYU_EXPECTED_CERT_SHA256 must be a SHA-256 digest' >&2
+  exit 1
+fi
 for abi in armeabi-v7a arm64-v8a; do
   apk="app-$abi-release.apk"
   info=$("$tools/aapt" dump badging "$apk")
@@ -25,6 +34,10 @@ for abi in armeabi-v7a arm64-v8a; do
   grep -q '^Number of signers: 1$' <<< "$verified"
   current=$(awk '/certificate SHA-256 digest:/ {print $NF}' <<< "$verified" | sort -u)
   [[ "$current" =~ ^[a-fA-F0-9]{64}$ ]]
+  if [[ -n "$expected_signer" && "$current" != "$expected_signer" ]]; then
+    echo "APK signer does not match XINGYU_EXPECTED_CERT_SHA256 for $abi" >&2
+    exit 1
+  fi
   if [[ -n "$signer" && "$signer" != "$current" ]]; then
     echo 'Split APK signing certificates differ' >&2
     exit 1
