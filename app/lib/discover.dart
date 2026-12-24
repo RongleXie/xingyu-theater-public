@@ -740,6 +740,8 @@ extension _Discover on _LoungeState {
         library: library,
         onBack: () => navigate(0),
         onPreview: (d, e) => unawaited(watch(d, e, isPreview: true)),
+        onPreviewWithPlan: (d, e, plan) =>
+            unawaited(watch(d, e, isPreview: true, plan: plan)),
       );
     }
     if (tab == _onlineTab) {

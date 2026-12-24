@@ -570,6 +570,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     Episode e, {
     bool isPreview = false,
     bool startOver = false,
+    MediaPlan? plan,
   }) async {
     if (_exitRequest != null) return;
     if (!watching) detailFocus = FocusManager.instance.primaryFocus;
@@ -582,7 +583,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       showRemote = false;
     });
     revealControls();
-    await player.select(e, startOver: startOver);
+    await player.select(e, startOver: startOver, plan: plan);
     final nextIndex = d.episodes.indexOf(e) + 1;
     if (!isPreview && nextIndex > 0 && nextIndex < d.episodes.length) {
       unawaited(player.preload(d.episodes[nextIndex]));
@@ -1435,6 +1436,15 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                                     onBack: back,
                                     onPreview: (d, e) =>
                                         unawaited(watch(d, e, isPreview: true)),
+                                    onPreviewWithPlan: (d, e, plan) =>
+                                        unawaited(
+                                          watch(
+                                            d,
+                                            e,
+                                            isPreview: true,
+                                            plan: plan,
+                                          ),
+                                        ),
                                   ),
                           ),
                         ),
