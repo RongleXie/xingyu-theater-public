@@ -39,6 +39,7 @@ class ReleasePairTests(unittest.TestCase):
                 manifest = {
                     'platform': platform, 'commit': 'abc123', 'run': '42',
                     'sourceTreeSha256': 'a' * 64, 'pubspecLockSha256': 'b' * 64,
+                    'signingMode': 'debug-internal',
                     'sha256': {name: hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in names},
                 }
                 (folder / 'release-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
@@ -52,6 +53,13 @@ class ReleasePairTests(unittest.TestCase):
             (android / 'release-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'sourceTreeSha256'):
                 verify(android, windows, 'abc123', 42)
+
+            manifest = json.loads((android / 'release-manifest.json').read_text(encoding='utf-8'))
+            manifest['sourceTreeSha256'] = 'a' * 64
+            manifest['signingMode'] = 'release'
+            (android / 'release-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'signingMode'):
+                verify(android, windows, 'abc123', 42, require_release=True)
 
 
 if __name__ == '__main__':

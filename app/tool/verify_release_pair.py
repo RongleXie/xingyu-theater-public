@@ -75,12 +75,16 @@ def read_manifest(root, platform, commit, run):
     return manifest, count
 
 
-def verify(android_root, windows_root, commit, run):
+def verify(android_root, windows_root, commit, run, require_release=False):
     android, android_count = read_manifest(android_root, 'android', commit, run)
     windows, windows_count = read_manifest(windows_root, 'windows', commit, run)
     for key in ('sourceTreeSha256', 'pubspecLockSha256'):
         if android[key] != windows[key]:
             raise ValueError(f'Android and Windows {key} differ')
+    if android.get('signingMode') != windows.get('signingMode'):
+        raise ValueError('Android and Windows signingMode differ')
+    if require_release and android.get('signingMode') != 'release':
+        raise ValueError('release signing was required but manifest is not release')
     apks = sorted(android_root.glob('*.apk'))
     report = {
         'commit': commit,
@@ -101,8 +105,15 @@ def main():
     parser.add_argument('--windows', required=True, type=Path)
     parser.add_argument('--commit', required=True)
     parser.add_argument('--run', required=True)
+    parser.add_argument('--require-release', action='store_true')
     args = parser.parse_args()
-    print(json.dumps(verify(args.android, args.windows, args.commit, args.run), indent=2))
+    print(json.dumps(verify(
+        args.android,
+        args.windows,
+        args.commit,
+        args.run,
+        require_release=args.require_release,
+    ), indent=2))
 
 
 if __name__ == '__main__':

@@ -45,7 +45,7 @@ flutter test --no-pub --reporter expanded
 
 ### Android ARM32 和 ARM64
 
-JDK 17、Android SDK 36、NDK 28.2.13676358、Gradle wrapper 9.5.0。应用 ID 为 studio.xingyu.xingyu，版本 1.0.0+1，最低 API 24。没有签名环境变量时构建使用调试证书，仅限内部测试。正式分发时由外部密钥库注入 XINGYU_KEYSTORE_PATH、XINGYU_KEYSTORE_PASSWORD、XINGYU_KEY_ALIAS 和 XINGYU_KEY_PASSWORD，并设置 XINGYU_RELEASE_SIGNING_REQUIRED=true。密钥及密码留在仓库之外。
+JDK 17、Android SDK 36、NDK 28.2.13676358、Gradle wrapper 9.5.0。应用 ID 为 studio.xingyu.xingyu，版本 1.0.0+1，最低 API 24。没有签名环境变量时构建使用调试证书，仅限内部测试。正式分发时可在手动 CI 中勾选 release_signing，由 GitHub Secrets 注入 XINGYU_KEYSTORE_BASE64、XINGYU_KEYSTORE_PASSWORD、XINGYU_KEY_ALIAS、XINGYU_KEY_PASSWORD 和 XINGYU_EXPECTED_CERT_SHA256。密钥及密码留在仓库之外。
 
 ~~~sh
 flutter build apk --release --target-platform android-arm,android-arm64 --split-per-abi

@@ -10,6 +10,10 @@ on:
         description: Generate candidate visual baselines for review on Linux
         type: boolean
         default: false
+      release_signing:
+        description: Build Android with release signing secrets
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['app/**', '.github/workflows/build.yml']
@@ -60,6 +64,27 @@ jobs:
           $info = flutter --version --machine | ConvertFrom-Json
           if ($info.frameworkRevision -ne '493b58a7f990b9f69491a0116208c713946ece77') { throw 'Flutter revision mismatch' }
           flutter pub get --enforce-lockfile
+      - name: Configure release signing
+        if: inputs.release_signing
+        shell: pwsh
+        env:
+          XINGYU_KEYSTORE_BASE64: ${{ secrets.XINGYU_KEYSTORE_BASE64 }}
+          XINGYU_KEYSTORE_PASSWORD: ${{ secrets.XINGYU_KEYSTORE_PASSWORD }}
+          XINGYU_KEY_ALIAS: ${{ secrets.XINGYU_KEY_ALIAS }}
+          XINGYU_KEY_PASSWORD: ${{ secrets.XINGYU_KEY_PASSWORD }}
+          XINGYU_EXPECTED_CERT_SHA256: ${{ secrets.XINGYU_EXPECTED_CERT_SHA256 }}
+        run: |
+          $required = @('XINGYU_KEYSTORE_BASE64','XINGYU_KEYSTORE_PASSWORD','XINGYU_KEY_ALIAS','XINGYU_KEY_PASSWORD','XINGYU_EXPECTED_CERT_SHA256')
+          foreach ($name in $required) {
+            if ([string]::IsNullOrWhiteSpace((Get-Item "Env:$name").Value)) { throw "$name is required when release_signing=true" }
+          }
+          if ($env:XINGYU_EXPECTED_CERT_SHA256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'XINGYU_EXPECTED_CERT_SHA256 must be a SHA-256 digest' }
+          $keystore = Join-Path $env:RUNNER_TEMP 'xingyu-release.keystore'
+          [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:XINGYU_KEYSTORE_BASE64))
+          "XINGYU_KEYSTORE_PATH=$keystore" >> $env:GITHUB_ENV
+          'XINGYU_RELEASE_SIGNING_REQUIRED=true' >> $env:GITHUB_ENV
+          'XINGYU_SIGNING_MODE=release' >> $env:GITHUB_ENV
+          "XINGYU_EXPECTED_CERT_SHA256=$env:XINGYU_EXPECTED_CERT_SHA256" >> $env:GITHUB_ENV
       - name: Check Dart formatting
         id: formatting
         if: runner.os == 'Linux'
@@ -252,4 +277,4 @@ jobs:
           --android "${{ runner.temp }}/android"
           --windows "${{ runner.temp }}/windows"
           --commit "${{ github.sha }}"
-          --run "${{ github.run_id }}"
+          --run "${{ github.run_id }}" +          ${{ inputs.release_signing && '--require-release' || '' }}
