@@ -171,6 +171,39 @@ void main() {
     expect(snapshot['saveError'], '观看进度保存失败');
     expect(snapshot['temporaryNotice'], '该集进度仅在本窗口有效');
   });
+  test('state exposes playback preparation and retry capabilities', () async {
+    await start();
+    await pair();
+    state.addAll({
+      'preloading': true,
+      'preloadingEpisode': 'two',
+      'selectedLine': 'preview-360p',
+      'lineError': '线路不可用',
+      'canRetry': true,
+      'canCancelSpeed': true,
+    });
+    final snapshot = await post('state');
+    expect(snapshot['preloading'], isTrue);
+    expect(snapshot['preloadingEpisode'], 'two');
+    expect(snapshot['selectedLine'], 'preview-360p');
+    expect(snapshot['lineError'], '线路不可用');
+    expect(snapshot['canRetry'], isTrue);
+    expect(snapshot['canCancelSpeed'], isTrue);
+  });
+
+  test('retry is an alias for play and keeps generation validation', () async {
+    await start();
+    await pair();
+    state['generation'] = 1;
+    await post('command', body: {'action': 'retry', 'generation': 1});
+    expect(actions, ['retry']);
+    await post(
+      'command',
+      body: {'action': 'retry', 'generation': 0},
+      status: 409,
+    );
+    expect(actions, ['retry']);
+  });
   test('seek command is bound to the current generation', () async {
     await start();
     await pair();

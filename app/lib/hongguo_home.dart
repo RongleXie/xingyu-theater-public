@@ -50,6 +50,11 @@ extension _HongguoHome on _LoungeState {
   void selectRank(String slug) {
     resetCardLimit();
     refresh(() => rank = slug);
+    unawaited(
+      persist(
+        library.savePreferences(hongguoRank: slug, hongguoAllRanks: false),
+      ),
+    );
     unawaited(feed.load(slug));
   }
 

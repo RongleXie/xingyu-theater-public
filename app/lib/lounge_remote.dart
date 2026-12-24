@@ -15,6 +15,13 @@ extension _LoungeRemote on _LoungeState {
     'error': player.error,
     'position': player.position,
     'duration': player.duration,
+    'preloading': player.preloading,
+    'preloadingEpisode': player.preloadingEpisodeId,
+    'selectedLine': player.selectedLineId,
+    'lineError': player.lineError,
+    'canRetry': player.error != null,
+    'canRetrySave': player.canRetrySave,
+    'canCancelSpeed': player.canCancelSpeed,
     'boards': {
       for (final entry in catalog.boards.entries)
         entry.key: entry.value.map((d) => d.id).toList(),
@@ -73,6 +80,9 @@ extension _LoungeRemote on _LoungeState {
       case 'next':
         await player.next();
       case 'play':
+        await player.play();
+      case 'retry':
+        if (player.error == null) return;
         await player.play();
       case 'pause':
         await player.pause();

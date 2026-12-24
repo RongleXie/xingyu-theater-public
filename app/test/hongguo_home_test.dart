@@ -220,13 +220,18 @@ void main() {
     final failed = remote.snapshot();
     expect(failed['phase'], 'failed');
     expect(failed['episode'], 'hg-100-1');
+    expect(failed['canRetry'], isTrue);
+    expect(failed['preloading'], isFalse);
+    expect(failed['selectedLine'], 'default');
+    expect(failed['lineError'], isNull);
     final preview = (failed['items'] as List).first as Map;
     expect(preview['id'], 'hg-100');
     expect(preview['episodes'], [
       {'id': 'hg-100-1', 'title': '首集试看'},
     ]);
     final generation = failed['generation'] as int;
-    await remote.command('select', 'hg-100-1', generation);
+    await remote.command('retry', null, generation);
+    await remote.command('retry', null, generation - 1);
     await t.pumpAndSettle();
     final playing = remote.snapshot();
     expect(attempts, 2);

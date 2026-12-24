@@ -74,13 +74,26 @@ void main() {
   late GlobalKey<HongguoPanelState> key;
   late List<String> previews;
   late List<String> previewPlans;
-  Future<void> boot(WidgetTester t, Size size) async {
+  Future<void> boot(
+    WidgetTester t,
+    Size size, {
+    String? savedRank,
+    String? savedQuery,
+    bool savedAllRanks = false,
+  }) async {
     t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
     source = _Source();
     library = await Library.temporary();
+    if (savedRank != null || savedQuery != null || savedAllRanks) {
+      await library.savePreferences(
+        hongguoRank: savedRank,
+        hongguoQuery: savedQuery,
+        hongguoAllRanks: savedAllRanks,
+      );
+    }
     feed = HongguoFeed(source, library);
     addTearDown(library.dispose);
     addTearDown(feed.dispose);
@@ -125,6 +138,36 @@ void main() {
   final search = find.byKey(const ValueKey('hgSearch'));
   final refresh = find.byKey(const ValueKey('hgRefresh'));
 
+  testWidgets('restores saved Hongguo rank and query', (t) async {
+    await boot(
+      t,
+      const Size(640, 360),
+      savedRank: 'new-drama',
+      savedQuery: '星',
+    );
+    expect(source.requests, ['new-drama']);
+    expect(t.widget<TextField>(search).controller!.text, '星');
+  });
+
+  testWidgets('restores combined ranking search mode', (t) async {
+    await boot(t, const Size(640, 360), savedAllRanks: true);
+    expect(source.requests, ['hot-real-drama', 'hot-drama', 'hot-comic-drama']);
+  });
+
+  testWidgets('persists Hongguo query and combined mode', (t) async {
+    await boot(t, const Size(640, 360));
+    source.ranks.single.complete(cards);
+    await t.pumpAndSettle();
+    await t.enterText(search, '长夜');
+    await t.pump(const Duration(milliseconds: 301));
+    await library.flush();
+    expect(library.preferences.hongguoQuery, '长夜');
+
+    await tap(t, find.byKey(const ValueKey('hgAllRanks')));
+    await library.flush();
+    expect(library.preferences.hongguoAllRanks, isTrue);
+  });
+
   testWidgets('refresh keeps the previous rank visible while retrying', (
     t,
   ) async {
@@ -167,6 +210,53 @@ void main() {
     expect(previewPlans, ['hg-123-1:hg-123-1']);
     expect(official, findsOneWidget);
     expect(find.byKey(const ValueKey('hg-123-2')), findsOneWidget);
+  });
+
+  testWidgets('detail exposes stable loading and ready status semantics', (
+    t,
+  ) async {
+    final semantics = t.ensureSemantics();
+    addTearDown(semantics.dispose);
+    await boot(t, const Size(640, 360));
+    source.ranks.single.complete(cards);
+    await t.pumpAndSettle();
+    await tap(t, first);
+    expect(find.byKey(const ValueKey('hgDetailLoading')), findsOneWidget);
+    source.details.single.complete(show());
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('hgDetailStatus')), findsOneWidget);
+    expect(find.bySemanticsLabel('红果首集试看可用'), findsOneWidget);
+  });
+
+  testWidgets('official-only detail exposes its state and official entry', (
+    t,
+  ) async {
+    final semantics = t.ensureSemantics();
+    addTearDown(semantics.dispose);
+    await boot(t, const Size(640, 360));
+    source.ranks.single.complete(cards);
+    await t.pumpAndSettle();
+    await tap(t, first);
+    source.details.single.complete(show(start: 2));
+    await t.pumpAndSettle();
+    expect(find.bySemanticsLabel('红果详情仅支持前往官网观看'), findsOneWidget);
+    expect(official, findsOneWidget);
+    expect(preview, findsNothing);
+  });
+
+  testWidgets('detail lookup failure exposes semantic status and retry key', (
+    t,
+  ) async {
+    final semantics = t.ensureSemantics();
+    addTearDown(semantics.dispose);
+    await boot(t, const Size(640, 360));
+    source.ranks.single.complete(cards);
+    await t.pumpAndSettle();
+    await tap(t, first);
+    source.details.single.completeError(const FormatException());
+    await t.pumpAndSettle();
+    expect(find.bySemanticsLabel('红果详情加载失败'), findsOneWidget);
+    expect(find.byKey(const ValueKey('hgDetailRetryLookup')), findsOneWidget);
   });
 
   testWidgets(

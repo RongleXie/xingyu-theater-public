@@ -47,30 +47,87 @@ class HongguoPanelState extends State<HongguoPanel> {
   ProxySettings get proxySettings => widget.proxySettings;
   static const _batch = 24;
   final _search = TextEditingController();
+  Timer? _queryWrite;
+  bool _queryPending = false;
   final _directFocus = FocusNode();
   final _nodes = <String, FocusNode>{};
   int _limit = _batch;
-  String? _slug = hongguoRanks.keys.first;
+  String? _slug;
   HongguoCard? _detail;
   bool _fromDialog = false;
 
   @override
   void initState() {
     super.initState();
+    final savedRank = widget.library.preferences.hongguoRank;
+    _slug = widget.library.preferences.hongguoAllRanks
+        ? null
+        : hongguoRanks.containsKey(savedRank)
+        ? savedRank
+        : hongguoRanks.keys.first;
+    _search.text = widget.library.preferences.hongguoQuery;
+    _search.addListener(_searchChanged);
     // This feed may already have listeners higher up in the same build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(widget.feed.load(_slug!));
+      if (!mounted) return;
+      final slug = _slug;
+      unawaited(slug == null ? widget.feed.loadAll() : widget.feed.load(slug));
     });
   }
 
   @override
   void dispose() {
+    _queryWrite?.cancel();
+    if (_queryPending) {
+      unawaited(
+        widget.library
+            .savePreferences(hongguoQuery: _search.text.trim())
+            .catchError((Object _) {}),
+      );
+    }
+    _search.removeListener(_searchChanged);
     _search.dispose();
     _directFocus.dispose();
     for (final node in _nodes.values) {
       node.dispose();
     }
     super.dispose();
+  }
+
+  void _searchChanged() {
+    if (!mounted) return;
+    setState(() => _limit = _batch);
+    _queryWrite?.cancel();
+    _queryPending = true;
+    final query = _search.text.trim();
+    _queryWrite = Timer(const Duration(milliseconds: 300), () {
+      _queryPending = false;
+      unawaited(_persistPreferences(hongguoQuery: query));
+    });
+  }
+
+  Future<void> _persistPreferences({
+    String? hongguoRank,
+    String? hongguoQuery,
+    bool? hongguoAllRanks,
+  }) async {
+    try {
+      await widget.library.savePreferences(
+        hongguoRank: hongguoRank,
+        hongguoQuery: hongguoQuery,
+        hongguoAllRanks: hongguoAllRanks,
+      );
+    } on FileSystemException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(libraryFailureMessage(error))),
+      );
+    } on NewerLibraryVersion catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.message)),
+      );
+    }
   }
 
   List<HongguoCard> get _cards =>
@@ -126,6 +183,16 @@ class HongguoPanelState extends State<HongguoPanel> {
       if (_slug != slug) _limit = _batch;
       _slug = slug;
     });
+    if (slug != null) {
+      unawaited(
+        _persistPreferences(
+          hongguoRank: slug,
+          hongguoAllRanks: false,
+        ),
+      );
+    } else {
+      unawaited(_persistPreferences(hongguoAllRanks: true));
+    }
     unawaited(
       refresh
           ? widget.feed.refreshVisible(slug)
@@ -581,13 +648,26 @@ class HongguoDetailsState extends State<HongguoDetails> {
       ),
     ),
     const SizedBox(height: 16),
-    if (_loading) const LinearProgressIndicator(),
+    if (_loading)
+      Semantics(
+        label: '正在加载红果剧目详情',
+        liveRegion: true,
+        child: const LinearProgressIndicator(key: ValueKey('hgDetailLoading')),
+      ),
     if (_drama case final show?)
       _show(show.title, show.summary, show.posterUrl, show: show)
     else if (_lookupError case HongguoNoEpisodes info)
       _show(info.title, info.summary, info.posterUrl)
     else if (!_loading)
-      Column(children: [_error('剧集加载失败', _retry), _officialButton()]),
+      Semantics(
+        label: '红果详情加载失败',
+        liveRegion: true,
+        container: true,
+        child: Column(
+          key: const ValueKey('hgDetailFailure'),
+          children: [_error('剧集加载失败', _retry), _officialButton()],
+        ),
+      ),
   ]);
 
   Future<void> _official(Uri uri) async {
@@ -638,6 +718,13 @@ class HongguoDetailsState extends State<HongguoDetails> {
         _lookupError != null &&
         _lookupError is! HongguoNoEpisodes &&
         _lookupError is! HongguoNoPreview;
+    final stateLabel = _loading
+        ? '正在核实红果首集试看'
+        : preview
+        ? '红果首集试看可用'
+        : retry
+        ? '红果首集试看加载失败，可重试'
+        : '红果详情仅支持前往官网观看';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -686,6 +773,7 @@ class HongguoDetailsState extends State<HongguoDetails> {
                       _officialButton(autofocus: !_loading && !preview),
                       if (retry)
                         TextButton.icon(
+                          key: const ValueKey('hgDetailRetryPreview'),
                           onPressed: _retry,
                           icon: const Icon(Icons.refresh),
                           label: const Text('重试'),
@@ -695,15 +783,23 @@ class HongguoDetailsState extends State<HongguoDetails> {
                   const SizedBox(height: 10),
                   _personalActions(),
                   const SizedBox(height: 10),
-                  Text(
-                    _loading
-                        ? '正在核实首集试看…'
-                        : preview
-                        ? '其余分集请前往红果官网观看。'
-                        : retry
-                        ? '首集试看信息加载失败，请重试或前往红果官网。'
-                        : '暂无首集试看，请前往红果官网详情。',
-                    style: const TextStyle(color: Colors.white70),
+                  Semantics(
+                    label: stateLabel,
+                    liveRegion: true,
+                    container: true,
+                    child: ExcludeSemantics(
+                      child: Text(
+                        _loading
+                            ? '正在核实首集试看…'
+                            : preview
+                            ? '其余分集请前往红果官网观看。'
+                            : retry
+                            ? '首集试看信息加载失败，请重试或前往红果官网。'
+                            : '暂无首集试看，请前往红果官网详情。',
+                        style: const TextStyle(color: Colors.white70),
+                        key: const ValueKey('hgDetailStatus'),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -804,6 +900,7 @@ Widget _error(String message, VoidCallback retry) => Column(
   children: [
     Text(message),
     TextButton.icon(
+      key: const ValueKey('hgDetailRetryLookup'),
       autofocus: true,
       onPressed: retry,
       icon: const Icon(Icons.refresh),

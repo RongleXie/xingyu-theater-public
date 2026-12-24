@@ -287,16 +287,33 @@ class Preferences {
     this.localOnly = false,
     this.introSkipSeconds = 0,
     this.outroSkipSeconds = 0,
+    this.hongguoRank = '',
+    this.hongguoQuery = '',
+    this.hongguoAllRanks = false,
     this.proxySettings = const ProxySettings(),
   });
   final int columns;
   final double gap;
   final bool backdrop, autoNext, localOnly;
   final int introSkipSeconds, outroSkipSeconds;
+  final String hongguoRank, hongguoQuery;
+  final bool hongguoAllRanks;
   final ProxySettings proxySettings;
   factory Preferences.read(Object? raw) {
     if (raw is! _Json) return const Preferences();
     final columns = raw['columns'], gap = raw['gap'];
+    const ranks = {
+      'hot-real-drama',
+      'hot-drama',
+      'hot-comic-drama',
+      'hot-ai-drama',
+      'new-drama',
+      'hot-search-drama',
+      'must-watch-drama',
+      'followed-drama',
+    };
+    final rawRank = raw['hongguoRank'];
+    final rawQuery = raw['hongguoQuery'];
     return Preferences(
       columns: columns is int && columns >= 4 && columns <= 8 ? columns : 6,
       gap: gap is num && gap >= 8 && gap <= 42 ? gap.toDouble() : 31.4,
@@ -309,6 +326,11 @@ class Preferences {
       outroSkipSeconds: raw['outroSkipSeconds'] is int
           ? (raw['outroSkipSeconds'] as int).clamp(0, 600).toInt()
           : 0,
+      hongguoRank: rawRank is String && ranks.contains(rawRank) ? rawRank : '',
+      hongguoQuery: rawQuery is String && rawQuery.trim().length <= 100
+          ? rawQuery.trim()
+          : '',
+      hongguoAllRanks: raw['hongguoAllRanks'] == true,
       proxySettings: ProxySettings.fromJson(raw['proxy']),
     );
   }
@@ -320,6 +342,9 @@ class Preferences {
     if (localOnly) 'localOnly': true,
     if (introSkipSeconds > 0) 'introSkipSeconds': introSkipSeconds,
     if (outroSkipSeconds > 0) 'outroSkipSeconds': outroSkipSeconds,
+    if (hongguoRank.isNotEmpty) 'hongguoRank': hongguoRank,
+    if (hongguoQuery.isNotEmpty) 'hongguoQuery': hongguoQuery,
+    if (hongguoAllRanks) 'hongguoAllRanks': true,
     if (includeProxySettings && !proxySettings.isDefault)
       'proxy': proxySettings.toJson(),
   };
@@ -810,6 +835,9 @@ class Library extends ChangeNotifier {
     bool? localOnly,
     int? introSkipSeconds,
     int? outroSkipSeconds,
+    String? hongguoRank,
+    String? hongguoQuery,
+    bool? hongguoAllRanks,
     ProxySettings? proxySettings,
   }) => _save(
     preferences: (latest) => Preferences(
@@ -820,6 +848,9 @@ class Library extends ChangeNotifier {
       localOnly: localOnly ?? latest.localOnly,
       introSkipSeconds: introSkipSeconds ?? latest.introSkipSeconds,
       outroSkipSeconds: outroSkipSeconds ?? latest.outroSkipSeconds,
+      hongguoRank: hongguoRank ?? latest.hongguoRank,
+      hongguoQuery: hongguoQuery ?? latest.hongguoQuery,
+      hongguoAllRanks: hongguoAllRanks ?? latest.hongguoAllRanks,
       proxySettings: proxySettings ?? latest.proxySettings,
     ),
   );

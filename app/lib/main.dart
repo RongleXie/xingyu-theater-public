@@ -146,7 +146,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   final hongguoPanel = GlobalKey<HongguoPanelState>();
   late final feed = widget.feed ?? HongguoFeed(widget.hongguo, library);
   HongguoCard? hongguoDetail;
-  String rank = _hotRank;
+  late String rank;
   String? featuredId;
   int visibleCards = _cardBatch;
   String lastQuery = '';
@@ -205,6 +205,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       );
     }
     final preferences = library.preferences;
+    rank = preferences.hongguoRank.isEmpty ? _hotRank : preferences.hongguoRank;
     if (library.downloadsFile case final file?) {
       downloads = DownloadStore(
         file,

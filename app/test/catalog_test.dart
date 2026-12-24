@@ -67,6 +67,27 @@ void main() {
     }
   });
 
+  test('Hongguo browser preferences validate optional persisted values', () {
+    final valid = Preferences.read({
+      'hongguoRank': 'hot-search-drama',
+      'hongguoQuery': '潮汐',
+      'hongguoAllRanks': true,
+    });
+    expect(valid.hongguoRank, 'hot-search-drama');
+    expect(valid.hongguoQuery, '潮汐');
+    expect(valid.hongguoAllRanks, isTrue);
+
+    final invalid = Preferences.read({
+      'hongguoRank': 'invalid-rank',
+      'hongguoQuery': '词' * 101,
+      'hongguoAllRanks': true,
+    });
+    expect(invalid.hongguoRank, isEmpty);
+    expect(invalid.hongguoQuery, isEmpty);
+    expect(invalid.hongguoAllRanks, isTrue);
+    expect(Preferences.read(null).hongguoAllRanks, isFalse);
+  });
+
   group('local library', () {
     late Directory directory;
     late File file;
@@ -91,6 +112,9 @@ void main() {
             gap: 12,
             backdrop: false,
             autoNext: true,
+            hongguoRank: 'new-drama',
+            hongguoQuery: '潮汐',
+            hongguoAllRanks: true,
           ),
           for (int i = 0; i < 10; i++) library.remember('词$i'),
           library.remember(' 词4 '),
@@ -106,6 +130,9 @@ void main() {
         expect(copy.preferences.gap, 12);
         expect(copy.preferences.autoNext, isTrue);
         expect(copy.preferences.backdrop, isFalse);
+        expect(copy.preferences.hongguoRank, 'new-drama');
+        expect(copy.preferences.hongguoQuery, '潮汐');
+        expect(copy.preferences.hongguoAllRanks, isTrue);
         await copy.clearHistory();
         await library.load();
         expect(library.history, isEmpty);
