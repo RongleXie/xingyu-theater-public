@@ -98,6 +98,7 @@ void main() {
             onBack: () {},
             onPreview: (d, e) => previews.add(e.id),
             onPreviewWithPlan: (d, e, plan) {
+              previews.add(e.id);
               previewPlans.add([e.id, plan?.episodeId ?? ''].join(':'));
             },
           ),

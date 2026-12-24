@@ -532,9 +532,9 @@ class HongguoDetailsState extends State<HongguoDetails> {
           widget.feed.markFollowingSeen(show).catchError((Object _) {}),
         );
       }
+      setState(() => _drama = show);
       final first = show.episodes.first;
       if (first.id != 'hg-$id-1') throw const HongguoNoPreview();
-      setState(() => _drama = show);
       // Only a checked first episode is playable. Pass the verified plan to
       // Playback so the normal preview path does not resolve it twice.
       final plan = await widget.source.resolvePlan(first);
