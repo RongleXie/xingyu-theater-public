@@ -98,14 +98,6 @@ extension _Discover on _LoungeState {
       (id) => feed.followingUpdates[id]?.checkedAt != null,
     );
     final total = feed.newFollowingEpisodeCount;
-    final notifications = buildFollowNotifications([
-      for (final id in followed)
-        (
-          dramaId: id,
-          title: feed.find(id)?.title ?? id,
-          newEpisodes: feed.followingUpdates[id]?.newEpisodeCount ?? 0,
-        ),
-    ]);
     final status = loading > 0
         ? '正在检查 $loading 部红果追剧更新'
         : failed > 0
@@ -130,16 +122,6 @@ extension _Discover on _LoungeState {
             liveRegion: true,
             child: Text(status, style: const TextStyle(color: Colors.white70)),
           ),
-          if (notifications.isNotEmpty)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                notifications.length == 1
-                    ? '${notifications.single.title}：${notifications.single.message}'
-                    : '${notifications.length} 部追剧有新分集',
-                style: const TextStyle(color: Colors.white70),
-              ),
-            ),
           if (failed > 0)
             link(
               '重试失败项',

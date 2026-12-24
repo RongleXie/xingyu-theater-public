@@ -27,7 +27,6 @@ import 'proxy_image.dart';
 import 'proxy_settings.dart';
 import 'remote.dart';
 import 'remote_switch.dart';
-import 'notifications.dart';
 import 'source_adapter.dart';
 import 'update_manifest.dart';
 import 'update_store.dart';
