@@ -20,8 +20,8 @@ void main() {
         if (profile.existsSync()) profile.deleteSync(recursive: true);
         return;
       } on FileSystemException catch (error) {
-        if (attempt >= 10 || error.osError?.errorCode != 32) rethrow;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        if (attempt >= 60 || error.osError?.errorCode != 32) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 250));
       }
     }
   });
