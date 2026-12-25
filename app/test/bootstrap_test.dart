@@ -14,7 +14,17 @@ void main() {
     profile = Directory.systemTemp.createTempSync('xingyu-startup-');
     file = File.fromUri(profile.uri.resolve('studio.xingyu/星屿剧场/library.json'));
   });
-  tearDown(() => profile.deleteSync(recursive: true));
+  tearDown(() async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        if (profile.existsSync()) profile.deleteSync(recursive: true);
+        return;
+      } on FileSystemException catch (error) {
+        if (attempt >= 10 || error.osError?.errorCode != 32) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+  });
 
   Future<Library> launch(WidgetTester tester) async {
     // Do not reuse asset futures from another test's fake async zone.
