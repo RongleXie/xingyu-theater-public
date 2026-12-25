@@ -394,14 +394,8 @@ void main() {
       expect(hongguoUnavailable(TimeoutException('slow')), isTrue);
       expect(hongguoUnavailable(const SocketException('offline')), isTrue);
       expect(hongguoUnavailable(HandshakeException('tls')), isTrue);
-      expect(
-        hongguoUnavailable(HttpException('connection reset')),
-        isTrue,
-      );
-      expect(
-        hongguoUnavailable(HttpException('invalid response')),
-        isFalse,
-      );
+      expect(hongguoUnavailable(HttpException('connection reset')), isTrue);
+      expect(hongguoUnavailable(HttpException('invalid response')), isFalse);
 
       final first = (await HongguoSource(
         fetch: (_) async => _html(_series()),
