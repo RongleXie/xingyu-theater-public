@@ -10,6 +10,7 @@ ROOT = Path(__file__).parents[1]
 MANIFEST = ROOT / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
 GRADLE = ROOT / "android" / "app" / "build.gradle.kts"
 PUBSPEC = ROOT / "pubspec.yaml"
+NETWORK_SECURITY = ROOT / "android" / "app" / "src" / "main" / "res" / "xml" / "network_security_config.xml"
 
 
 def require(text: str, pattern: str, name: str, checks: list[dict]) -> None:
@@ -20,6 +21,7 @@ def inspect() -> dict:
     manifest = MANIFEST.read_text(encoding="utf-8")
     gradle = GRADLE.read_text(encoding="utf-8")
     pubspec = PUBSPEC.read_text(encoding="utf-8")
+    network_security = NETWORK_SECURITY.read_text(encoding="utf-8")
     checks: list[dict] = []
     require(manifest, r"android.permission.INTERNET", "internet permission", checks)
     require(manifest, r"FOREGROUND_SERVICE_MEDIA_PLAYBACK", "media playback permission", checks)
@@ -33,6 +35,12 @@ def inspect() -> dict:
     require(gradle, r"XINGYU_RELEASE_SIGNING_REQUIRED", "release signing gate", checks)
     require(pubspec, r"remote_web/index\.html", "remote web asset", checks)
     require(pubspec, r"assets/catalog\.json", "catalog asset", checks)
+    require(network_security, r"<base-config cleartextTrafficPermitted=\"false\"", "cleartext denied by default", checks)
+    require(network_security, r"<domain includeSubdomains=\"false\">localhost</domain>", "localhost media relay allowed", checks)
+    checks.append({
+        "name": "numeric loopback is not the Android relay allowlist",
+        "passed": "<domain includeSubdomains=\"false\">127.0.0.1</domain>" not in network_security,
+    })
     failures = [item["name"] for item in checks if not item["passed"]]
     return {
         "version": 1,

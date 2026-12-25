@@ -73,7 +73,7 @@ class MediaProxyServer {
     return MediaProxyRoute._(
       Uri(
         scheme: 'http',
-        host: '127.0.0.1',
+        host: 'localhost',
         port: server.port,
         path: '/$token',
       ),
