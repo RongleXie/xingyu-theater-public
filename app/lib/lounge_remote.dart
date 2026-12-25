@@ -5,6 +5,7 @@ extension _LoungeRemote on _LoungeState {
   Map<String, dynamic> snapshot() => {
     'generation': player.generation,
     'episode': player.episode?.id,
+    'offline': player.isOfflineFile,
     'playing': player.playing,
     'phase': player.phase,
     'speedPending': player.speedPending,
@@ -27,6 +28,19 @@ extension _LoungeRemote on _LoungeState {
         entry.key: entry.value.map((d) => d.id).toList(),
     },
     'items': [
+      if (offlineDrama case final d? when _canUseDownload(d.sourceId))
+        {
+          'id': d.id,
+          'title': d.title,
+          'summary': '离线播放',
+          'genre': d.genre,
+          'pinyin': d.pinyin,
+          'favorite': false,
+          'reserved': false,
+          'episodes': [
+            {'id': d.episodes.first.id, 'title': d.episodes.first.title},
+          ],
+        },
       if (preview case final d? when canAccessSource('hongguo'))
         {
           'id': d.id,
@@ -41,7 +55,8 @@ extension _LoungeRemote on _LoungeState {
           ],
         },
       for (final d in catalog.items)
-        if (!d.isOnline || canAccessSource(d.sourceId))
+        if (d.id != offlineDrama?.id &&
+            (!d.isOnline || canAccessSource(d.sourceId)))
           {
             'id': d.id,
             'title': d.title,
@@ -57,11 +72,18 @@ extension _LoungeRemote on _LoungeState {
     ],
   };
   Future<void> command(String action, String? id, int generation) async {
-    if (!mounted || _exitRequest != null || generation != player.generation) {
+    if (!mounted ||
+        _switchingProfile ||
+        _exitRequest != null ||
+        generation != player.generation) {
       return;
     }
     switch (action) {
       case 'select':
+        if (offlineDrama?.episodes.first.id == id && offlineDrama != null) {
+          if (_canUseDownload(offlineDrama!.sourceId)) await player.play();
+          return;
+        }
         final current = preview;
         if (current != null && current.episodes.first.id == id) {
           if (!canAccessSource('hongguo')) return;

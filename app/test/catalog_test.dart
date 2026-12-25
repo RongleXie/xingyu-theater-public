@@ -67,6 +67,32 @@ void main() {
     }
   });
 
+  test(
+    'a downloaded episode retains its progress key without a network source',
+    () {
+      Drama downloaded(String episodeId) => Drama.downloaded(
+        id: 'collection',
+        title: '动画合集',
+        episodeId: episodeId,
+        episodeTitle: '短片',
+        sourceId: 'blender',
+      );
+      final show = downloaded('film-1');
+      expect(show.isOnline, isFalse);
+      expect(show.sourceId, 'blender');
+      expect(show.posterUrl, isNull);
+      final episode = show.episodes.single;
+      expect(episode.id, 'film-1');
+      expect(episode.title, '短片');
+      expect(episode.sourceId, 'blender');
+      expect(episode.asset, isEmpty);
+      expect(episode.remoteId, isNull);
+      expect(episode.sourceUrl, isNull);
+      expect(episode.mediaCandidates, isEmpty);
+      expect(() => downloaded('../movie.mp4'), throwsFormatException);
+    },
+  );
+
   test('Hongguo browser preferences validate optional persisted values', () {
     final valid = Preferences.read({
       'hongguoRank': 'hot-search-drama',
@@ -198,11 +224,136 @@ void main() {
 
     test('invalid import leaves the existing library unchanged', () async {
       await library.setFavorite('tide', true);
+      final original = await file.readAsBytes();
       await expectLater(
         library.importJson('{"version":99}'),
-        throwsA(anything),
+        throwsA(isA<NewerLibraryVersion>()),
       );
+      await expectLater(
+        library.importJson('{"favorites":[],"progress":{"tide-1":-1}}'),
+        throwsFormatException,
+      );
+      expect(await file.readAsBytes(), original);
       expect(library.favorites, contains('tide'));
+    });
+
+    test('restoring an older backup retires every owner without reusing a revision', () async {
+      final other = Library(file);
+      addTearDown(other.dispose);
+      const id = 'tide-1';
+      await library.savePreferences(
+        columns: 4,
+        proxySettings: const ProxySettings(mode: ProxyMode.direct),
+      );
+      final first = await library.beginProgressSession(id);
+      await library.saveProgressForSession(id, 7, first.revision);
+      final legacyBackup = await file.readAsString();
+      final portable = jsonDecode(await library.exportJson()) as Map;
+      expect(portable, isNot(contains('progressSessionSequence')));
+      expect(portable, isNot(contains('progressSessionOwners')));
+      expect(portable['preferences'], isNot(contains('proxy')));
+
+      final newer = await other.beginProgressSession(id);
+      final secondEpisode = await other.beginProgressSession('train-1');
+      await other.saveProgressForSession(id, 23, newer.revision);
+      await other.savePreferences(
+        columns: 8,
+        proxySettings: const ProxySettings(
+          mode: ProxyMode.manual,
+          host: '127.0.0.1',
+          port: 8043,
+          username: 'local-user',
+          password: 'local-only',
+        ),
+      );
+
+      await library.importJson(legacyBackup);
+      final stored = jsonDecode(await file.readAsString());
+      expect(stored['progressSessionOwners'], isEmpty);
+      expect(stored['progressSessionSequence'], secondEpisode.revision);
+      expect(library.progress, {id: 7});
+      expect(library.preferences.columns, 4);
+      expect(library.preferences.proxySettings.password, 'local-only');
+      expect(
+        await library.saveProgressForSession(id, 45, first.revision),
+        isFalse,
+      );
+      expect(
+        await other.saveProgressForSession(id, 46, newer.revision),
+        isFalse,
+      );
+      expect(
+        await other.saveProgressForSession(
+          'train-1',
+          47,
+          secondEpisode.revision,
+        ),
+        isFalse,
+      );
+
+      final reopened = Library(file);
+      addTearDown(reopened.dispose);
+      await reopened.load();
+      expect(reopened.preferences.proxySettings.password, 'local-only');
+      final next = await reopened.beginProgressSession(id);
+      expect(next.revision, greaterThan(secondEpisode.revision));
+      expect(next.seconds, 7);
+      expect(
+        await other.saveProgressForSession(id, 50, newer.revision),
+        isFalse,
+      );
+      expect(
+        await reopened.saveProgressForSession(id, 8, next.revision),
+        isTrue,
+      );
+    });
+
+    test('portable imports ignore foreign ownership and proxy fields in all backup versions', () async {
+      for (final version in [0, 1, 2]) {
+        final owner = await library.beginProgressSession('tide-1');
+        await library.importJson(
+          jsonEncode({
+            if (version != 0) 'version': version,
+            'favorites': ['tide'],
+            if (version != 0) 'reserved': [],
+            'progress': {'tide-1': 13},
+            'preferences': {
+              'proxy': {
+                'mode': 'manual',
+                'host': 'foreign.invalid',
+                'port': 8043,
+              },
+            },
+            'progressSessionSequence': 0x7fffffffffffffff,
+            'progressSessionOwners': {'tide-1': owner.revision},
+          }),
+        );
+        expect(library.preferences.proxySettings.isDefault, isTrue);
+        expect(
+          await library.saveProgressForSession('tide-1', 14, owner.revision),
+          isFalse,
+        );
+        final next = await library.beginProgressSession('tide-1');
+        expect(next.revision, owner.revision + 1);
+        expect(next.seconds, 13);
+      }
+    });
+
+    test('a failed import keeps the active owner and original bytes', () async {
+      final owner = await library.beginProgressSession('tide-1');
+      final original = await file.readAsBytes();
+      final blocker = await Directory('${file.path}.tmp').create();
+      await expectLater(
+        library.importJson('{"favorites":["train"],"progress":{}}'),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await file.readAsBytes(), original);
+      expect(library.favorites, isEmpty);
+      await blocker.delete();
+      expect(
+        await library.saveProgressForSession('tide-1', 9, owner.revision),
+        isTrue,
+      );
     });
     test(
       'serializes overlapping updates and restores a fresh instance',
@@ -580,6 +731,10 @@ void main() {
         );
         await expectLater(
           library.toggleFavorite('radio'),
+          throwsA(isA<NewerLibraryVersion>()),
+        );
+        await expectLater(
+          library.importJson('{"favorites":[],"progress":{}}'),
           throwsA(isA<NewerLibraryVersion>()),
         );
         expect(await file.readAsString(), raw);

@@ -16,6 +16,7 @@ class _Bootstrap extends StatefulWidget {
 class _BootstrapState extends State<_Bootstrap> {
   String stage = '读取剧目';
   String? storageNotice;
+  ProfileStore? _profiles;
 
   Future<Directory> supportDirectory() async {
     if (Platform.isWindows) {
@@ -30,6 +31,7 @@ class _BootstrapState extends State<_Bootstrap> {
   }
 
   Future<(Catalog, Library, String)> load() async {
+    storageNotice = null;
     stage = '读取剧目';
     final catalog = Catalog.parse(
       await rootBundle.loadString('assets/catalog.json'),
@@ -46,27 +48,27 @@ class _BootstrapState extends State<_Bootstrap> {
           (widget.libraryFile == null
               ? File.fromUri(support!.uri.resolve('profiles.json'))
               : null);
-      ProfileStore? profiles;
-      File? profileLibrary;
-      File? legacy;
-      if (profileFile != null) {
-        profiles = ProfileStore(profileFile);
+      // The loaded identity belongs to this window. Another window can
+      // change the default while we are still loading the library.
+      final profiles = profileFile == null
+          ? null
+          : (_profiles ??= ProfileStore(profileFile));
+      // An explicit library may be read-only or from a newer version. Avoid
+      // creating any profile sidecars until it has been opened successfully.
+      final explicit = widget.libraryFile;
+      if (profiles != null &&
+          !profiles.isLoaded &&
+          (explicit == null || await profiles.file.exists())) {
         await profiles.load();
-        final current = profiles.current!;
-        profileLibrary = profiles.libraryFileFor(current.id);
-        legacy = profiles.legacyLibraryFile;
       }
-      var file = widget.libraryFile ?? profileLibrary ?? legacy!;
-      if (widget.libraryFile == null &&
+      final file = explicit ?? profiles!.libraryFileFor(profiles.current!.id);
+      if (explicit == null &&
           profiles != null &&
-          legacy != null &&
-          profileLibrary != null &&
           await profiles.migrateCurrentLibrary()) {
-        await _migrateProfileSidecars(legacy, profileLibrary);
+        await _migrateProfileSidecars(profiles.legacyLibraryFile, file);
         if (profiles.migrationBackupName case final backup?) {
           storageNotice = '原片库损坏，已隔离备份到原片库目录：$backup';
         }
-        file = profileLibrary;
       }
       library = Library(file, profileFile: profileFile);
       final backup = await library.loadOrQuarantine();
@@ -98,6 +100,19 @@ class _BootstrapState extends State<_Bootstrap> {
   }
 
   late Future<(Catalog, Library, String)> init = load();
+
+  void _reloadProfile() {
+    if (!mounted) return;
+    setState(() {
+      init = load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _profiles?.dispose();
+    super.dispose();
+  }
 
   Future<void> _migrateProfileSidecars(File legacy, File target) async {
     final oldCache = File('${legacy.path}.hongguo.json');
@@ -181,9 +196,12 @@ class _BootstrapState extends State<_Bootstrap> {
   Widget build(BuildContext context) => FutureBuilder(
     future: init,
     builder: (context, s) {
-      if (s.hasData) {
+      if (s.connectionState == ConnectionState.done && s.hasData) {
         final (c, l, h) = s.requireData;
         return Lounge(
+          key: ObjectKey(l),
+          profileStore: _profiles,
+          onProfileChanged: _reloadProfile,
           catalog: c,
           library: l,
           html: h,
@@ -198,7 +216,7 @@ class _BootstrapState extends State<_Bootstrap> {
         body: Center(
           child: s.hasError
               ? FilledButton(
-                  onPressed: () => setState(() => init = load()),
+                  onPressed: _reloadProfile,
                   child: Text('$stage失败，点击重试'),
                 )
               : const CircularProgressIndicator(),

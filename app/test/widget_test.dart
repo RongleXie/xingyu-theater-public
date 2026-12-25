@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:xingyu/main.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/playback.dart';
+import 'package:xingyu/system_media_session.dart';
 
 import 'support/test_decoder.dart';
 
@@ -44,6 +45,21 @@ class _WidgetLibrary extends Library {
     if (owner != revision) return false;
     progress[episodeId] = seconds;
     return true;
+  }
+}
+
+class _TestSession extends UnsupportedPlaybackMediaSession {
+  PlaybackCommandHandler? dispatch;
+  @override
+  bool get supportsBackgroundAudio => true;
+  @override
+  Future<void> activate(PlaybackCommandHandler onCommand) async {
+    dispatch = onCommand;
+  }
+
+  @override
+  Future<void> deactivate() async {
+    dispatch = null;
   }
 }
 
@@ -97,6 +113,50 @@ void main() {
     );
     await t.pumpAndSettle();
   }
+
+  testWidgets('system Stop retires the mounted screen and allows replay', (
+    t,
+  ) async {
+    final library = _WidgetLibrary();
+    final session = _TestSession();
+    final player = Playback(
+      library,
+      catalog,
+      factory: (_) => TestDecoder(),
+      systemMediaSession: session,
+    );
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(
+          catalog: catalog,
+          library: library,
+          html: '',
+          player: player,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('tide')));
+    await t.pumpAndSettle();
+    final episode = find.byKey(const ValueKey('tide-1'));
+    await t.ensureVisible(episode);
+    await t.tap(episode);
+    await t.pumpAndSettle();
+    expect(player.playing, isTrue);
+    expect(find.byKey(const ValueKey('playToggle')), findsOneWidget);
+    await session.dispatch!(PlaybackCommand.stop);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(player.episode, isNull);
+    expect(player.preloading, isFalse);
+    expect(find.byKey(const ValueKey('playToggle')), findsNothing);
+    expect(episode, findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pumpAndSettle();
+    expect(player.episode?.id, 'tide-1');
+    expect(player.playing, isTrue);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('exit waits for playback and queued writes once', (t) async {
     final library = _ExitingLibrary();

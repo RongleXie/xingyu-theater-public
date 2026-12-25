@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -16,9 +18,360 @@ void main() {
   });
 
   tearDown(() async {
+    await store.pauseAll();
     store.dispose();
     await directory.delete(recursive: true);
   });
+
+  Future<Uri> serve(void Function(HttpRequest) respond) async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen(respond);
+    return Uri.parse('http://127.0.0.1:${server.port}/video.mp4');
+  }
+
+  Future<File> queue(Uri url, {String prefix = '12345'}) async {
+    final media = File.fromUri(directory.uri.resolve('video.mp4'));
+    if (prefix.isNotEmpty) {
+      await File('${media.path}.part').writeAsString(prefix);
+    }
+    await store.enqueue(
+      id: 'video',
+      episodeId: 'episode-1',
+      url: url,
+      filePath: media.path,
+    );
+    return media;
+  }
+
+  test('5-9/20 stays resumable after failure and completes at 20', () async {
+    final requests = <String?>[];
+    final url = await serve((request) {
+      requests.add(request.headers.value(HttpHeaders.rangeHeader));
+      final response = request.response;
+      if (requests.length == 2 || requests.length > 4) {
+        response
+          ..statusCode = HttpStatus.serviceUnavailable
+          ..close();
+        return;
+      }
+      final start = switch (requests.length) {
+        1 => 5,
+        3 => 10,
+        _ => 15,
+      };
+      response
+        ..statusCode = HttpStatus.partialContent
+        ..headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-${start + 4}/20',
+        )
+        ..contentLength = 5
+        ..write(start == 10 ? 'abcde' : '67890')
+        ..close();
+    });
+    final media = await queue(url);
+    await store.download('video');
+
+    expect(store.jobs.single.state, DownloadState.failed);
+    expect(store.jobs.single.bytes, 10);
+    expect(store.jobs.single.total, 20);
+    expect(await media.exists(), isFalse);
+    final part = File('${media.path}.part');
+    expect(await part.readAsString(), '1234567890');
+
+    final restored = DownloadStore(File('${directory.path}/downloads.json'));
+    addTearDown(restored.dispose);
+    await restored.retry('video');
+    await restored.download('video');
+    expect(requests, ['bytes=5-', 'bytes=10-', 'bytes=10-', 'bytes=15-']);
+    expect(restored.jobs.single.state, DownloadState.completed);
+    expect(restored.jobs.single.bytes, 20);
+    expect(await media.readAsString(), '1234567890abcde67890');
+    expect(await part.exists(), isFalse);
+  });
+
+  for (final (name, range, body, chunked) in [
+    ('missing header', null, '67890', false),
+    ('malformed header', 'bytes 5-9/10 extra', '67890', false),
+    ('wrong start', 'bytes 4-8/10', '67890', false),
+    ('reversed bounds', 'bytes 5-4/10', '67890', false),
+    ('zero total', 'bytes 5-9/0', '67890', false),
+    ('end outside total', 'bytes 5-9/9', '67890', false),
+    ('changed total', 'bytes 5-9/20', '67890', false),
+    ('overflowing total', 'bytes 5-9/99999999999999999999', '67890', false),
+    ('wrong content length', 'bytes 5-9/10', '6789', false),
+    ('short body', 'bytes 5-9/10', '6789', true),
+    ('oversized body', 'bytes 5-9/10', '678901', true),
+  ]) {
+    test('invalid 206 preserves verified prefix on $name', () async {
+      final url = await serve((request) {
+        final response = request.response
+          ..statusCode = HttpStatus.partialContent;
+        if (range != null) {
+          response.headers.set(HttpHeaders.contentRangeHeader, range);
+        }
+        if (chunked) {
+          response.headers.chunkedTransferEncoding = true;
+        } else {
+          response.contentLength = body.length;
+        }
+        response
+          ..write(body)
+          ..close();
+      });
+      final media = await queue(url);
+      await store.markProgress('video', bytes: 5, total: 10);
+      await store.download('video');
+      expect(store.jobs.single.state, DownloadState.failed);
+      expect(store.jobs.single.bytes, 5);
+      expect(store.jobs.single.total, 10);
+      expect(await File('${media.path}.part').readAsString(), '12345');
+      expect(await media.exists(), isFalse);
+    });
+  }
+
+  test('validates zero offset and never promotes an unknown total', () async {
+    final requests = <String?>[];
+    final url = await serve((request) {
+      requests.add(request.headers.value(HttpHeaders.rangeHeader));
+      final range = switch (requests.length) {
+        1 => 'bytes 5-9/10',
+        2 => 'bytes 0-4/*',
+        _ => 'bytes 5-9/10',
+      };
+      request.response
+        ..statusCode = HttpStatus.partialContent
+        ..headers.set(HttpHeaders.contentRangeHeader, range)
+        ..headers.chunkedTransferEncoding = true
+        ..write(requests.length == 2 ? '12345' : '67890')
+        ..close();
+    });
+    final media = await queue(url, prefix: '');
+    await store.download('video');
+    expect(store.jobs.single.state, DownloadState.failed);
+    expect(store.jobs.single.bytes, 0);
+    await store.download('video');
+    expect(store.jobs.single.state, DownloadState.paused);
+    expect(store.jobs.single.total, 0);
+    expect(await File('${media.path}.part').readAsString(), '12345');
+    expect(await media.exists(), isFalse);
+    await store.download('video');
+    expect(requests, [null, null, 'bytes=5-']);
+    expect(await media.readAsString(), '1234567890');
+  });
+
+  test('HTTP 200 restarts a previous range from zero', () async {
+    final url = await serve((request) {
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..headers.chunkedTransferEncoding = true
+        ..write('new file')
+        ..close();
+    });
+    final media = await queue(url);
+    await store.markProgress('video', bytes: 5, total: 20);
+    await store.download('video');
+    expect(store.jobs.single.state, DownloadState.completed);
+    expect(store.jobs.single.total, 8);
+    expect(await media.readAsString(), 'new file');
+    expect(await File('${media.path}.part').exists(), isFalse);
+  });
+
+  test('pausing a replacement 200 keeps the previous prefix', () async {
+    final url = await serve((request) {
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..bufferOutput = false
+        ..contentLength = 8
+        ..add(ascii.encode('new'))
+        ..flush();
+    });
+    final media = await queue(url);
+    await store.markProgress('video', bytes: 5, total: 20);
+    store.addListener(() {
+      if (store.jobs.single.bytes == 3) unawaited(store.pause('video'));
+    });
+    await store.download('video').timeout(const Duration(seconds: 5));
+    expect(store.jobs.single.state, DownloadState.paused);
+    expect(store.jobs.single.bytes, 5);
+    expect(store.jobs.single.total, 20);
+    expect(await File('${media.path}.part').readAsString(), '12345');
+    expect(await File('${media.path}.part.restart').exists(), isFalse);
+    expect(await media.exists(), isFalse);
+  });
+
+  test('refreshing a pending URL cannot splice files across sources', () async {
+    final requests = <String?>[];
+    final url = await serve((request) {
+      requests.add(request.headers.value(HttpHeaders.rangeHeader));
+      request.response
+        ..statusCode = HttpStatus.partialContent
+        ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 0-4/5')
+        ..write('fresh')
+        ..close();
+    });
+    final media = await queue(url.replace(path: '/expired'));
+    await store.markProgress('video', bytes: 5, total: 100);
+    await store.fail('video', 'expired');
+    await store.enqueue(
+      id: 'video',
+      episodeId: 'episode-1',
+      url: url,
+      filePath: media.path,
+      sourceId: 'online',
+      title: '潮汐',
+      episodeTitle: '潮起',
+      dramaId: 'drama-1',
+    );
+    final restored = DownloadStore(File('${directory.path}/downloads.json'));
+    addTearDown(restored.dispose);
+    await restored.download('video');
+    final job = restored.jobs.single;
+    expect(job.url, url);
+    expect(requests, [null]);
+    expect(job.state, DownloadState.completed);
+    expect(await media.readAsString(), 'fresh');
+    expect(job.sourceId, 'online');
+    expect(job.title, '潮汐');
+    expect(job.episodeTitle, '潮起');
+    expect(job.dramaId, 'drama-1');
+  });
+
+  test('pausing an incomplete response saves the prefix and resumes', () async {
+    final requests = <String?>[];
+    final url = await serve((request) {
+      requests.add(request.headers.value(HttpHeaders.rangeHeader));
+      if (requests.length == 1) {
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..bufferOutput = false
+          ..contentLength = 10
+          ..add(ascii.encode('12345'))
+          ..flush();
+        return;
+      }
+      request.response
+        ..statusCode = HttpStatus.partialContent
+        ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 5-9/10')
+        ..write('67890')
+        ..close();
+    });
+    final media = await queue(url, prefix: '');
+    final received = Completer<void>();
+    store.addListener(() {
+      if (store.jobs.single.bytes == 5 && !received.isCompleted) {
+        received.complete();
+      }
+    });
+    final transfer = store.download('video');
+    await received.future.timeout(
+      const Duration(seconds: 5),
+      onTimeout: () => fail('No body bytes received'),
+    );
+    await store
+        .pause('video')
+        .timeout(
+          const Duration(seconds: 5),
+          onTimeout: () => fail('Pause did not release the client'),
+        );
+    await transfer;
+    expect(store.jobs.single.state, DownloadState.paused);
+    expect(await media.exists(), isFalse);
+    expect(await File('${media.path}.part').readAsString(), '12345');
+    await store.resume('video');
+    await store.download('video');
+    expect(requests, [null, 'bytes=5-']);
+    expect(await media.readAsString(), '1234567890');
+  });
+
+  test('offline file checks require current completed, intact media', () async {
+    final media = await queue(
+      Uri.parse('https://example.test/clip.mp4'),
+      prefix: '',
+    );
+    await media.writeAsString('hello');
+    final unavailable = throwsA(
+      isA<DownloadPlaybackException>().having(
+        (error) => error.message,
+        'public message',
+        isNot(contains(directory.path)),
+      ),
+    );
+    await expectLater(store.playableFile('video'), unavailable);
+    await store.complete('video', total: 5);
+    final metadata = File('${directory.path}/downloads.json');
+    final record = jsonDecode(await metadata.readAsString()) as Map;
+    final item = (record['jobs'] as List).single as Map;
+    for (final key in ['sourceId', 'title', 'episodeTitle', 'dramaId']) {
+      item.remove(key);
+    }
+    await metadata.writeAsString(jsonEncode(record));
+    final restored = DownloadStore(metadata);
+    addTearDown(restored.dispose);
+    final file = await restored.playableFile('video');
+    expect(restored.jobs.single.sourceId, isEmpty);
+    expect(await file.readAsString(), 'hello');
+    await media.writeAsString('hell');
+    await expectLater(restored.playableFile('video'), unavailable);
+    await media.delete();
+    await expectLater(restored.playableFile('video'), unavailable);
+    await Directory(media.path).create();
+    await expectLater(restored.playableFile('video'), unavailable);
+    await Directory(media.path).delete();
+    await store.remove('video');
+    await media.writeAsString('other');
+    await expectLater(restored.playableFile('video'), unavailable);
+    await expectLater(store.playableFile('video'), unavailable);
+  });
+
+  test(
+    'offline playback and removal stay inside the profile directory',
+    () async {
+      final allowed = await Directory.fromUri(directory.uri.resolve('allowed/'))
+          .create();
+      final other = await Directory.fromUri(directory.uri.resolve('other/'))
+          .create();
+      final media = await File.fromUri(other.uri.resolve('clip.mp4'))
+          .writeAsString('other');
+      final redirect = Link.fromUri(allowed.uri.resolve('redirect'));
+      if (Platform.isWindows) {
+        // Directory junctions work without administrator rights or Developer Mode.
+        final result = await Process.run(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            r'New-Item -ItemType Junction -Path $env:TEST_LINK -Target $env:TEST_TARGET -ErrorAction Stop',
+          ],
+          environment: {'TEST_LINK': redirect.path, 'TEST_TARGET': other.path},
+        );
+        expect(result.exitCode, 0, reason: result.stderr.toString());
+      } else {
+        await redirect.create(other.path);
+      }
+      final guarded = DownloadStore(
+        File.fromUri(directory.uri.resolve('guarded.json')),
+        mediaDirectory: allowed,
+      );
+      addTearDown(guarded.dispose);
+      await guarded.enqueue(
+        id: 'video',
+        episodeId: 'episode-1',
+        url: Uri.parse('https://example.test/clip.mp4'),
+        filePath: File.fromUri(allowed.uri.resolve('redirect/clip.mp4')).path,
+      );
+      await guarded.complete('video', total: 5);
+      await expectLater(
+        guarded.playableFile('video'),
+        throwsA(isA<DownloadPlaybackException>()),
+      );
+      await guarded.remove('video');
+      expect(await media.readAsString(), 'other');
+      expect(guarded.jobs, isEmpty);
+    },
+  );
 
   test('job state survives restart and supports pause resume retry', () async {
     await store.enqueue(

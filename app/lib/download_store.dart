@@ -8,6 +8,15 @@ import 'proxy_settings.dart';
 
 enum DownloadState { queued, downloading, paused, failed, completed }
 
+class DownloadPlaybackException implements Exception {
+  const DownloadPlaybackException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 @immutable
 class DownloadJob {
   const DownloadJob({
@@ -15,6 +24,10 @@ class DownloadJob {
     required this.episodeId,
     required this.url,
     required this.filePath,
+    this.sourceId = '',
+    this.title = '',
+    this.episodeTitle = '',
+    this.dramaId = '',
     this.state = DownloadState.queued,
     this.bytes = 0,
     this.total = 0,
@@ -26,6 +39,10 @@ class DownloadJob {
   final String episodeId;
   final Uri url;
   final String filePath;
+  final String sourceId;
+  final String title;
+  final String episodeTitle;
+  final String dramaId;
   final DownloadState state;
   final int bytes;
   final int total;
@@ -37,6 +54,11 @@ class DownloadJob {
       state == DownloadState.queued || state == DownloadState.downloading;
 
   DownloadJob copyWith({
+    Uri? url,
+    String? sourceId,
+    String? title,
+    String? episodeTitle,
+    String? dramaId,
     DownloadState? state,
     int? bytes,
     int? total,
@@ -44,8 +66,12 @@ class DownloadJob {
   }) => DownloadJob(
     id: id,
     episodeId: episodeId,
-    url: url,
+    url: url ?? this.url,
     filePath: filePath,
+    sourceId: sourceId ?? this.sourceId,
+    title: title ?? this.title,
+    episodeTitle: episodeTitle ?? this.episodeTitle,
+    dramaId: dramaId ?? this.dramaId,
     state: state ?? this.state,
     bytes: bytes ?? this.bytes,
     total: total ?? this.total,
@@ -58,6 +84,10 @@ class DownloadJob {
     'episodeId': episodeId,
     'url': url.toString(),
     'filePath': filePath,
+    if (sourceId.isNotEmpty) 'sourceId': sourceId,
+    if (title.isNotEmpty) 'title': title,
+    if (episodeTitle.isNotEmpty) 'episodeTitle': episodeTitle,
+    if (dramaId.isNotEmpty) 'dramaId': dramaId,
     'state': state.name,
     'bytes': bytes,
     'total': total,
@@ -93,6 +123,10 @@ class DownloadJob {
       episodeId: episodeId,
       url: url,
       filePath: filePath,
+      sourceId: json['sourceId'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      episodeTitle: json['episodeTitle'] as String? ?? '',
+      dramaId: json['dramaId'] as String? ?? '',
       state: state,
       bytes: bytes,
       total: total,
@@ -134,26 +168,31 @@ class DownloadStore extends ChangeNotifier {
     return next;
   }
 
-  Future<void> _ensureLoaded() async {
-    if (_loaded) return;
-    if (!await _file.exists()) {
-      _loaded = true;
-      return;
-    }
+  Future<Map<String, DownloadJob>> _readJobs() async {
+    final jobs = <String, DownloadJob>{};
+    if (!await _file.exists()) return jobs;
     final decoded = jsonDecode(await _file.readAsString());
     if (decoded is! Map ||
         decoded['version'] != 1 ||
         decoded['jobs'] is! List) {
       throw const FormatException('下载库版本无效');
     }
-    _jobs.clear();
     for (final item in decoded['jobs'] as List) {
       if (item is Map) {
         final job = DownloadJob.fromJson(Map<String, Object?>.from(item));
         _validateMediaPath(job.filePath);
-        _jobs[job.id] = job;
+        jobs[job.id] = job;
       }
     }
+    return jobs;
+  }
+
+  Future<void> _ensureLoaded() async {
+    if (_loaded) return;
+    final saved = await _readJobs();
+    _jobs
+      ..clear()
+      ..addAll(saved);
     for (final job in _jobs.values.toList()) {
       if (job.state != DownloadState.downloading) continue;
       final part = File('${job.filePath}.part');
@@ -171,6 +210,39 @@ class DownloadStore extends ChangeNotifier {
   }
 
   Future<void> load() => _enqueue(_ensureLoaded);
+
+  Future<File> playableFile(String id) async {
+    try {
+      if (!_loaded) await load();
+      final job = _jobs[id];
+      final saved = (await _readJobs())[id];
+      if (_disposed ||
+          job == null ||
+          !job.completed ||
+          saved == null ||
+          !saved.completed ||
+          saved.episodeId != job.episodeId ||
+          saved.filePath != job.filePath ||
+          saved.sourceId != job.sourceId ||
+          saved.dramaId != job.dramaId ||
+          saved.updatedAt != job.updatedAt) {
+        throw const DownloadPlaybackException('下载任务已变更或未完成，请重新打开下载列表');
+      }
+      final file = File(saved.filePath).absolute;
+      await _validateLocalFile(file);
+      if (!await file.exists() ||
+          saved.bytes <= 0 ||
+          (saved.total > 0 && saved.bytes != saved.total) ||
+          await file.length() != saved.bytes) {
+        throw const DownloadPlaybackException('下载文件缺失或不完整，请删除任务后重新下载');
+      }
+      return file;
+    } on DownloadPlaybackException {
+      rethrow;
+    } catch (_) {
+      throw const DownloadPlaybackException('无法读取下载文件，请检查文件或重新下载');
+    }
+  }
 
   Future<void> pauseAll() async {
     final active = <String>{
@@ -191,22 +263,11 @@ class DownloadStore extends ChangeNotifier {
     // well as before writing.
     await lockFile.parent.create(recursive: true);
     final lock = await lockFile.open(mode: FileMode.append);
-    await lock.lock(FileLock.exclusive);
     try {
-      final merged = <String, DownloadJob>{};
-      if (await _file.exists()) {
-        final persisted = jsonDecode(await _file.readAsString());
-        if (persisted is Map &&
-            persisted['version'] == 1 &&
-            persisted['jobs'] is List) {
-          for (final item in persisted['jobs'] as List) {
-            if (item is! Map) continue;
-            final job = DownloadJob.fromJson(Map<String, Object?>.from(item));
-            if (!_dirtyIds.contains(job.id) && !_deletedIds.contains(job.id)) {
-              merged[job.id] = job;
-            }
-          }
-        }
+      await lock.lock(FileLock.exclusive);
+      final merged = await _readJobs();
+      for (final id in _deletedIds) {
+        merged.remove(id);
       }
       for (final id in _dirtyIds) {
         final job = _jobs[id];
@@ -236,29 +297,71 @@ class DownloadStore extends ChangeNotifier {
     required String episodeId,
     required Uri url,
     required String filePath,
+    String sourceId = '',
+    String title = '',
+    String episodeTitle = '',
+    String dramaId = '',
   }) => _enqueue(() async {
     await _ensureLoaded();
     _validateMediaPath(filePath);
-    final current = _jobs[id];
-    if (current != null) return current;
-    final job = DownloadJob(
-      id: id,
-      episodeId: episodeId,
+    if ((url.scheme != 'http' && url.scheme != 'https') || url.host.isEmpty) {
+      throw const FormatException('下载地址无效');
+    }
+    final current = (await _readJobs())[id];
+    if (current != null &&
+        (current.episodeId != episodeId ||
+            _normalize(current.filePath) != _normalize(filePath) ||
+            (sourceId.isNotEmpty &&
+                current.sourceId.isNotEmpty &&
+                current.sourceId != sourceId) ||
+            (dramaId.isNotEmpty &&
+                current.dramaId.isNotEmpty &&
+                current.dramaId != dramaId))) {
+      throw const FormatException('下载任务与所选剧集不匹配');
+    }
+    if (current != null && current.completed) {
+      _jobs[id] = current;
+      return current;
+    }
+    final changed = current != null && current.url != url;
+    if (changed) {
+      // A fresh URL need not identify the same file or quality. Discard the
+      // old prefix before associating this path with the new representation.
+      final part = File('$filePath.part');
+      if (await part.exists()) {
+        await _validateLocalFile(part);
+        await part.delete();
+      }
+    }
+    final previous =
+        current ??
+        DownloadJob(id: id, episodeId: episodeId, url: url, filePath: filePath);
+    final job = previous.copyWith(
       url: url,
-      filePath: filePath,
+      sourceId: sourceId.isEmpty ? null : sourceId,
+      title: title.isEmpty ? null : title,
+      episodeTitle: episodeTitle.isEmpty ? null : episodeTitle,
+      dramaId: dramaId.isEmpty ? null : dramaId,
+      state: changed ? DownloadState.queued : null,
+      bytes: changed ? 0 : null,
+      total: changed ? 0 : null,
+      error: changed ? '' : null,
     );
-    _jobs[id] = job;
-    _dirtyIds.add(id);
-    await _write();
-    _notify();
+    await _save(job);
     return job;
   });
+
+  Future<void> _save(DownloadJob job) async {
+    _jobs[job.id] = job;
+    _dirtyIds.add(job.id);
+    await _write();
+    _notify();
+  }
 
   Future<void> pause(String id) async {
     final active = _activeDownloads[id];
     if (active != null) {
-      active.pauseRequested = true;
-      active.request?.abort();
+      active.pause();
       await active.finished.future;
       return;
     }
@@ -280,15 +383,14 @@ class DownloadStore extends ChangeNotifier {
     if (bytes < 0 || total < 0 || (total > 0 && bytes > total)) {
       throw RangeError('下载进度无效');
     }
-    _jobs[id] = job.copyWith(
-      state: DownloadState.downloading,
-      bytes: bytes,
-      total: total,
-      error: '',
+    await _save(
+      job.copyWith(
+        state: DownloadState.downloading,
+        bytes: bytes,
+        total: total,
+        error: '',
+      ),
     );
-    _dirtyIds.add(id);
-    await _write();
-    _notify();
   });
 
   Future<void> complete(String id, {int? total}) => _transition(
@@ -318,130 +420,137 @@ class DownloadStore extends ChangeNotifier {
 
   Future<void> _download(String id, _ActiveDownload active) async {
     await _ensureLoaded();
-    final job = _require(id);
+    var job = _require(id);
     if (job.completed) return;
     final destination = File(job.filePath);
-    if (await destination.exists()) {
-      _jobs[id] = job.copyWith(
-        state: DownloadState.failed,
-        error: '下载目标已存在，请删除后重试',
-      );
-      _dirtyIds.add(id);
-      await _write();
-      _notify();
-      return;
-    }
     final part = File('${job.filePath}.part');
-    final offset = await part.exists() ? await part.length() : 0;
-    _jobs[id] = job.copyWith(
-      state: DownloadState.downloading,
-      bytes: offset,
-      error: '',
-    );
-    _dirtyIds.add(id);
-    await _write();
     final client = HttpClient()
+      ..autoUncompress = false
       ..connectionTimeout = const Duration(seconds: 10);
-    applyProxy(client, proxySettings);
+    active.client = client;
     try {
-      final request = await client.getUrl(job.url);
-      active.request = request;
-      if (active.pauseRequested) {
-        request.abort();
-        _jobs[id] = (_jobs[id] ?? job).copyWith(
-          state: DownloadState.paused,
-          error: '',
-        );
-        _dirtyIds.add(id);
-        await _write();
-        _notify();
-        return;
-      }
-      if (offset > 0) {
-        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$offset-');
-      }
-      final response = await request.close();
-      if (response.statusCode != HttpStatus.ok &&
-          response.statusCode != HttpStatus.partialContent) {
-        throw HttpException('HTTP ${response.statusCode}', uri: job.url);
-      }
-      final start = response.statusCode == HttpStatus.ok ? 0 : offset;
-      if (response.statusCode == HttpStatus.partialContent && offset > 0) {
-        final contentRange = response.headers.value(
-          HttpHeaders.contentRangeHeader,
-        );
-        if (contentRange == null ||
-            !contentRange.startsWith('bytes $offset-')) {
-          throw const FormatException('服务器返回了不匹配的续传范围');
-        }
-      }
-      final total = response.contentLength > 0
-          ? start + response.contentLength
-          : job.total;
+      applyProxy(client, proxySettings);
       await part.parent.create(recursive: true);
-      final sink = part.openWrite(
-        mode: start > 0 ? FileMode.append : FileMode.write,
-      );
-      var bytes = start;
-      try {
-        await for (final chunk in response) {
-          sink.add(chunk);
-          bytes += chunk.length;
-          _jobs[id] = (_jobs[id] ?? job).copyWith(
-            state: DownloadState.downloading,
-            bytes: bytes,
-            total: total,
-          );
-          _dirtyIds.add(id);
-          _notify();
-        }
-      } finally {
-        await sink.flush();
-        await sink.close();
+      await _validateLocalFile(part);
+      if (await destination.exists()) {
+        throw const FormatException('下载目标已存在，请删除后重试');
       }
-      if (active.pauseRequested) {
-        _jobs[id] = (_jobs[id] ?? job).copyWith(
-          state: DownloadState.paused,
-          bytes: bytes,
-          total: total,
-          error: '',
-        );
-        _dirtyIds.add(id);
-        await _write();
-        _notify();
-        return;
-      }
-      if (total > 0 && bytes != total) {
-        throw const FormatException('下载文件长度与服务器清单不一致');
-      }
-      await part.rename(job.filePath);
-      _jobs[id] = (_jobs[id] ?? job).copyWith(
-        state: DownloadState.completed,
-        bytes: bytes,
-        total: total,
+      final offset = await part.exists() ? await part.length() : 0;
+      job = job.copyWith(
+        state: DownloadState.downloading,
+        bytes: offset,
+        total: offset == 0 ? 0 : job.total,
         error: '',
       );
-      _dirtyIds.add(id);
-      await _write();
-      _notify();
+      await _save(job);
+      while (!active.pauseRequested) {
+        final request = await client.getUrl(job.url);
+        if (active.pauseRequested) {
+          request.abort();
+          break;
+        }
+        // A pause at the last byte still requires a verified response before
+        // promotion. Request a fresh copy instead of an unsatisfiable range.
+        final start = job.total > 0 && job.bytes >= job.total ? 0 : job.bytes;
+        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        if (start > 0) {
+          request.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-');
+        }
+        final response = await request.close();
+        final range = _ResponseRange.parse(response, start, job.total);
+        job = await _receive(job, active, part, response, range);
+        // An unknown representation length cannot prove this was the final
+        // segment. Keep its bytes and wait for an explicit resume.
+        if (active.pauseRequested ||
+            (response.statusCode == HttpStatus.partialContent &&
+                range.total == 0)) {
+          break;
+        }
+        if (job.bytes == job.total) {
+          await part.rename(job.filePath);
+          await _save(job.copyWith(state: DownloadState.completed));
+          return;
+        }
+        await _save(job);
+      }
+      await _save(job.copyWith(state: DownloadState.paused));
     } catch (error) {
-      _jobs[id] = (_jobs[id] ?? job).copyWith(
-        state: active.pauseRequested
-            ? DownloadState.paused
-            : DownloadState.failed,
-        error: active.pauseRequested
-            ? ''
-            : error is FormatException
-            ? error.message.toString()
-            : error is HttpException
-            ? 'HTTP 请求失败'
-            : '下载失败（${error.runtimeType}）',
+      await _save(
+        job.copyWith(
+          state: active.pauseRequested
+              ? DownloadState.paused
+              : DownloadState.failed,
+          error: active.pauseRequested
+              ? ''
+              : error is FormatException
+              ? error.message.toString()
+              : error is HttpException
+              ? 'HTTP 请求失败'
+              : '下载失败（${error.runtimeType}）',
+        ),
       );
-      _dirtyIds.add(id);
-      await _write();
-      _notify();
     } finally {
       client.close(force: true);
+    }
+  }
+
+  Future<DownloadJob> _receive(
+    DownloadJob job,
+    _ActiveDownload active,
+    File part,
+    HttpClientResponse response,
+    _ResponseRange range,
+  ) async {
+    // A server ignoring Range must not destroy a good prefix if the replacement
+    // fails. Append valid ranges in place and roll back invalid bodies.
+    final replacing = range.start == 0 && job.bytes > 0;
+    final file = replacing ? File('${part.path}.restart') : part;
+    if (replacing) await _validateLocalFile(file);
+    var bytes = range.start;
+    final total = range.start > 0 && range.total == 0 ? job.total : range.total;
+    try {
+      final output = await file.open(
+        mode: range.start == 0 ? FileMode.write : FileMode.append,
+      );
+      try {
+        if (await output.length() != range.start) {
+          throw const FormatException('下载文件已变更，请重试');
+        }
+        try {
+          await for (final chunk in response) {
+            if (active.pauseRequested) break;
+            if (range.limit > 0 && chunk.length > range.limit - bytes) {
+              throw const FormatException('下载数据超过服务器声明的范围');
+            }
+            await output.writeFrom(chunk);
+            bytes += chunk.length;
+            _jobs[job.id] = job.copyWith(bytes: bytes, total: total);
+            _notify();
+          }
+          if (!active.pauseRequested &&
+              (bytes == 0 || (range.limit > 0 && bytes != range.limit))) {
+            throw const FormatException('下载文件长度与服务器清单不一致');
+          }
+        } catch (error) {
+          if (!active.pauseRequested ||
+              (error is! HttpException && error is! SocketException)) {
+            await output.truncate(range.start);
+            rethrow;
+          }
+        }
+        await output.flush();
+      } finally {
+        await output.close();
+      }
+      if (replacing) {
+        if (active.pauseRequested) return job;
+        await file.rename(part.path);
+      }
+      final completeBody =
+          response.statusCode == HttpStatus.ok && !active.pauseRequested;
+      return job.copyWith(bytes: bytes, total: completeBody ? bytes : total);
+    } finally {
+      if (replacing && await file.exists()) await file.delete();
     }
   }
 
@@ -457,10 +566,17 @@ class DownloadStore extends ChangeNotifier {
       await _ensureLoaded();
       final job = _jobs.remove(id);
       if (job == null) return;
-      final file = File(job.filePath);
-      final part = File('${job.filePath}.part');
-      if (await file.exists()) await file.delete();
-      if (await part.exists()) await part.delete();
+      for (final suffix in ['', '.part', '.part.restart']) {
+        final file = File('${job.filePath}$suffix');
+        if (!await file.exists()) continue;
+        try {
+          await _validateLocalFile(file);
+          await file.delete();
+        } on FormatException {
+          // Remove invalid records without touching linked files outside this profile.
+          continue;
+        }
+      }
       _deletedIds.add(id);
       await _write();
       _notify();
@@ -479,29 +595,45 @@ class DownloadStore extends ChangeNotifier {
   }) => _enqueue(() async {
     await _ensureLoaded();
     final job = _require(id);
-    _jobs[id] = job.copyWith(
-      state: state,
-      bytes: bytes,
-      total: total,
-      error: clearError ? '' : error,
+    await _save(
+      job.copyWith(
+        state: state,
+        bytes: bytes,
+        total: total,
+        error: clearError ? '' : error,
+      ),
     );
-    _dirtyIds.add(id);
-    await _write();
-    _notify();
   });
 
-  void _validateMediaPath(String path) {
+  String _normalize(String path) =>
+      Platform.isWindows ? path.replaceAll('/', '\\').toLowerCase() : path;
+
+  Future<void> _validateLocalFile(File file) async {
+    _validateMediaPath(file.path);
+    final type = await FileSystemEntity.type(file.path, followLinks: false);
+    if ((type != FileSystemEntityType.file &&
+            type != FileSystemEntityType.notFound) ||
+        await FileSystemEntity.type(_mediaDirectory.path, followLinks: false) !=
+            FileSystemEntityType.directory) {
+      throw const FormatException('下载目录或文件类型无效');
+    }
+    final root = await _mediaDirectory.resolveSymbolicLinks();
+    final parent = await file.parent.resolveSymbolicLinks();
+    if (_normalize(parent) != _normalize(root)) {
+      _validateMediaPath(parent, resolvedRoot: root);
+    }
+  }
+
+  void _validateMediaPath(String path, {String? resolvedRoot}) {
     if (path.isEmpty || path.split(RegExp(r'[\\/]')).contains('..')) {
       throw const FormatException('下载文件路径无效');
     }
-    final root = _mediaDirectory.absolute.path;
-    final target = File(path).absolute.path;
+    final root = _normalize(resolvedRoot ?? _mediaDirectory.absolute.path);
+    final target = _normalize(File(path).absolute.path);
     final prefix = root.endsWith(Platform.pathSeparator)
         ? root
         : root + Platform.pathSeparator;
-    final normalizedRoot = Platform.isWindows ? prefix.toLowerCase() : prefix;
-    final normalizedTarget = Platform.isWindows ? target.toLowerCase() : target;
-    if (!normalizedTarget.startsWith(normalizedRoot)) {
+    if (!target.startsWith(prefix)) {
       throw const FormatException('下载文件必须保存在用户下载目录内');
     }
   }
@@ -510,8 +642,7 @@ class DownloadStore extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     for (final active in _activeDownloads.values) {
-      active.pauseRequested = true;
-      active.request?.abort();
+      active.pause();
     }
     super.dispose();
   }
@@ -519,6 +650,65 @@ class DownloadStore extends ChangeNotifier {
 
 class _ActiveDownload {
   final finished = Completer<void>();
-  HttpClientRequest? request;
+  HttpClient? client;
   bool pauseRequested = false;
+
+  void pause() {
+    pauseRequested = true;
+    client?.close(force: true);
+  }
+}
+
+class _ResponseRange {
+  const _ResponseRange(this.start, this.limit, this.total);
+
+  final int start;
+  final int limit; // Exclusive end of this response, or 0 for chunked HTTP 200.
+  final int total; // Size of the whole representation, or 0 when unknown.
+
+  static final _pattern = RegExp(
+    r'^bytes (\d+)-(\d+)/(\d+|\*)$',
+    caseSensitive: false,
+  );
+
+  factory _ResponseRange.parse(
+    HttpClientResponse response,
+    int offset,
+    int previousTotal,
+  ) {
+    final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
+    if (encoding != null && encoding.toLowerCase() != 'identity') {
+      throw const FormatException('服务器返回了不支持的下载编码');
+    }
+    final length = response.contentLength;
+    final header = response.headers.value(HttpHeaders.contentRangeHeader);
+    if (response.statusCode == HttpStatus.ok) {
+      if (header != null || length == 0) {
+        throw const FormatException('服务器未返回完整文件');
+      }
+      final size = length > 0 ? length : 0;
+      return _ResponseRange(0, size, size);
+    }
+    if (response.statusCode != HttpStatus.partialContent) {
+      throw HttpException('HTTP ${response.statusCode}');
+    }
+    final match = _pattern.firstMatch(header ?? '');
+    final start = int.tryParse(match?[1] ?? '');
+    final end = int.tryParse(match?[2] ?? '');
+    final total = match?[3] == '*' ? 0 : int.tryParse(match?[3] ?? '');
+    if (start != offset ||
+        end == null ||
+        end < offset ||
+        end + 1 <= 0 ||
+        total == null ||
+        (total == 0 && match?[3] != '*') ||
+        (total > 0 && end >= total) ||
+        (offset > 0 &&
+            previousTotal > 0 &&
+            (end >= previousTotal || (total > 0 && total != previousTotal))) ||
+        (length >= 0 && length != end + 1 - offset)) {
+      throw const FormatException('服务器返回了不匹配的续传范围');
+    }
+    return _ResponseRange(offset, end + 1, total);
+  }
 }

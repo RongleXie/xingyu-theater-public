@@ -56,15 +56,14 @@ class UserProfile {
       name: name.trim(),
       administrator: json['administrator'] == true,
       sources: json['sources'] is List
-          ? {
-              for (final item in json['sources'] as List)
-                if (item is String) item,
-            }
+          ? Set.unmodifiable((json['sources'] as List).whereType<String>())
           : const {},
       allowDownloads: json['allowDownloads'] != false,
     );
   }
 }
+
+typedef _ProfileSnapshot = ({List<UserProfile> profiles, String currentId});
 
 class ProfileStore extends ChangeNotifier {
   ProfileStore(this._file);
@@ -73,9 +72,10 @@ class ProfileStore extends ChangeNotifier {
   List<UserProfile> _profiles = const [];
   String? _currentId;
   bool _loaded = false;
+  bool _disposed = false;
   String? _migrationBackupName;
 
-  List<UserProfile> get profiles => List.unmodifiable(_profiles);
+  List<UserProfile> get profiles => _profiles;
   bool get isLoaded => _loaded;
   UserProfile? get current =>
       _profiles.where((p) => p.id == _currentId).firstOrNull;
@@ -101,95 +101,139 @@ class ProfileStore extends ChangeNotifier {
   File get legacyLibraryFile =>
       File('${_file.parent.path}${Platform.pathSeparator}library.json');
 
-  Future<bool> migrateCurrentLibrary() async {
-    if (!_loaded) throw StateError('用户资料尚未加载');
-    final profile = current;
-    if (profile?.administrator != true) return false;
-    final target = libraryFileFor(profile!.id);
-    final legacy = legacyLibraryFile;
-    if (await target.exists() || !await legacy.exists()) return false;
-    final oldLibrary = Library(legacy, profileFile: _file);
-    try {
-      _migrationBackupName = await oldLibrary.loadOrQuarantine();
-      final snapshot = await oldLibrary.exportJson();
-      final migrated = Library(target, profileFile: _file);
-      try {
-        await migrated.importJson(snapshot);
-      } finally {
-        migrated.dispose();
-      }
-    } finally {
-      oldLibrary.dispose();
-    }
-    return true;
-  }
+  Future<bool> migrateCurrentLibrary() =>
+      Library.withLockedFile(_file, () async {
+        final latest = await _readLoaded();
+        final profile = _actingProfile(latest);
+        if (profile?.administrator != true) return false;
+        final target = libraryFileFor(profile!.id);
+        final legacy = legacyLibraryFile;
+        if (await target.exists() || !await legacy.exists()) return false;
+        final oldLibrary = Library(legacy, profileFile: _file);
+        try {
+          final backup = await oldLibrary.loadOrQuarantine();
+          final migrated = Library(target, profileFile: _file);
+          try {
+            final copied = await migrated.migrateFrom(oldLibrary);
+            _migrationBackupName = backup;
+            return copied;
+          } finally {
+            migrated.dispose();
+          }
+        } finally {
+          oldLibrary.dispose();
+        }
+      });
 
-  Future<void> load() async {
-    if (!await _file.exists()) {
-      _profiles = const [
-        UserProfile(id: 'admin', name: '管理员', administrator: true),
-      ];
-      _currentId = 'admin';
-      await _write();
-      _loaded = true;
-      notifyListeners();
-      return;
+  Future<void> load() => Library.withLockedFile(_file, () async {
+    _ProfileSnapshot latest;
+    try {
+      latest = await _read();
+    } on PathNotFoundException {
+      latest = const (
+        profiles: [UserProfile(id: 'admin', name: '管理员', administrator: true)],
+        currentId: 'admin',
+      );
+      await _write(latest);
     }
+    _publish(latest);
+  });
+
+  Future<_ProfileSnapshot> _read() async {
     final decoded = jsonDecode(await _file.readAsString());
     if (decoded is! Map ||
         decoded['version'] != 1 ||
         decoded['profiles'] is! List) {
       throw const FormatException('用户资料版本无效');
     }
-    _profiles = [
-      for (final item in decoded['profiles'] as List)
-        if (item is Map) UserProfile.fromJson(Map<String, Object?>.from(item)),
-    ];
-    if (_profiles.isEmpty) throw const FormatException('用户资料为空');
+    final profiles = <UserProfile>[];
+    final ids = <String>{};
+    for (final item in decoded['profiles'] as List) {
+      if (item is! Map<String, Object?>) {
+        throw const FormatException('用户资料无效');
+      }
+      final profile = UserProfile.fromJson(item);
+      _validateProfile(profile);
+      if (!ids.add(profile.id)) throw const FormatException('用户标识重复');
+      profiles.add(profile);
+    }
+    if (profiles.isEmpty) throw const FormatException('用户资料为空');
     final current = decoded['currentId'];
-    _currentId = current is String && _profiles.any((p) => p.id == current)
-        ? current
-        : _profiles.first.id;
-    _loaded = true;
-    notifyListeners();
+    return (
+      profiles: profiles,
+      currentId: current is String && ids.contains(current)
+          ? current
+          : profiles.first.id,
+    );
   }
 
-  Future<void> switchTo(String id) async {
+  Future<_ProfileSnapshot> _readLoaded() {
     if (!_loaded) throw StateError('用户资料尚未加载');
-    if (!_profiles.any((profile) => profile.id == id)) {
-      throw StateError('用户不存在');
-    }
-    _currentId = id;
-    await _write();
-    notifyListeners();
+    return _read();
   }
 
-  Future<void> add(UserProfile profile) async {
-    if (current?.administrator != true) {
-      throw StateError('只有管理员可以添加用户');
-    }
-    _validateProfile(profile);
-    if (_profiles.any((item) => item.id == profile.id)) {
-      throw StateError('用户已存在');
-    }
-    _profiles = [..._profiles, profile];
-    await _write();
-    notifyListeners();
+  // The file's currentId is the next launch's default. A switch in another
+  // window must never give this window a different user's permissions.
+  UserProfile? _actingProfile(_ProfileSnapshot latest) =>
+      latest.profiles.where((item) => item.id == _currentId).firstOrNull;
+
+  void _publish(_ProfileSnapshot snapshot) {
+    _profiles = List.unmodifiable(snapshot.profiles);
+    _currentId = snapshot.currentId;
+    _loaded = true;
+    if (!_disposed) notifyListeners();
   }
 
-  Future<void> update(UserProfile profile) async {
-    if (current?.administrator != true) {
-      throw StateError('只有管理员可以修改用户权限');
-    }
-    _validateProfile(profile);
-    if (!_profiles.any((item) => item.id == profile.id)) {
+  Future<void> switchTo(String id) => Library.withLockedFile(_file, () async {
+    final latest = await _readLoaded();
+    if (!latest.profiles.any((profile) => profile.id == id)) {
       throw StateError('用户不存在');
     }
-    _profiles = [
-      for (final item in _profiles) item.id == profile.id ? profile : item,
-    ];
-    await _write();
-    notifyListeners();
+    final selected = (profiles: latest.profiles, currentId: id);
+    await _write(selected);
+    _publish(selected);
+  });
+
+  Future<void> add(UserProfile profile) => _edit(profile, adding: true);
+  Future<void> update(UserProfile profile) => _edit(profile, adding: false);
+
+  Future<void> _edit(UserProfile value, {required bool adding}) {
+    final previous = profile(value.id);
+    final edited = value.copyWith(
+      name: value.name.trim(),
+      sources: Set.unmodifiable(value.sources),
+    );
+    return Library.withLockedFile(_file, () async {
+      final latest = await _readLoaded();
+      final actor = _actingProfile(latest);
+      if (actor?.administrator != true) {
+        throw StateError(adding ? '只有管理员可以添加用户' : '只有管理员可以修改用户权限');
+      }
+      _validateProfile(edited);
+      final profiles = latest.profiles;
+      final index = profiles.indexWhere((item) => item.id == edited.id);
+      if (adding) {
+        if (index != -1) throw StateError('用户已存在');
+        profiles.add(edited);
+      } else {
+        if (index == -1) throw StateError('用户不存在');
+        // Apply only fields changed by this editor to the latest profile.
+        profiles[index] = profiles[index].copyWith(
+          name: previous?.name == edited.name ? null : edited.name,
+          administrator: previous?.administrator == edited.administrator
+              ? null
+              : edited.administrator,
+          sources: setEquals(previous?.sources, edited.sources)
+              ? null
+              : edited.sources,
+          allowDownloads: previous?.allowDownloads == edited.allowDownloads
+              ? null
+              : edited.allowDownloads,
+        );
+      }
+      await _write(latest);
+      _publish((profiles: profiles, currentId: actor!.id));
+    });
   }
 
   void _validateProfile(UserProfile profile) {
@@ -202,17 +246,22 @@ class ProfileStore extends ChangeNotifier {
     }
   }
 
-  Future<void> _write() async {
-    await _file.parent.create(recursive: true);
+  Future<void> _write(_ProfileSnapshot snapshot) async {
     final temp = File('${_file.path}.tmp');
     await temp.writeAsString(
       jsonEncode({
         'version': 1,
-        'currentId': _currentId,
-        'profiles': [for (final profile in _profiles) profile.toJson()],
+        'currentId': snapshot.currentId,
+        'profiles': [for (final profile in snapshot.profiles) profile.toJson()],
       }),
       flush: true,
     );
     await temp.rename(_file.path);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }

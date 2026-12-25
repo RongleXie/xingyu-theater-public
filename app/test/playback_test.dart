@@ -9,9 +9,11 @@ import 'package:video_player/video_player.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/hongguo.dart';
 import 'package:xingyu/media.dart';
+import 'package:xingyu/media_proxy.dart';
 import 'package:xingyu/online.dart';
 import 'package:xingyu/playback.dart';
 import 'package:xingyu/main.dart';
+import 'package:xingyu/proxy_settings.dart';
 import 'package:xingyu/system_media_session.dart';
 
 class _Source implements OnlineSource {
@@ -21,6 +23,29 @@ class _Source implements OnlineSource {
   Future<Uri> resolve(Episode episode) => lookup(episode);
   @override
   Future<List<Drama>> load() => throw UnimplementedError();
+}
+
+class _DelayedRelay extends MediaProxyServer {
+  _DelayedRelay() : super(const ProxySettings());
+
+  final opening = Completer<void>();
+  final pending = Completer<MediaProxyRoute>();
+
+  @override
+  Future<MediaProxyRoute> open(Uri url, Map<String, String> headers) {
+    opening.complete();
+    return pending.future;
+  }
+}
+
+class _Route implements MediaProxyRoute {
+  @override
+  final uri = Uri.http('127.0.0.1', '/fixture');
+  int closes = 0;
+  @override
+  Future<void> close() async {
+    closes++;
+  }
 }
 
 class _Player extends ValueNotifier<VideoPlayerValue>
@@ -182,6 +207,7 @@ class _RouteResolver implements MediaResolver {
 class _FakePlaybackMediaSession implements PlaybackMediaSession {
   PlaybackCommandHandler? onCommand;
   bool active = false;
+  int deactivations = 0;
   final snapshots = <SystemMediaSnapshot>[];
 
   @override
@@ -200,6 +226,7 @@ class _FakePlaybackMediaSession implements PlaybackMediaSession {
 
   @override
   Future<void> deactivate() async {
+    deactivations++;
     active = false;
     onCommand = null;
   }
@@ -232,6 +259,7 @@ void main() {
   tearDown(() async {
     await playback.close();
     playback.dispose();
+    await library.flush();
     library.dispose();
     await directory.delete(recursive: true);
   });
@@ -276,11 +304,14 @@ void main() {
       expect(opened.last, Uri.parse('https://example.test/main.mp4'));
     });
 
-    test('failed line switch keeps current decoder and successful switch replaces it', () async {
+    test('a late line failure leaves a newer line request alone', () async {
       playback.dispose();
       final first = _Player();
-      final second = _Player();
-      final backends = [first, second];
+      final stale = _Player()
+        ..waitFor = Completer<void>()
+        ..broken = true;
+      final newer = _Player()..waitFor = Completer<void>();
+      final backends = [first, stale, newer];
       final resolver = _RouteResolver();
       final route = Episode.online(
         id: 'route-1',
@@ -295,18 +326,18 @@ void main() {
         networkFactory: (_) => backends.removeAt(0),
       );
       await playback.select(route);
-      expect(first.value.isPlaying, isTrue);
-
-      resolver.failBackup = true;
-      await playback.selectLine('backup');
-      expect(first.closed, isFalse);
-      expect(playback.episode?.id, route.id);
-      expect(playback.lineError, contains('备用线路不可用'));
-
-      resolver.failBackup = false;
-      await playback.selectLine('backup');
+      final changing = playback.selectLine('backup');
+      await stale.started.future;
+      final latest = playback.selectLine('other');
+      await newer.started.future;
+      stale.waitFor!.complete();
+      await changing;
+      expect(playback.lineError, isNull);
+      expect(stale.disposalAttempts, 1);
+      newer.waitFor!.complete();
+      await latest;
       expect(first.closed, isTrue);
-      expect(playback.selectedLineId, 'backup');
+      expect(playback.selectedLineId, 'other');
       expect(playback.playing, isTrue);
     });
 
@@ -456,6 +487,224 @@ void main() {
       playback.updateCatalog(catalog.mergeOnline([collection]));
     }
 
+    for (final switchEpisode in [false, true]) {
+      test(
+        'late relay releases only its own decoder, switch = $switchEpisode',
+        () async {
+          playback.dispose();
+          final relay = _DelayedRelay();
+          final route = _Route();
+          final stale = _Player();
+          final current = _Player();
+          playback = Playback(
+            library,
+            catalog,
+            mediaProxy: relay,
+            resolver: _RouteResolver(),
+            factory: (_) => current,
+            networkFactory: (_) => stale,
+          );
+          final owner = await library.beginProgressSession(first.id);
+          final selecting = playback.select(first);
+          await relay.opening.future;
+          if (switchEpisode) {
+            await playback.select(episodes.first);
+          } else {
+            await playback.close();
+          }
+          relay.pending.complete(route);
+          await selecting;
+          expect(route.closes, 1);
+          expect(stale.disposalAttempts, 1);
+          expect(stale.started.isCompleted, isFalse);
+          expect(current.closed, isFalse);
+          expect(playback.phase, switchEpisode ? 'playing' : 'idle');
+          expect(playback.episode, switchEpisode ? episodes.first : null);
+          expect(
+            await library.saveProgressForSession(first.id, 6, owner.revision),
+            isTrue,
+          );
+          if (switchEpisode) {
+            await playback.seek(7);
+            expect(library.progress[episodes.first.id], 7);
+          }
+        },
+      );
+    }
+
+    test(
+      'superseded preloads cannot clear a fresh request or open a decoder',
+      () async {
+        final old = Completer<Uri>();
+        final fresh = Completer<Uri>();
+        useSource((e) => e == first ? old.future : fresh.future);
+        await playback.select(episodes.first);
+        final preparing = playback.preload(first);
+        expect(playback.preloadingEpisodeId, first.id);
+        final selecting = playback.select(episodes[1]);
+        expect(playback.preloading, isFalse);
+        expect(playback.preloadingEpisodeId, isNull);
+        await selecting;
+        final preparingNext = playback.preload(second);
+        old.complete(file);
+        await preparing;
+        expect(playback.preloadingEpisodeId, second.id);
+        expect(playback.preloading, isTrue);
+        expect(opened, isEmpty);
+        await playback.close();
+        expect(playback.preloading, isFalse);
+        expect(playback.preloadingEpisodeId, isNull);
+        fresh.complete(nextFile);
+        await preparingNext;
+        expect(opened, isEmpty);
+        expect(playback.phase, 'idle');
+      },
+    );
+
+    test('local preload bypasses the resolver and hands off its initialized decoder', () async {
+      playback.dispose();
+      final resolver = _RouteResolver();
+      final next = queue[1];
+      playback = Playback(
+        library,
+        catalog,
+        resolver: resolver,
+        factory: (_) => queue.removeAt(0),
+        networkFactory: (_) => throw StateError('unexpected network request'),
+      );
+      await playback.select(episodes.first);
+      await playback.preload(episodes[1]);
+      expect(next.value.isInitialized, isTrue);
+      expect(next.plays, 0);
+      await playback.next();
+      expect(next.plays, 1);
+      expect(queue, hasLength(1));
+      expect(resolver.calls, 0);
+    });
+
+    test(
+      'a stopped preload cannot overwrite a prepared decoder on reopen',
+      () async {
+        final stale = queue[1]..waitFor = Completer<void>();
+        final fresh = _Player();
+        queue.add(fresh);
+        await playback.select(episodes.first);
+        final preparing = playback.preload(episodes[1]);
+        await stale.started.future;
+        await playback.handleSystemCommand(PlaybackCommand.stop);
+        expect(playback.preloading, isFalse);
+        await playback.select(episodes.first);
+        await playback.preload(episodes[1]);
+        stale.waitFor!.complete();
+        await preparing;
+        expect(stale.disposalAttempts, 1);
+        await playback.next();
+        expect(fresh.plays, 1);
+        expect(playback.playing, isTrue);
+      },
+    );
+
+    test(
+      'download playback ignores remote plans and retries only the file',
+      () async {
+        playback.dispose();
+        final download = await File('${directory.path}/episode.mp4')
+            .writeAsBytes([1, 2, 3]);
+        final resolver = _RouteResolver();
+        final prepared = _Player();
+        final offline = _Player();
+        final files = <File>[];
+        var networkOpens = 0;
+        playback = Playback(
+          library,
+          catalog.mergeOnline([collection]),
+          resolver: resolver,
+          factory: (_) => _Player(),
+          networkFactory: (_) {
+            networkOpens++;
+            return prepared;
+          },
+          fileFactory: (file) {
+            files.add(file);
+            if (files.length == 1) return _Player()..broken = true;
+            return offline;
+          },
+        );
+        await library.saveProgress(first.id, 4);
+        await playback.select(episodes.first);
+        await playback.preload(first);
+        expect(prepared.value.isInitialized, isTrue);
+        await playback.select(
+          first,
+          offlineFile: download,
+          plan: MediaPlan(episodeId: first.id, url: file),
+        );
+        expect(prepared.closed, isTrue);
+        expect(playback.isOfflineFile, isTrue);
+        expect(playback.error, contains('下载文件'));
+        await playback.play();
+        expect(playback.playing, isTrue);
+        expect(playback.position, 4);
+        await playback.seek(8);
+        await playback.selectLine('backup');
+        await playback.preload(second);
+        await playback.next();
+        expect(playback.episode, first);
+        expect(files, [download, download]);
+        await playback.close();
+        expect(playback.isOfflineFile, isFalse);
+        final reopened = Library(File('${directory.path}/library.json'));
+        addTearDown(reopened.dispose);
+        await reopened.load();
+        expect(reopened.progress[first.id], 8);
+        await download.delete();
+        await playback.select(first, offlineFile: download);
+        await playback.play();
+        expect(playback.error, contains('下载文件'));
+        expect(playback.error, isNot(contains(directory.path)));
+        expect(files, hasLength(2));
+        expect(resolver.calls, 1);
+        expect(networkOpens, 1);
+      },
+    );
+
+    test(
+      'download completion and system track controls stay offline',
+      () async {
+        playback.dispose();
+        final path = File('${directory.path}/video.mp4');
+        await path.writeAsBytes([1]);
+        final resolver = _RouteResolver();
+        final backend = queue.first;
+        playback = Playback(
+          library,
+          catalog.mergeOnline([collection]),
+          resolver: resolver,
+          fileFactory: (_) => queue.removeAt(0),
+          networkFactory: (_) => throw StateError('unexpected network request'),
+        )..autoNext = true;
+        await playback.select(first, offlineFile: path);
+        backend.value = backend.value.copyWith(
+          isCompleted: true,
+          isPlaying: false,
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(playback.episode, first);
+        await playback.handleSystemCommand(PlaybackCommand.next);
+        expect(playback.episode, first);
+        await playback.select(second, offlineFile: path);
+        await playback.handleSystemCommand(PlaybackCommand.previous);
+        expect(playback.episode, second);
+        expect(resolver.calls, 0);
+        await playback.close();
+        await path.writeAsBytes([]);
+        await playback.select(first, offlineFile: path);
+        expect(playback.error, contains('下载文件'));
+        expect(queue, hasLength(1));
+        expect(resolver.calls, 0);
+      },
+    );
+
     test(
       'resolved URLs follow the active catalog and persist by episode ID',
       () async {
@@ -585,10 +834,16 @@ void main() {
         await library.saveProgress(first.id, 4);
         final owner = await other.beginProgressSession(first.id);
         final broken = _Player()..broken = true;
-        final failed = Playback(library, catalog, factory: (_) => broken);
+        final failed = Playback(
+          library,
+          catalog,
+          resolver: _RouteResolver(),
+          networkFactory: (_) => broken,
+        );
         addTearDown(failed.dispose);
         await failed.select(first);
         expect(failed.phase, 'failed');
+        expect(broken.started.isCompleted, isTrue);
         expect(
           await other.saveProgressForSession(first.id, 5, owner.revision),
           isTrue,
@@ -602,10 +857,16 @@ void main() {
       await library.saveProgress(first.id, 4);
       final owner = await other.beginProgressSession(first.id);
       final backend = _Player()..failPlay = true;
-      final failed = Playback(library, catalog, factory: (_) => backend);
+      final failed = Playback(
+        library,
+        catalog,
+        resolver: _RouteResolver(),
+        networkFactory: (_) => backend,
+      );
       addTearDown(failed.dispose);
       await failed.select(first);
       expect(failed.phase, 'failed');
+      expect(backend.plays, 1);
       expect(
         await other.saveProgressForSession(first.id, 5, owner.revision),
         isTrue,
@@ -755,6 +1016,201 @@ void main() {
     await reopened.load();
     expect(reopened.progress[episode.id], 2);
   });
+  test(
+    'pausing cannot turn an unchanged stale reading into progress',
+    () async {
+      playback.dispose();
+      var now = Duration.zero;
+      final episode = episodes.first;
+      final backend = queue.first;
+      playback = Playback(
+        library,
+        catalog,
+        factory: (_) => backend,
+        elapsed: () => now,
+      );
+      await playback.select(episode);
+      await playback.seek(2);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 12),
+      );
+      now += const Duration(seconds: 12);
+      await playback.pause();
+      expect(library.progress[episode.id], 2);
+      await playback.play();
+      backend.value = backend.value.copyWith(
+        position: const Duration(milliseconds: 12050),
+      );
+      await playback.close();
+      expect(library.progress[episode.id], 12);
+    },
+  );
+  test(
+    'an early keyframe cannot lower progress or block a later clock',
+    () async {
+      playback.dispose();
+      var now = Duration.zero;
+      final episode = episodes.first;
+      final backend = queue.first;
+      playback = Playback(
+        library,
+        catalog,
+        factory: (_) => backend,
+        elapsed: () => now,
+      );
+      await library.saveProgress(episode.id, 6);
+      await playback.select(episode);
+      expect(playback.positionMilliseconds, 6000);
+      backend.value = backend.value.copyWith(
+        position: const Duration(milliseconds: 5999),
+      );
+      await playback.pause();
+      expect(playback.positionMilliseconds, 5999);
+      expect(library.progress[episode.id], 6);
+      await playback.seek(6);
+      await playback.play();
+      backend.value = backend.value.copyWith(
+        position: const Duration(milliseconds: 5820),
+        isBuffering: true,
+      );
+      expect(playback.buffering, isTrue);
+      now += const Duration(seconds: 9);
+      backend.value = backend.value.copyWith(isBuffering: false);
+      now += const Duration(milliseconds: 1300);
+      backend.value = backend.value.copyWith(
+        position: const Duration(milliseconds: 7120),
+      );
+      expect(playback.positionMilliseconds, 7120);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 15),
+      );
+      await playback.pause();
+      await playback.close();
+      expect(library.progress[episode.id], 7);
+    },
+  );
+  for (final rate in [1.0, 2.0]) {
+    test('pause and close save a short post-seek interval at $rate×', () async {
+      playback.dispose();
+      var now = Duration.zero;
+      final episode = episodes.first;
+      final backend = queue.first;
+      playback = Playback(
+        library,
+        catalog,
+        factory: (_) => backend,
+        elapsed: () => now,
+      );
+      await playback.select(episode);
+      await playback.changeSpeed(rate);
+      await playback.seek(10);
+      now += const Duration(seconds: 3);
+      final expected = 10 + (3 * rate).round();
+      backend.value = backend.value.copyWith(
+        position: Duration(seconds: expected),
+      );
+      await playback.pause();
+      expect(library.progress[episode.id], expected);
+      now += const Duration(seconds: 30);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 27),
+      );
+      await playback.close();
+      final reopened = Library(File('${directory.path}/library.json'));
+      addTearDown(reopened.dispose);
+      await reopened.load();
+      expect(reopened.progress[episode.id], expected);
+    });
+  }
+  test('seek guard counts playing intervals at each confirmed speed', () async {
+    playback.dispose();
+    var now = Duration.zero;
+    final episode = episodes.first;
+    final backend = queue.first;
+    playback = Playback(
+      library,
+      catalog,
+      factory: (_) => backend,
+      elapsed: () => now,
+    );
+    await playback.select(episode);
+    await playback.seek(2);
+    now += const Duration(seconds: 2);
+    await playback.pause();
+    now += const Duration(seconds: 30);
+    await playback.changeSpeed(2);
+    await playback.play();
+    now += const Duration(seconds: 3);
+    await playback.changeSpeed(1);
+    now += const Duration(seconds: 2);
+    backend.value = backend.value.copyWith(
+      position: const Duration(seconds: 12),
+    );
+    await playback.pause();
+    expect(library.progress[episode.id], 12);
+    await playback.play();
+    backend.value = backend.value.copyWith(
+      position: const Duration(seconds: 17),
+    );
+    await playback.close();
+    expect(library.progress[episode.id], 12);
+  });
+
+  test(
+    'stopping during a slow save cannot deactivate a reopened session',
+    () async {
+      final memory = _MemoryLibrary();
+      final session = _FakePlaybackMediaSession();
+      final player = Playback(
+        memory,
+        catalog,
+        factory: (_) => _Player(),
+        systemMediaSession: session,
+      );
+      addTearDown(memory.dispose);
+      addTearDown(player.dispose);
+      await player.select(episodes.first);
+      final writing = memory.writing = Completer<void>();
+      final stop = session.dispatch(PlaybackCommand.stop);
+      expect(player.phase, 'idle');
+      final reopening = player.select(episodes[1]);
+      writing.complete();
+      await Future.wait([stop, reopening]);
+      expect(session.active, isTrue);
+      expect(session.deactivations, 0);
+      expect(player.phase, 'playing');
+      await session.dispatch(PlaybackCommand.pause);
+      expect(player.phase, 'paused');
+      await player.close();
+    },
+  );
+  test(
+    'a failed decoder cannot claim progress while waiting for storage',
+    () async {
+      final memory = _MemoryLibrary();
+      final backend = _Player();
+      final player = Playback(memory, catalog, factory: (_) => backend);
+      addTearDown(memory.dispose);
+      addTearDown(player.dispose);
+      final id = episodes.first.id;
+      final owner = await memory.beginProgressSession(id);
+      final gate = memory.starting = Completer<void>();
+      final selecting = player.select(episodes.first);
+      await backend.started.future;
+      await Future<void>.delayed(Duration.zero);
+      expect(player.loading, isTrue);
+      expect(backend.plays, 1);
+      backend.value = VideoPlayerValue.erroneous('decoder failed');
+      gate.complete();
+      await selecting;
+      expect(player.phase, 'failed');
+      expect(backend.disposalAttempts, 1);
+      expect(
+        await memory.saveProgressForSession(id, 7, owner.revision),
+        isTrue,
+      );
+    },
+  );
   for (final switchEpisode in [false, true]) {
     test('cancel a queued session, switch = $switchEpisode', () async {
       final l = _MemoryLibrary();
@@ -1060,7 +1516,7 @@ void main() {
     await playback.select(episodes.first);
     first.value = first.value.copyWith(isCompleted: true, isPlaying: false);
     await second.started.future.timeout(const Duration(seconds: 3));
-    while (!playback.playing) {
+    while (playback.loading || !playback.playing) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     expect(playback.episode, episodes[1]);

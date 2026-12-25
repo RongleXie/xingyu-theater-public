@@ -378,8 +378,10 @@ extension _Screens on _LoungeState {
   );
 
   Widget screen() {
-    final d = preview ?? detail!;
-    final e = player.episode!;
+    final d = offlineDrama ?? preview ?? detail;
+    final e = player.episode;
+    if (d == null || e == null) return const SizedBox.shrink();
+    final offline = offlineDrama != null;
     final togglePlay = player.playing ? player.pause : player.play;
     final show = controlsVisible || !player.playing;
     return Listener(
@@ -426,7 +428,7 @@ extension _Screens on _LoungeState {
                                   focus: true,
                                 ),
                                 link(
-                                  '返回详情',
+                                  offline ? '返回设置' : '返回详情',
                                   back,
                                   key: const ValueKey('returnPlaybackDetail'),
                                   icon: Icons.arrow_back,
@@ -454,7 +456,9 @@ extension _Screens on _LoungeState {
                     ),
                     alignment: Alignment.topLeft,
                     child: link(
-                      preview == null
+                      offline
+                          ? '${d.title}   /   ${e.title} · 离线播放'
+                          : preview == null
                           ? '${d.title}   /   ${e.title}'
                           : '${d.title}   /   红果首集试看',
                       back,
@@ -527,13 +531,21 @@ extension _Screens on _LoungeState {
                                 '进 5 秒',
                                 () => player.seek(player.position + 5),
                               ),
+                              if (!offline)
+                                link(
+                                  '下一集',
+                                  preview != null || e == d.episodes.last
+                                      ? null
+                                      : player.next,
+                                ),
                               link(
-                                '下一集',
-                                preview != null || e == d.episodes.last
-                                    ? null
-                                    : player.next,
+                                offline
+                                    ? '返回设置'
+                                    : preview == null
+                                    ? '选集'
+                                    : '返回详情',
+                                back,
                               ),
-                              link(preview == null ? '选集' : '返回详情', back),
                               speedControl(),
                               capabilityControl(
                                 AppCapability.pip,

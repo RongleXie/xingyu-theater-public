@@ -21,12 +21,22 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('xingyu-stream-');
     final file = File.fromUri(dir.uri.resolve('library.json'));
     final persisted = Library(file);
+    Playback? nativePlayer;
     addTearDown(() async {
       try {
+        await nativePlayer?.close();
         await persisted.load();
       } finally {
         persisted.dispose();
-        if (await dir.exists()) await dir.delete(recursive: true);
+        // On Windows the last native handle can outlive the widget frame.
+        for (var i = 0; await dir.exists(); i++) {
+          try {
+            await dir.delete(recursive: true);
+          } on FileSystemException catch (error) {
+            if (i == 10 || error.osError?.errorCode != 32) rethrow;
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+        }
       }
     });
 
@@ -125,7 +135,7 @@ void main() {
     final official = find.byKey(const ValueKey('hgOfficial'));
     final preview = find.byKey(const ValueKey('hgPreview'));
     final details = find.byType(HongguoDetails);
-    Playback activePlayer() => t
+    Playback activePlayer() => nativePlayer = t
         .widgetList<ListenableBuilder>(find.byType(ListenableBuilder))
         .map((builder) => builder.listenable)
         .whereType<Playback>()
@@ -255,9 +265,31 @@ void main() {
       restored,
       inInclusiveRange(checkpoint.seconds - 1, checkpoint.seconds + 2),
     );
-    for (var i = 0; i < 15 && resumedPlayer.position <= restored; i++) {
+    // A seek first publishes its requested position. Only distinct native
+    // clock updates past that point prove that decoding has resumed.
+    final startMs = resumedPlayer.positionMilliseconds;
+    var previousMs = startMs;
+    var advances = 0;
+    for (var i = 1; i <= 75; i++) {
       await t.pump(const Duration(milliseconds: 200));
+      expect(resumedPlayer.episode?.id, checkpoint.episode);
+      expect(resumedPlayer.error, isNull);
+      final currentMs = resumedPlayer.positionMilliseconds;
+      if (currentMs > previousMs && currentMs > startMs) advances++;
+      previousMs = currentMs;
+      if (i % 15 == 0 || (advances >= 2 && currentMs >= startMs + 1000)) {
+        debugPrint(
+          'Live: Hongguo resume after ${i * 200} ms, clock $startMs -> $currentMs ms, '
+          'playing=${resumedPlayer.playing}, buffering=${resumedPlayer.buffering}',
+        );
+      }
+      if (advances >= 2 && currentMs >= startMs + 1000) break;
     }
+    expect(advances, greaterThanOrEqualTo(2));
+    expect(
+      resumedPlayer.positionMilliseconds,
+      greaterThanOrEqualTo(startMs + 1000),
+    );
     expect(resumedPlayer.position, greaterThan(restored));
     await tap(find.text('暂停'));
     await waitFor(find.text('播放'));

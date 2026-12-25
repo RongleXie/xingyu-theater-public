@@ -38,7 +38,7 @@ def inspect() -> dict:
     require(network_security, r"<base-config cleartextTrafficPermitted=\"false\"", "cleartext denied by default", checks)
     require(network_security, r"<domain includeSubdomains=\"false\">127\.0\.0\.1</domain>", "IPv4 loopback media relay allowed", checks)
     checks.append({
-        "name": "numeric loopback is not the Android relay allowlist",
+        "name": "localhost excluded from IPv4 relay allowlist",
         "passed": "<domain includeSubdomains=\"false\">localhost</domain>" not in network_security,
     })
     failures = [item["name"] for item in checks if not item["passed"]]

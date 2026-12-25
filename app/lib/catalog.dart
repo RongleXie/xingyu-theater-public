@@ -136,6 +136,38 @@ class Drama {
     );
   }
 
+  /// A download supplies display metadata only. The player receives the
+  /// separately verified file, never an asset path or a network fallback.
+  factory Drama.downloaded({
+    required String id,
+    required String title,
+    required String episodeId,
+    required String episodeTitle,
+    String sourceId = '',
+  }) {
+    final name = _text(title);
+    final episode = Episode._(
+      _id(episodeId),
+      _text(episodeTitle),
+      '',
+      null,
+      null,
+      null,
+      const [],
+      sourceId,
+    );
+    return Drama._(
+      _id(id),
+      name,
+      episode.title,
+      '离线下载',
+      name.toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
+      [episode],
+      null,
+      sourceId,
+    );
+  }
+
   final String id;
   final String title;
   final String summary;
@@ -299,8 +331,8 @@ class Preferences {
   final String hongguoRank, hongguoQuery;
   final bool hongguoAllRanks;
   final ProxySettings proxySettings;
-  factory Preferences.read(Object? raw) {
-    if (raw is! _Json) return const Preferences();
+  factory Preferences.read(Object? value, {ProxySettings? localProxy}) {
+    final raw = value is _Json ? value : const <String, dynamic>{};
     final columns = raw['columns'], gap = raw['gap'];
     const ranks = {
       'hot-real-drama',
@@ -331,7 +363,7 @@ class Preferences {
           ? rawQuery.trim()
           : '',
       hongguoAllRanks: raw['hongguoAllRanks'] == true,
-      proxySettings: ProxySettings.fromJson(raw['proxy']),
+      proxySettings: localProxy ?? ProxySettings.fromJson(raw['proxy']),
     );
   }
   Map<String, dynamic> toJson({bool includeProxySettings = true}) => {
@@ -453,18 +485,16 @@ class _LibrarySnapshot {
   int progressSessionSequence;
   Map<String, int> progressSessionOwners;
 
-  Map<String, Object?> toJson({bool includeProxySettings = true}) => {
+  Map<String, Object?> toJson({bool portable = false}) => {
     'version': 2,
-    'preferences': preferences.toJson(
-      includeProxySettings: includeProxySettings,
-    ),
+    'preferences': preferences.toJson(includeProxySettings: !portable),
     'history': history,
     'following': following.toList(),
     'favorites': favorites.toList(),
     'reserved': reserved.toList(),
     'progress': progress,
-    'progressSessionSequence': progressSessionSequence,
-    'progressSessionOwners': progressSessionOwners,
+    if (!portable) 'progressSessionSequence': progressSessionSequence,
+    if (!portable) 'progressSessionOwners': progressSessionOwners,
   };
 }
 
@@ -518,8 +548,10 @@ class Library extends ChangeNotifier {
 
   String get _absolutePath => _file!.absolute.path;
 
-  Future<T> _enqueue<T>(Future<T> Function() run, {String? path}) {
-    final key = path ?? _session ?? _absolutePath;
+  Future<T> _enqueue<T>(Future<T> Function() run) =>
+      _enqueueFor(_session ?? _absolutePath, run);
+
+  static Future<T> _enqueueFor<T>(Object key, Future<T> Function() run) {
     final next = (_queues[key] ?? Future<void>.value()).then((_) => run());
     final tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     _queues[key] = tail;
@@ -532,7 +564,7 @@ class Library extends ChangeNotifier {
   Future<void> flush() =>
       _queues[_session ?? _absolutePath] ?? Future<void>.value();
 
-  Future<RandomAccessFile> _acquireLock(String path) async {
+  static Future<RandomAccessFile> _acquireLock(String path) async {
     final file = File('$path.lock');
     // A timeout on a blocking OS lock would leave a pending acquisition.
     // Only retry acquisition, never replay the protected mutation.
@@ -553,12 +585,20 @@ class Library extends ChangeNotifier {
     }
   }
 
-  Future<T> _withFileLock<T>(
-    Future<T> Function() action, {
-    File? target,
-  }) async {
-    if (_session != null) return action();
-    final file = target ?? File(_absolutePath);
+  /// Profile metadata and sidecars use the same queue and lock retry policy
+  /// as libraries, with a distinct key and sibling lock for each file.
+  static Future<T> withLockedFile<T>(File target, Future<T> Function() action) {
+    final file = target.absolute;
+    return _enqueueFor(file.path, () => _withDiskLock(file, action));
+  }
+
+  Future<T> _withFileLock<T>(Future<T> Function() action) =>
+      _session != null ? action() : _withDiskLock(File(_absolutePath), action);
+
+  static Future<T> _withDiskLock<T>(
+    File file,
+    Future<T> Function() action,
+  ) async {
     await _LibraryOperation.directory.run(
       () => file.parent.create(recursive: true),
     );
@@ -598,10 +638,7 @@ class Library extends ChangeNotifier {
   Future<void> updateHongguoCache(Future<void> Function(File) update) {
     final file = hongguoCacheFile;
     if (file == null) return Future<void>.value();
-    return _enqueue(
-      () => _withFileLock(() => update(file), target: file),
-      path: file.path,
-    );
+    return withLockedFile(file, () => update(file));
   }
 
   Future<_LibrarySnapshot> _readSnapshot() async {
@@ -615,7 +652,15 @@ class Library extends ChangeNotifier {
     } on FileSystemException catch (error) {
       throw _LibraryFailure(_LibraryOperation.read, error);
     }
-    final data = _object(jsonDecode(utf8.decode(bytes)));
+    return _decodeSnapshot(_object(jsonDecode(utf8.decode(bytes))));
+  }
+
+  /// Imported state never chooses a proxy, claims a playback session, or
+  /// changes the destination's high-water mark for session revisions.
+  static _LibrarySnapshot _decodeSnapshot(
+    _Json data, {
+    _LibrarySnapshot? destination,
+  }) {
     final version = data.containsKey('version') ? data['version'] : 0;
     if (version is! int) throw const FormatException('不支持的个人片库版本');
     if (version > 2) throw const NewerLibraryVersion();
@@ -645,9 +690,9 @@ class Library extends ChangeNotifier {
               .take(8)
               .toList()
         : <String>[];
-    var sequence = 0;
+    var sequence = destination?.progressSessionSequence ?? 0;
     final owners = <String, int>{};
-    if (version == 2) {
+    if (version == 2 && destination == null) {
       final rawSequence = data['progressSessionSequence'];
       if (rawSequence is! int || rawSequence < 0) {
         throw const FormatException('播放会话序号无效');
@@ -664,7 +709,10 @@ class Library extends ChangeNotifier {
     }
     return _LibrarySnapshot(
       version: version,
-      preferences: Preferences.read(data['preferences']),
+      preferences: Preferences.read(
+        data['preferences'],
+        localProxy: destination?.preferences.proxySettings,
+      ),
       history: parsedHistory,
       following: following,
       favorites: favorites,
@@ -709,8 +757,9 @@ class Library extends ChangeNotifier {
   /// Export only user state. Download files and transient playback handles are
   /// intentionally excluded so the result remains portable JSON.
   Future<String> exportJson() => _enqueue(
-    () async =>
-        jsonEncode((await _readSnapshot()).toJson(includeProxySettings: false)),
+    () => _withFileLock(
+      () async => jsonEncode((await _readSnapshot()).toJson(portable: true)),
+    ),
   );
 
   /// Validate a complete import before replacing the current snapshot. The
@@ -720,21 +769,34 @@ class Library extends ChangeNotifier {
       if (_session != null) {
         throw StateError('临时片库不能导入到磁盘');
       }
-      final stamp = DateTime.now().microsecondsSinceEpoch;
-      final candidateFile = File('$_absolutePath.import-$stamp');
-      await _LibraryOperation.write.run(
-        () => candidateFile.writeAsString(json, flush: true),
+      final snapshot = _decodeSnapshot(
+        _object(jsonDecode(json)),
+        destination: await _readSnapshot(),
       );
-      try {
-        final candidate = Library(candidateFile);
-        final snapshot = await candidate._readSnapshot();
-        await _writeSnapshot(snapshot);
-        _publishSnapshot(snapshot);
-      } finally {
-        await candidateFile.delete().catchError((_) => candidateFile);
-      }
+      await _writeSnapshot(snapshot);
+      _publishSnapshot(snapshot);
     }),
   );
+
+  /// A one-time move to the administrator's local directory retains proxy
+  /// settings without putting credentials into the portable backup format.
+  Future<bool> migrateFrom(Library legacy) async {
+    if (_file == null || legacy._file == null) {
+      throw StateError('临时片库不能迁移');
+    }
+    final snapshot = await legacy._enqueue(
+      () => legacy._withFileLock(legacy._readSnapshot),
+    );
+    return _enqueue(
+      () => _withFileLock(() async {
+        if (await _file.exists()) return false;
+        snapshot.progressSessionOwners.clear();
+        await _writeSnapshot(snapshot);
+        _publishSnapshot(snapshot);
+        return true;
+      }),
+    );
+  }
 
   /// Only at startup, keep the same lock from diagnosis through quarantine.
   /// A second window may otherwise replace the damaged file before the rename.

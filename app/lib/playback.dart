@@ -32,6 +32,11 @@ PlaybackBackend videoBackendForTesting(VideoPlayerController controller) =>
 
 class _VideoBackend implements PlaybackBackend {
   _VideoBackend(Episode episode) : _controller = _open(episode.asset);
+  _VideoBackend.file(File file)
+    : _controller = VideoPlayerController.file(
+        file,
+        videoPlayerOptions: _options,
+      );
   _VideoBackend.network(Uri url, {Map<String, String> headers = const {}})
     : _controller = VideoPlayerController.networkUrl(
         url,
@@ -98,11 +103,8 @@ class _ProxiedBackend implements PlaybackBackend {
   late final Future<void> _disposal = _dispose();
 
   Future<void> _dispose() async {
-    try {
-      await _backend.dispose();
-    } finally {
-      await _route.close();
-    }
+    // A decoder waiting on a response must not keep that same route alive.
+    await Future.wait([_route.close(), Future<void>.sync(_backend.dispose)]);
   }
 
   @override
@@ -136,12 +138,40 @@ class _PendingProgress {
   final bool preserveOrder;
 }
 
+// Clock callbacks can arrive out of order after a seek. Keep the latest
+// plausible sample even when it has not reached the five-second save interval.
+class _SeekBarrier {
+  _SeekBarrier(this.position, this._at, this._rate)
+    : _limit = position.toDouble();
+
+  int position;
+  Duration _at;
+  Duration? _lastReading;
+  double _rate;
+  double _limit;
+
+  void sample(Duration now, VideoPlayerValue value, double rate) {
+    _limit +=
+        (now - _at).inMicroseconds * _rate / Duration.microsecondsPerSecond;
+    _at = now;
+    _rate = rate;
+    // Pause, buffering and speed notifications reuse the previous clock.
+    // Never reconsider a rejected sample just because time has passed.
+    if (_lastReading == value.position) return;
+    _lastReading = value.position;
+    final seconds = value.position.inSeconds;
+    if (seconds >= position && seconds <= _limit + 1) position = seconds;
+  }
+}
+
 /// The TV and its paired remote both operate this one playback session.
 class Playback extends ChangeNotifier with WidgetsBindingObserver {
   Playback(
     this._library,
     this._catalog, {
     PlaybackBackend Function(Episode)? factory,
+    PlaybackBackend Function(File)? fileFactory,
+    Duration Function()? elapsed,
     OnlineSource? source,
     HongguoSource? hongguo,
     this._resolver,
@@ -151,6 +181,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     PlaybackMediaSession? systemMediaSession,
     this.mediaProxy,
   }) : _factory = factory ?? _VideoBackend.new,
+       _fileFactory = fileFactory ?? _VideoBackend.file,
+       _elapsed = elapsed ?? _now,
        _source = source ?? const BlenderSource(),
        _hongguo = hongguo ?? const HongguoSource(),
        _systemMediaSession = systemMediaSession ?? createPlaybackMediaSession(),
@@ -171,6 +203,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool? _lastSystemMediaPlaying;
   Future<void>? _systemMediaSessionActivation;
   final PlaybackBackend Function(Episode) _factory;
+  final PlaybackBackend Function(File) _fileFactory;
+  static final _clock = Stopwatch()..start();
+  static Duration _now() => _clock.elapsed;
+  final Duration Function() _elapsed;
   final PlaybackBackend Function(Uri) _networkFactory;
   final PlaybackBackend Function(Uri, Map<String, String>)
   _networkFactoryWithHeaders;
@@ -204,11 +240,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   static const _deadline = Duration(seconds: 15);
   PlaybackBackend? _backend;
   Episode? _episode;
+  File? _offlineFile;
+  bool get isOfflineFile => _offlineFile != null;
   int _generation = 0;
   bool _disposed = false;
   bool _hidden = false;
   bool _loading = false;
-  bool _preloading = false;
   String? _preloadingEpisodeId;
   bool _autoplay = false;
   String? _error;
@@ -230,7 +267,6 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   SkipRange _skipRange = const SkipRange();
   bool _introSkipped = false;
   bool _outroSkipped = false;
-  MediaPlan? _pendingPlan;
   PlaybackBackend? _preparedBackend;
   String? _preparedEpisodeId;
   int _lineRequest = 0;
@@ -253,11 +289,17 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       : playing
       ? 'playing'
       : 'paused';
-  bool get preloading => _preloading;
+  bool get preloading => _preloadingEpisodeId != null;
   String? get preloadingEpisodeId => _preloadingEpisodeId;
   int _lastCheckpoint = 0;
-  int? _seekBarrier;
-  DateTime? _seekBarrierAt;
+  _SeekBarrier? _seekBarrier;
+  double _effectiveRate(VideoPlayerValue value) =>
+      value.isPlaying && !value.isBuffering ? _speed : 0;
+
+  void _sampleClock(VideoPlayerValue value) {
+    _seekBarrier?.sample(_elapsed(), value, _effectiveRate(value));
+  }
+
   static const speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
   double _speed = 1;
   double get speed => _speed;
@@ -346,6 +388,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       (_) {
         if (!active()) return;
         _speed = _desiredSpeed = speed;
+        _sampleClock(backend.value);
         finish(null);
       },
       onError: (Object _) async {
@@ -385,6 +428,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool get canRetrySave => _unsaved.isNotEmpty;
   int get generation => _generation;
   int get position => _backend?.value.position.inSeconds ?? 0;
+  int get positionMilliseconds => _backend?.value.position.inMilliseconds ?? 0;
+  bool get buffering => _backend?.value.isBuffering ?? false;
   int get duration => _backend?.value.duration.inSeconds ?? 0;
   Widget get surface => _loading || _backend == null || _error != null
       ? const SizedBox.shrink()
@@ -406,21 +451,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     }
     // A native clock sample may briefly precede the completed seek. Only an
     // explicit rewind, restart or completion may lower the saved checkpoint.
+    if (value.isCompleted) _seekBarrier = null;
+    _sampleClock(value);
     final seconds = value.isCompleted
         ? 0
-        : position.clamp(_lastCheckpoint, duration);
-    if (value.isCompleted) {
-      _seekBarrier = null;
-      _seekBarrierAt = null;
-    }
-    if (_seekBarrier case final target?) {
-      final started = _seekBarrierAt;
-      final elapsed = started == null
-          ? 0
-          : DateTime.now().difference(started).inSeconds;
-      final allowed = value.isPlaying ? target + elapsed + 1 : target + 1;
-      if (seconds < target || seconds > allowed) return _saving;
-    }
+        : (_seekBarrier?.position ?? position).clamp(_lastCheckpoint, duration);
     _lastCheckpoint = seconds;
     if (_temporaryNotices.containsKey(id)) {
       return _saving = _temporary!
@@ -501,11 +536,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _onEvent() {
+    final token = _generation;
     final value = _backend?.value;
     if (_disposed || value == null) return;
     if (value.hasError) {
       assert(() {
-        debugPrint("Native playback failure: ${value.errorDescription}");
+        debugPrint('Native playback failure during decoder callback');
         return true;
       }());
       _fail(_generation);
@@ -516,6 +552,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(_updateSystemMediaState());
     }
     if (_loading || !value.isInitialized) return;
+    _sampleClock(value);
     if (!_introSkipped) {
       final target = _skipRange.targetIntro(position);
       if (target != null) {
@@ -534,13 +571,18 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     }
     final completedNow = !_wasComplete && value.isCompleted;
     _wasComplete = value.isCompleted;
+    final checkpoint = _seekBarrier?.position ?? position;
     if (completedNow ||
-        (!value.isCompleted && (position - _lastCheckpoint).abs() >= 5)) {
+        (!value.isCompleted && (checkpoint - _lastCheckpoint).abs() >= 5)) {
       unawaited(_save());
     }
     notifyListeners();
-    if (completedNow && autoNext && !_hidden && _autoplay) {
-      final token = _generation;
+    if (completedNow &&
+        _current(token) &&
+        !isOfflineFile &&
+        autoNext &&
+        !_hidden &&
+        _autoplay) {
       scheduleMicrotask(() {
         if (_current(token) && _autoplay && !_hidden && autoNext) {
           unawaited(next());
@@ -572,11 +614,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         });
   }
 
-  void _fail(int token, [String message = '片源无法播放，请重试或更换剧集']) {
+  void _fail(int token, [String? message]) {
     if (!_current(token) || _error != null) return;
-    _error = message;
+    _error =
+        message ?? (isOfflineFile ? '下载文件无法播放，请检查文件或重新下载' : '片源无法播放，请重试或更换剧集');
     _loading = false;
     _autoplay = false;
+    _cancelPreparation();
     _release().ignore();
     unawaited(_deactivateSystemMediaSession());
     notifyListeners();
@@ -587,9 +631,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     int token, {
     bool startOver = false,
   }) async {
-    bool isCurrent() => _current(token);
+    bool isCurrent() => _current(token) && _backend != null && _error == null;
     void retireUnsavedSession() {
-      if (!startOver) return;
+      if (!startOver || !isCurrent()) return;
       // A restart creates a new owner and atomically removes the old
       // checkpoint. Never retry a queued value from the retired owner.
       _unsaved.remove(id);
@@ -613,7 +657,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         previous.revision,
         preserveOrder: true,
       );
-      if (!_current(token)) return null;
+      if (!isCurrent()) return null;
     }
     final pending = _unsaved[id];
     String reason;
@@ -632,7 +676,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         retireUnsavedSession();
         return session;
       } on FileSystemException catch (error) {
-        if (!_current(token)) return null;
+        if (!isCurrent()) return null;
         reason = libraryFailureMessage(error);
         // If only the lock or write failed, another window may have committed
         // a fresher checkpoint than the one visible at startup.
@@ -643,16 +687,16 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         snapshot.dispose();
       }
     }
-    if (!_current(token)) return null;
+    if (!isCurrent()) return null;
     final memory = _temporary ?? await Library.temporary();
-    if (!_current(token)) {
+    if (!isCurrent()) {
       if (!identical(memory, _temporary)) memory.dispose();
       return null;
     }
     _temporary = memory;
     _temporaryNotices[id] = '$reason。该集进度仅在本窗口有效';
     if (!startOver && seconds != null) await memory.saveProgress(id, seconds);
-    if (!_current(token)) return null;
+    if (!isCurrent()) return null;
     final session = await memory.beginProgressSession(
       id,
       isCurrent: isCurrent,
@@ -662,34 +706,77 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     return session;
   }
 
+  void _cancelPreparation({bool keepPrepared = false}) {
+    _lineRequest++;
+    _preloadingEpisodeId = null;
+    if (keepPrepared) return;
+    final stale = _preparedBackend;
+    _preparedBackend = null;
+    _preparedEpisodeId = null;
+    if (stale != null) Future<void>.sync(stale.dispose).ignore();
+  }
+
+  Future<MediaPlan> _resolve(Episode e, {String? lineId, int? quality}) async {
+    if (_resolver case final resolver?) {
+      final plan = await resolver.resolve(e, lineId: lineId, quality: quality);
+      if (plan.episodeId != e.id) {
+        throw const MediaResolutionFailure('播放地址与当前剧集不一致');
+      }
+      return plan;
+    }
+    if (e.mediaCandidates.isNotEmpty || lineId != null) {
+      final candidate = chooseMediaCandidate(
+        e.mediaCandidates,
+        lineId: lineId,
+        quality: quality,
+      );
+      if (candidate == null) {
+        throw const MediaResolutionFailure('当前线路没有可用媒体');
+      }
+      return MediaPlan(
+        episodeId: e.id,
+        url: candidate.url,
+        headers: candidate.headers,
+        quality: candidate.quality,
+        lineId: candidate.lineId,
+        subtitleUrls: candidate.subtitleUrls,
+      );
+    }
+    final url = await (e.id.startsWith('hg-')
+        ? _hongguo.resolve(e)
+        : _source.resolve(e));
+    return MediaPlan(episodeId: e.id, url: url);
+  }
+
+  String? get _preferredLine =>
+      _selectedLineId == 'default' ? null : _selectedLineId;
+
   Future<void> select(
     Episode e, {
     bool startOver = false,
     MediaPlan? plan,
+    File? offlineFile,
   }) async {
     if (_disposed) return;
-    if (plan != null) {
-      _pendingPlan = plan.episodeId == e.id ? plan : null;
-    }
-    if (_episode?.id != e.id) {
+    if (_episode?.id != e.id || isOfflineFile != (offlineFile != null)) {
       _selectedLineId = 'default';
       _selectedQuality = null;
       _lineError = null;
       _introSkipped = false;
       _outroSkipped = false;
     }
-    final hasPrepared = _preparedEpisodeId == e.id && _preparedBackend != null;
-    if (!hasPrepared && _preparedBackend != null) {
-      final stale = _preparedBackend!;
-      _preparedBackend = null;
-      _preparedEpisodeId = null;
-      stale.dispose().ignore();
-    }
-    if (!hasPrepared && _pendingPlan?.episodeId != e.id) _pendingPlan = null;
+    final verified = plan?.episodeId == e.id ? plan : null;
+    final hasPrepared =
+        offlineFile == null &&
+        verified == null &&
+        _preparedEpisodeId == e.id &&
+        _preparedBackend != null;
     final token = ++_generation;
+    _cancelPreparation(keepPrepared: hasPrepared);
     final saved = _save();
     final released = _release();
     _episode = e;
+    _offlineFile = offlineFile;
     _sessionRevision = null;
     _loading = true;
     _autoplay = !_hidden;
@@ -702,13 +789,14 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _speedNotice = null;
     _lastCheckpoint = 0;
     _seekBarrier = null;
-    _seekBarrierAt = null;
     _wasComplete = false;
     notifyListeners();
     await saved;
     final ready = await released.timeout(_deadline, onTimeout: () => false);
     if (!_current(token)) return;
     if (!ready) {
+      _cancelPreparation();
+      unawaited(_deactivateSystemMediaSession());
       _loading = _autoplay = false;
       _error = _releaseFailed is _VideoBackend
           ? '播放器释放失败，请重启应用'
@@ -716,44 +804,17 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
       return;
     }
-    // Resolve afresh on every selection (including retry). A failed or stale
-    // lookup must never take over another window's progress or start a decoder.
-    Uri? url;
-    Map<String, String> headers = const {};
-    if (!hasPrepared && e.remoteId != null) {
+    // A verified plan belongs only to this call. A retry must resolve afresh.
+    MediaPlan? media;
+    if (offlineFile == null && !hasPrepared && e.remoteId != null) {
       try {
-        final pending = _pendingPlan;
-        if (pending != null && pending.episodeId == e.id) {
-          _pendingPlan = null;
-          url = pending.url;
-          headers = pending.headers;
-        } else if (_resolver case final resolver?) {
-          final plan = await resolver
-              .resolve(
-                e,
-                lineId: _selectedLineId == 'default' ? null : _selectedLineId,
-                quality: _selectedQuality,
-              )
-              .timeout(_deadline);
-          url = plan.url;
-          headers = plan.headers;
-        } else if (e.mediaCandidates.isNotEmpty) {
-          final candidate = chooseMediaCandidate(
-            e.mediaCandidates,
-            lineId: _selectedLineId == 'default' ? null : _selectedLineId,
-            quality: _selectedQuality,
-          );
-          if (candidate == null) {
-            throw const MediaResolutionFailure('当前线路没有可用媒体');
-          }
-          url = candidate.url;
-          headers = candidate.headers;
-        } else {
-          final resolving = e.id.startsWith('hg-')
-              ? _hongguo.resolve(e)
-              : _source.resolve(e);
-          url = await resolving.timeout(_deadline);
-        }
+        media =
+            verified ??
+            await _resolve(
+              e,
+              lineId: _preferredLine,
+              quality: _selectedQuality,
+            ).timeout(_deadline);
       } catch (error) {
         if (!_current(token)) return;
         _lookupError = error;
@@ -768,17 +829,42 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       }
       if (!_current(token)) return;
     }
+    var stage = 'open';
     try {
-      final prepared = _preparedEpisodeId == e.id ? _preparedBackend : null;
+      final prepared = hasPrepared ? _preparedBackend : null;
       if (prepared != null) {
         _preparedBackend = null;
         _preparedEpisodeId = null;
       }
-      final backend =
-          prepared ??
-          (url == null ? _factory(e) : await _networkBackend(url, headers));
+      final PlaybackBackend backend;
+      if (offlineFile != null) {
+        final type = await FileSystemEntity.type(
+          offlineFile.path,
+          followLinks: false,
+        );
+        if (type != FileSystemEntityType.file ||
+            await offlineFile.length() == 0) {
+          _fail(token, '下载文件已丢失或损坏，请重新下载');
+          return;
+        }
+        if (!_current(token)) return;
+        backend = _fileFactory(offlineFile);
+      } else {
+        backend =
+            prepared ??
+            (media == null
+                ? _factory(e)
+                : await _networkBackend(media.url, media.headers));
+      }
+      // Opening a relay can await a socket bind. Never publish an obsolete
+      // decoder into the current slot, even briefly, or release its successor.
+      if (!_current(token)) {
+        await backend.dispose();
+        return;
+      }
       _backend = backend;
       backend.addListener(_onEvent);
+      stage = 'initialize';
       if (prepared == null) await backend.initialize().timeout(_deadline);
       if (!_current(token) || _backend != backend) return;
       final initial = backend.value;
@@ -786,7 +872,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
           initial.hasError ||
           initial.duration <= Duration.zero) {
         assert(() {
-          debugPrint('Invalid native player initialization: $initial');
+          debugPrint('Invalid native player initialization');
           return true;
         }());
         _fail(token);
@@ -798,11 +884,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
           ? _temporary!.progress[e.id] ?? 0
           : _library.progress[e.id] ?? 0;
       if (resumeHint > 0 && resumeHint < duration) {
+        stage = 'seek';
         await backend.seekTo(Duration(seconds: resumeHint)).timeout(_deadline);
         if (!_current(token) || _backend != backend) return;
         _lastCheckpoint = resumeHint;
       }
       if (_autoplay && !_hidden) {
+        stage = 'play';
         await _start(backend).timeout(_deadline);
         if (!_current(token) || _backend != backend) return;
         if (!backend.value.isPlaying) {
@@ -817,170 +905,145 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         session = started;
       } on ProgressSessionCancelled {
         return;
-      } catch (error, stack) {
+      } catch (error) {
+        if (!_current(token) || _backend != backend) return;
         assert(() {
           debugPrint(
             'Unable to begin playback progress session: ${error.runtimeType}',
           );
-          debugPrintStack(stackTrace: stack);
           return true;
         }());
-        if (_current(token)) {
-          _loading = _autoplay = false;
-          _error = error is NewerLibraryVersion
-              ? error.message
-              : '观看进度读取失败，请重试';
-          _release().ignore();
-          unawaited(_deactivateSystemMediaSession());
-          notifyListeners();
-        }
+        _fail(
+          token,
+          error is NewerLibraryVersion ? error.message : '观看进度读取失败，请重试',
+        );
         return;
       }
-      if (!_current(token)) return;
+      if (!_current(token) || _backend != backend) return;
       _sessionRevision = session.revision;
       if (_unsaved.isEmpty) _saveError = null;
       final resume = session.seconds;
       if (resume != resumeHint && resume >= 0 && resume < duration) {
+        stage = 'resume';
         await backend.seekTo(Duration(seconds: resume)).timeout(_deadline);
         if (!_current(token) || _backend != backend) return;
       }
-      _lastCheckpoint = resume;
+      _lastCheckpoint = resume >= 0 && resume < duration ? resume : 0;
       _loading = false;
       if (_autoplay && !_hidden) {
         await _applyDesiredSpeed(token);
       }
+      if (!_current(token) || _backend != backend) return;
       unawaited(_updateSystemMediaState(force: true));
-      if (_current(token)) notifyListeners();
-    } catch (error, stack) {
+      notifyListeners();
+    } catch (error) {
+      if (!_current(token)) return;
       assert(() {
-        debugPrint("Native player operation failed: $error");
-        debugPrintStack(stackTrace: stack);
+        debugPrint('Native player $stage failed: ${error.runtimeType}');
         return true;
       }());
       _fail(token);
     }
   }
 
-  Future<void> selectLine(String lineId, {int? quality}) async {
-    final current = episode;
-    if (current == null || _disposed || lineId.trim().isEmpty) return;
-    if (lineId == _selectedLineId && quality == _selectedQuality) return;
-    final token = _generation;
-    final request = ++_lineRequest;
-    PlaybackBackend? prepared;
+  Future<void> _prepare(
+    Episode e, {
+    required bool Function() active,
+    String? lineId,
+    int? quality,
+  }) async {
+    if (!active()) return;
+    final media = e.remoteId == null
+        ? null
+        : await _resolve(
+            e,
+            lineId: lineId,
+            quality: quality,
+          ).timeout(_deadline);
+    if (!active()) return;
+    final candidate = media == null
+        ? _factory(e)
+        : await _networkBackend(media.url, media.headers);
+    var retained = false;
     try {
-      MediaPlan? plan;
-      if (_resolver case final resolver?) {
-        plan = await resolver
-            .resolve(current, lineId: lineId, quality: quality)
-            .timeout(_deadline);
-      } else {
-        final candidate = chooseMediaCandidate(
-          current.mediaCandidates,
-          lineId: lineId,
-          quality: quality,
-        );
-        if (candidate != null) {
-          plan = MediaPlan(
-            episodeId: current.id,
-            url: candidate.url,
-            headers: candidate.headers,
-            quality: candidate.quality,
-            lineId: candidate.lineId,
-            subtitleUrls: candidate.subtitleUrls,
-          );
-        }
-      }
-      if (plan == null) throw const MediaResolutionFailure('当前线路不可用');
-      if (!_current(token) || request != _lineRequest) return;
-      prepared = await _networkBackend(plan.url, plan.headers);
-      await prepared.initialize().timeout(_deadline);
-      if (!prepared.value.isInitialized ||
-          prepared.value.hasError ||
-          prepared.value.duration <= Duration.zero) {
+      if (!active()) return;
+      await candidate.initialize().timeout(_deadline);
+      if (!active()) return;
+      final value = candidate.value;
+      if (!value.isInitialized ||
+          value.hasError ||
+          value.duration <= Duration.zero) {
         throw const MediaResolutionFailure('线路播放器无法初始化');
       }
-      if (!_current(token) || request != _lineRequest) {
-        await prepared.dispose();
-        return;
+      final previous = _preparedBackend;
+      _preparedBackend = candidate;
+      _preparedEpisodeId = e.id;
+      retained = true;
+      if (previous != null && !identical(previous, candidate)) {
+        Future<void>.sync(previous.dispose).ignore();
       }
-      _preparedBackend = prepared;
-      _preparedEpisodeId = current.id;
-      _lineError = null;
-      _selectedLineId = lineId;
-      _selectedQuality = quality;
-      _pendingPlan = plan;
-      await select(current);
-    } catch (error) {
-      await prepared?.dispose();
-      if (!_current(token)) return;
-      _lineError = error.toString();
-      notifyListeners();
+    } finally {
+      if (!retained) await candidate.dispose();
     }
   }
 
-  Future<void> preload(Episode e) async {
-    if (_disposed || _preloading || episode?.id == e.id) return;
+  Future<void> selectLine(String lineId, {int? quality}) async {
+    final current = episode;
+    if (current == null ||
+        current.remoteId == null ||
+        isOfflineFile ||
+        _disposed ||
+        _loading ||
+        lineId.trim().isEmpty) {
+      return;
+    }
+    if (lineId == _selectedLineId && quality == _selectedQuality) return;
     final token = _generation;
-    _preloading = true;
+    final request = ++_lineRequest;
+    bool active() => _current(token) && request == _lineRequest;
+    try {
+      await _prepare(current, active: active, lineId: lineId, quality: quality);
+    } catch (error) {
+      if (!active()) return;
+      _lineError = error is MediaResolutionFailure
+          ? error.message
+          : '切换线路失败，请重试';
+      notifyListeners();
+      return;
+    }
+    if (!active()) return;
+    _lineError = null;
+    _selectedLineId = lineId;
+    _selectedQuality = quality;
+    await select(current);
+  }
+
+  Future<void> preload(Episode e) async {
+    if (_disposed ||
+        _loading ||
+        _error != null ||
+        isOfflineFile ||
+        preloading ||
+        episode == null ||
+        episode?.id == e.id ||
+        _preparedEpisodeId == e.id) {
+      return;
+    }
+    final token = _generation;
+    bool active() => _current(token) && _preloadingEpisodeId == e.id;
     _preloadingEpisodeId = e.id;
     notifyListeners();
-    PlaybackBackend? prepared;
     try {
-      Uri? url;
-      Map<String, String> headers = const {};
-      if (_resolver case final resolver?) {
-        final plan = await resolver
-            .resolve(
-              e,
-              lineId: _selectedLineId == 'default' ? null : _selectedLineId,
-              quality: _selectedQuality,
-            )
-            .timeout(_deadline);
-        url = plan.url;
-        headers = plan.headers;
-      } else if (e.remoteId != null) {
-        if (e.mediaCandidates.isNotEmpty) {
-          final candidate = chooseMediaCandidate(
-            e.mediaCandidates,
-            lineId: _selectedLineId == 'default' ? null : _selectedLineId,
-            quality: _selectedQuality,
-          );
-          if (candidate == null) return;
-          url = candidate.url;
-          headers = candidate.headers;
-        } else {
-          url =
-              await (e.id.startsWith('hg-')
-                      ? _hongguo.resolve(e)
-                      : _source.resolve(e))
-                  .timeout(_deadline);
-        }
-      }
-      prepared = url == null
-          ? _factory(e)
-          : await _networkBackend(url, headers);
-      await prepared.initialize().timeout(_deadline);
-      if (!prepared.value.isInitialized ||
-          prepared.value.hasError ||
-          prepared.value.duration <= Duration.zero) {
-        throw const MediaResolutionFailure('下一集预加载失败');
-      }
-      if (!_current(token)) {
-        await prepared.dispose();
-        return;
-      }
-      final previous = _preparedBackend;
-      _preparedBackend = prepared;
-      _preparedEpisodeId = e.id;
-      if (previous != null && !identical(previous, prepared)) {
-        await previous.dispose();
-      }
+      await _prepare(
+        e,
+        active: active,
+        lineId: _preferredLine,
+        quality: _selectedQuality,
+      );
     } catch (_) {
-      await prepared?.dispose();
+      // Preloading is optional. Selecting the episode can resolve it afresh.
     } finally {
-      if (_generation == token) {
-        _preloading = false;
+      if (active()) {
         _preloadingEpisodeId = null;
         notifyListeners();
       }
@@ -1025,6 +1088,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _updateSystemMediaState({bool force = false}) async {
     if (!_systemMediaSessionActive) return;
+    final token = _generation;
     final current = episode;
     final backend = _backend;
     if (current == null || backend == null) return;
@@ -1049,6 +1113,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         ),
       );
     } catch (_) {
+      if (!_current(token) || _backend != backend) return;
       _lastSystemMediaPlaying = null;
       await _deactivateSystemMediaSession();
     }
@@ -1101,10 +1166,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final token = _generation;
     try {
       await operation(backend).timeout(_deadline);
-    } catch (error, stack) {
+    } catch (error) {
+      if (!_current(token) || _backend != backend) return;
       assert(() {
-        debugPrint("Native player operation failed: $error");
-        debugPrintStack(stackTrace: stack);
+        debugPrint('Native player control failed: ${error.runtimeType}');
         return true;
       }());
       _fail(token);
@@ -1120,14 +1185,15 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> play() async {
     final current = episode;
     if (current == null || _disposed || _hidden) return;
-    if (_error != null) return select(current);
+    if (_error != null) return select(current, offlineFile: _offlineFile);
     final token = _generation;
     _autoplay = true;
     await _run((backend) async {
       if (backend.value.isCompleted ||
           backend.value.position >= backend.value.duration) {
+        _seekBarrier = null;
+        _lastCheckpoint = 0;
         await backend.seekTo(Duration.zero);
-        if (_backend == backend) _lastCheckpoint = 0;
       }
       if (_backend == backend && _autoplay && !_hidden) await _start(backend);
     });
@@ -1158,15 +1224,18 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final target = seconds.clamp(0, duration).toInt();
     if (_backend == backend) {
       _lastCheckpoint = target;
-      _seekBarrier = target;
-      _seekBarrierAt = DateTime.now();
+      _seekBarrier = _SeekBarrier(
+        target,
+        _elapsed(),
+        _effectiveRate(backend.value),
+      );
     }
     await backend.seekTo(Duration(seconds: target));
   }, save: true);
 
   Future<void> next() async {
     final current = episode;
-    if (current == null) return;
+    if (current == null || isOfflineFile) return;
     for (final show in _catalog.items) {
       final index = show.episodes.indexWhere((e) => e.id == current.id);
       if (index < 0) continue;
@@ -1179,7 +1248,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> previous() async {
     final current = episode;
-    if (current == null) return;
+    if (current == null || isOfflineFile) return;
     for (final show in _catalog.items) {
       final index = show.episodes.indexWhere((e) => e.id == current.id);
       if (index > 0) await select(show.episodes[index - 1]);
@@ -1203,25 +1272,23 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> close() async {
     if (_disposed) return;
-    _generation++;
-    final prepared = _preparedBackend;
-    _preparedBackend = null;
-    _preparedEpisodeId = null;
-    _pendingPlan = null;
-    if (prepared != null) unawaited(prepared.dispose());
+    final token = ++_generation;
+    _cancelPreparation();
     final saved = _save();
     final released = _release();
     _episode = null;
+    _offlineFile = null;
     _sessionRevision = null;
     _loading = _autoplay = false;
     _error = null;
     _lookupError = null;
+    _lineError = null;
     _speedPending = false;
     _speedNotice = null;
     notifyListeners();
     await saved;
     await released.timeout(_deadline, onTimeout: () => false);
-    await _deactivateSystemMediaSession();
+    if (_current(token)) await _deactivateSystemMediaSession();
   }
 
   @override
@@ -1229,10 +1296,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _disposed = true;
     _generation++;
-    final prepared = _preparedBackend;
-    _preparedBackend = null;
-    _preparedEpisodeId = null;
-    if (prepared != null) unawaited(prepared.dispose());
+    _cancelPreparation();
     unawaited(_save());
     _temporary?.dispose();
     _release().ignore();

@@ -31,6 +31,7 @@ import 'source_adapter.dart';
 import 'update_manifest.dart';
 import 'update_store.dart';
 part 'bootstrap.dart';
+part 'lounge_downloads.dart';
 part 'lounge_remote.dart';
 part 'online_panel.dart';
 part 'search_panel.dart';
@@ -105,6 +106,8 @@ class Lounge extends StatefulWidget {
     required this.library,
     required this.html,
     this.storageNotice,
+    this.profileStore,
+    this.onProfileChanged,
     this.player,
     this.feed,
     this.source = const BlenderSource(),
@@ -116,6 +119,8 @@ class Lounge extends StatefulWidget {
   final Library library;
   final String html;
   final String? storageNotice;
+  final ProfileStore? profileStore;
+  final VoidCallback? onProfileChanged;
   final Playback? player;
   final HongguoFeed? feed;
   final OnlineSource source;
@@ -151,6 +156,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   int visibleCards = _cardBatch;
   String lastQuery = '';
   Drama? preview;
+  Drama? offlineDrama;
   late final RemoteServer remote = RemoteServer(
     snapshot: snapshot,
     command: command,
@@ -169,6 +175,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   );
   DownloadStore? downloads;
   ProfileStore? profiles;
+  bool _switchingProfile = false;
   Future<void>? _profilesLoading;
   bool _feedStarted = false;
   final search = TextEditingController();
@@ -209,18 +216,24 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     if (library.downloadsFile case final file?) {
       downloads = DownloadStore(
         file,
+        mediaDirectory: Directory.fromUri(
+          file.parent.uri.resolve('downloads/'),
+        ),
         proxySettings: library.preferences.proxySettings,
       );
       unawaited(
         downloads!.load().catchError((Object error) {
           if (mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text('下载任务读取失败：$error')));
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(const SnackBar(content: Text('下载任务读取失败，请检查存储目录')));
           }
         }),
       );
     }
-    if (library.profilesFile case final file?) {
+    profiles = widget.profileStore;
+    if (profiles == null && library.profilesFile != null) {
+      final file = library.profilesFile!;
       profiles = ProfileStore(file);
       _profilesLoading = profiles!.load();
     }
@@ -239,7 +252,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     player.addListener(playbackChanged);
     search.addListener(queryChanged);
     profiles?.addListener(profilesChanged);
-    if (profiles == null) {
+    if (_profilesLoading == null) {
       startAuthorizedFeed();
     } else {
       unawaited(
@@ -247,8 +260,9 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
           Object error,
         ) {
           if (mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text('用户资料加载失败：$error')));
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(const SnackBar(content: Text('用户资料加载失败，请检查存储目录')));
           }
         }),
       );
@@ -305,7 +319,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   }
 
   void profilesChanged() {
-    if (!mounted) return;
+    if (!mounted || _switchingProfile) return;
     setState(() {});
     startAuthorizedFeed();
   }
@@ -313,6 +327,13 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   bool wasPlaying = false;
   String? lastSpeedNotice;
   void playbackChanged() {
+    if (watching) {
+      if (player.episode == null) {
+        _leavePlayer();
+        return;
+      }
+      lastPlayedId = player.episode!.id;
+    }
     final notice = player.speedNotice;
     if (notice != lastSpeedNotice &&
         notice != null &&
@@ -572,24 +593,44 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     bool isPreview = false,
     bool startOver = false,
     MediaPlan? plan,
+    File? offlineFile,
   }) async {
-    if (_exitRequest != null) return;
+    if (_exitRequest != null || _switchingProfile) return;
     if (!watching) detailFocus = FocusManager.instance.primaryFocus;
     setState(() {
-      lastPlayedId = null;
+      lastPlayedId = e.id;
       preview = isPreview ? d : null;
+      offlineDrama = offlineFile != null ? d : null;
       if (!isPreview) hongguoDetail = null;
-      detail = isPreview ? null : d;
+      detail = isPreview || offlineFile != null ? null : d;
       watching = true;
       showRemote = false;
     });
     revealControls();
-    await player.select(e, startOver: startOver, plan: plan);
+    final selection = player.select(
+      e,
+      startOver: startOver,
+      plan: plan,
+      offlineFile: offlineFile,
+    );
+    final generation = player.generation;
+    await selection;
+    if (!mounted ||
+        !watching ||
+        _switchingProfile ||
+        generation != player.generation ||
+        player.episode?.id != e.id) {
+      return;
+    }
     final nextIndex = d.episodes.indexOf(e) + 1;
-    if (!isPreview && nextIndex > 0 && nextIndex < d.episodes.length) {
+    if (player.error == null &&
+        !isPreview &&
+        offlineFile == null &&
+        nextIndex > 0 &&
+        nextIndex < d.episodes.length) {
       unawaited(player.preload(d.episodes[nextIndex]));
     }
-    if (mounted && watching) revealControls();
+    revealControls();
   }
 
   void refresh(VoidCallback fn) => setState(fn);
@@ -740,133 +781,10 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> downloadsDialog() async {
-    final store = downloads;
-    if (profiles?.isLoaded != true) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('用户资料仍在加载')));
-      return;
-    }
-    if (profiles?.current?.allowDownloads == false) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('当前用户没有下载权限')));
-      return;
-    }
-    if (store == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('临时片库不支持下载任务')));
-      return;
-    }
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('下载任务'),
-        content: AnimatedBuilder(
-          animation: store,
-          builder: (context, _) => SizedBox(
-            width: 520,
-            child: store.jobs.isEmpty
-                ? const Text('还没有下载任务')
-                : ListView(
-                    shrinkWrap: true,
-                    children: [
-                      for (final job in store.jobs)
-                        ListTile(
-                          title: Text(job.episodeId),
-                          subtitle: Text(
-                            '${job.state.name} · ${job.bytes}/${job.total}',
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: job.state == DownloadState.downloading
-                                    ? '暂停'
-                                    : '开始或续传',
-                                icon: Icon(
-                                  job.state == DownloadState.downloading
-                                      ? Icons.pause
-                                      : Icons.play_arrow,
-                                ),
-                                onPressed: () => unawaited(
-                                  job.state == DownloadState.downloading
-                                      ? store.pause(job.id)
-                                      : store.download(job.id),
-                                ),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline),
-                                onPressed: () =>
-                                    unawaited(store.remove(job.id)),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> downloadEpisode(Drama drama, Episode episode) async {
-    final store = downloads;
-    if (store == null || profiles?.isLoaded != true) return;
-    if (profiles?.current?.allowDownloads == false) return;
-    if (!canAccessSource(drama.sourceId)) return;
-    try {
-      final candidate = chooseMediaCandidate(
-        episode.mediaCandidates,
-        lineId: player.selectedLineId == 'default'
-            ? null
-            : player.selectedLineId,
-      );
-      final plan = candidate != null
-          ? MediaPlan(
-              episodeId: episode.id,
-              url: candidate.url,
-              headers: candidate.headers,
-              quality: candidate.quality,
-              lineId: candidate.lineId,
-              subtitleUrls: candidate.subtitleUrls,
-            )
-          : drama.sourceId == 'hongguo'
-          ? await widget.hongguo.resolvePlan(episode)
-          : MediaPlan(
-              episodeId: episode.id,
-              url: await widget.source.resolve(episode),
-              lineId: 'default',
-              quality: 720,
-            );
-      final root = library.downloadsFile!.parent;
-      final path =
-          '${root.path}${Platform.pathSeparator}downloads${Platform.pathSeparator}${episode.id}.mp4';
-      await store.enqueue(
-        id: episode.id,
-        episodeId: episode.id,
-        url: plan.url,
-        filePath: path,
-      );
-      await store.download(episode.id);
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('下载失败：$error')));
-      }
-    }
-  }
-
   Future<void> profilesDialog() async {
     final store = profiles;
-    if (store == null) return;
-    await showDialog<void>(
+    if (store == null || !store.isLoaded || _switchingProfile) return;
+    final selected = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('用户资料'),
@@ -887,18 +805,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                           onPressed: () => unawaited(editProfile(profile)),
                         )
                       : null,
-                  onTap: () async {
-                    await store.switchTo(profile.id);
-                    if (!context.mounted) return;
-                    Navigator.pop(context);
-                    runApp(
-                      Theater(
-                        libraryFile: store.libraryFileFor(profile.id),
-                        profilesFile: store.file,
-                        localOnly: widget.localOnly,
-                      ),
-                    );
-                  },
+                  onTap: () => Navigator.pop(context, profile.id),
                 ),
               if (store.canManageUsers)
                 TextButton.icon(
@@ -972,7 +879,13 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                     );
                     name.dispose();
                     sourceIds.dispose();
-                    if (profile != null) await store.add(profile);
+                    if (profile != null && mounted) {
+                      try {
+                        await store.add(profile);
+                      } catch (_) {
+                        _profileError('添加用户失败，请检查资料和存储权限');
+                      }
+                    }
                   },
                 ),
             ],
@@ -980,6 +893,46 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         ),
       ),
     );
+    if (!mounted ||
+        selected == null ||
+        selected == store.current?.id ||
+        _switchingProfile ||
+        _exitRequest != null) {
+      return;
+    }
+    final reload = widget.onProfileChanged;
+    if (reload == null) {
+      _profileError('当前窗口不支持切换用户');
+      return;
+    }
+    setState(() => _switchingProfile = true);
+    tick?.cancel();
+    hideTimer?.cancel();
+    try {
+      await Future.wait([
+        remote.stop(),
+        player.close(),
+        feed.flush(),
+        if (downloads != null) downloads!.pauseAll(),
+      ]);
+      await library.flush();
+      await downloads?.flush();
+      if (!mounted || _exitRequest != null) return;
+      if (player.canRetrySave) throw StateError('unsaved progress');
+      await store.switchTo(selected);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _switchingProfile = false);
+      _profileError('切换用户失败，仍在使用原资料，请检查存储权限后重试');
+      return;
+    }
+    if (mounted) reload();
+  }
+
+  void _profileError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> editProfile(UserProfile profile) async {
@@ -1035,11 +988,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         ),
       );
       if (edited != null) await profileStore.update(edited);
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('保存用户权限失败：$error')));
-      }
+    } catch (_) {
+      _profileError('保存用户权限失败，请检查资料和存储权限');
     } finally {
       sourceIds.dispose();
     }
@@ -1250,6 +1200,21 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     }
   }
 
+  void _leavePlayer() {
+    hideTimer?.cancel();
+    setState(() {
+      watching = false;
+      wasPlaying = false;
+      preview = null;
+      offlineDrama = null;
+    });
+    if (showRemote) {
+      remoteFocus = detailFocus;
+    } else if (detail == null) {
+      restore(detailFocus);
+    }
+  }
+
   void back() {
     if (showRemote) {
       setState(() => showRemote = false);
@@ -1258,14 +1223,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
       return;
     }
     if (watching) {
-      hideTimer?.cancel();
-      lastPlayedId = player.episode?.id;
-      setState(() {
-        watching = false;
-        preview = null;
-      });
+      _leavePlayer();
       unawaited(player.close());
-      if (detail == null) restore(detailFocus);
       return;
     }
     if (showingDetail) {
@@ -1354,7 +1313,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     search.dispose();
     downloads?.dispose();
     profiles?.removeListener(profilesChanged);
-    profiles?.dispose();
+    if (widget.profileStore == null) profiles?.dispose();
     onlineSearch.dispose();
     if (identical(FlutterError.onError, _installedFlutterError)) {
       FlutterError.onError = _previousFlutterError;
@@ -1369,6 +1328,8 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => _exitRequest != null
       ? const Scaffold(body: Center(child: Text('正在退出…')))
+      : _switchingProfile
+      ? const Scaffold(body: Center(child: Text('正在切换用户…')))
       : loungeView();
 
   Widget loungeView() => Listener(
