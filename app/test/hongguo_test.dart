@@ -391,7 +391,7 @@ void main() {
   test(
     'network and empty-page failures stay retryable and keep episode context',
     () async {
-      expect(hongguoUnavailable(const TimeoutException('slow')), isTrue);
+      expect(hongguoUnavailable(TimeoutException('slow')), isTrue);
       expect(hongguoUnavailable(const SocketException('offline')), isTrue);
       expect(hongguoUnavailable(HandshakeException('tls')), isTrue);
       expect(
