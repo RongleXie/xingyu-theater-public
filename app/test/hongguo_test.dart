@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xingyu/catalog.dart';
@@ -387,21 +388,34 @@ void main() {
     expect(hongguoUnavailable(const HongguoChallenge()), isTrue);
   });
 
-  test('network and empty-page failures stay retryable and keep episode context', () async {
-    expect(hongguoUnavailable(const TimeoutException('slow')), isTrue);
-    expect(hongguoUnavailable(const SocketException('offline')), isTrue);
-    expect(hongguoUnavailable(const HandshakeException('tls')), isTrue);
-    expect(hongguoUnavailable(const HttpException('reset')), isTrue);
+  test(
+    'network and empty-page failures stay retryable and keep episode context',
+    () async {
+      expect(hongguoUnavailable(const TimeoutException('slow')), isTrue);
+      expect(hongguoUnavailable(const SocketException('offline')), isTrue);
+      expect(hongguoUnavailable(const HandshakeException('tls')), isTrue);
+      expect(
+        hongguoUnavailable(const HttpException('connection reset')),
+        isTrue,
+      );
+      expect(
+        hongguoUnavailable(const HttpException('invalid response')),
+        isFalse,
+      );
 
-    final first = (await HongguoSource(
-      fetch: (_) async => _html(_series()),
-    ).detail('123')).episodes.first;
-    final source = HongguoSource(fetch: (_) async => '');
-    await expectLater(source.resolve(first), throwsA(isA<HongguoStructureError>()));
-    expect(first.id, 'hg-123-1');
-    expect(first.remoteId, '123');
-    expect(first.sourceUrl.toString(), _first);
-  });
+      final first = (await HongguoSource(
+        fetch: (_) async => _html(_series()),
+      ).detail('123')).episodes.first;
+      final source = HongguoSource(fetch: (_) async => '');
+      await expectLater(
+        source.resolve(first),
+        throwsA(isA<HongguoStructureError>()),
+      );
+      expect(first.id, 'hg-123-1');
+      expect(first.remoteId, '123');
+      expect(first.sourceUrl.toString(), _first);
+    },
+  );
 
   test('never infer a media URL or accept a different identity', () async {
     final first = (await HongguoSource(

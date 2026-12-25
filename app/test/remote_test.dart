@@ -242,31 +242,38 @@ void main() {
     expect(actions, isEmpty);
   });
 
-  test('a slow command rejects overlap and accepts a retry after completion', () async {
-    final gate = Completer<void>();
-    server = RemoteServer(
-      html: '<html>星屿剧场</html>',
-      snapshot: () => state,
-      command: (action, episode, generation) async {
-        actions.add(action);
-        await gate.future;
-        state['playing'] = true;
-      },
-    );
-    addTearDown(server.stop);
-    await server.start(InternetAddress.loopbackIPv4);
-    link = Uri.parse(server.pairingUrl);
-    await pair();
-    state['episode'] = 'one';
-    state['generation'] = 1;
-    final first = post('command', body: {'action': 'play', 'generation': 1});
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    await post('command', body: {'action': 'play', 'generation': 1}, status: 409);
-    gate.complete();
-    await first;
-    await post('command', body: {'action': 'play', 'generation': 1});
-    expect(actions, ['play', 'play']);
-  });
+  test(
+    'a slow command rejects overlap and accepts a retry after completion',
+    () async {
+      final gate = Completer<void>();
+      server = RemoteServer(
+        html: '<html>星屿剧场</html>',
+        snapshot: () => state,
+        command: (action, episode, generation) async {
+          actions.add(action);
+          await gate.future;
+          state['playing'] = true;
+        },
+      );
+      addTearDown(server.stop);
+      await server.start(InternetAddress.loopbackIPv4);
+      link = Uri.parse(server.pairingUrl);
+      await pair();
+      state['episode'] = 'one';
+      state['generation'] = 1;
+      final first = post('command', body: {'action': 'play', 'generation': 1});
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await post(
+        'command',
+        body: {'action': 'play', 'generation': 1},
+        status: 409,
+      );
+      gate.complete();
+      await first;
+      await post('command', body: {'action': 'play', 'generation': 1});
+      expect(actions, ['play', 'play']);
+    },
+  );
 
   test('expired pairing is not advertised', () async {
     await start(expiredPin: true);

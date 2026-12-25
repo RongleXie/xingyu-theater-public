@@ -139,7 +139,10 @@ bool hongguoUnavailable(Object error) => switch (error) {
   TimeoutException() ||
   SocketException() ||
   HandshakeException() ||
-  HttpException() => true,
+  HttpException(:final message) => RegExp(
+    r'(connection|connect|reset|closed|timed out|timeout|network|socket)',
+    caseSensitive: false,
+  ).hasMatch(message),
   HongguoHttpError(:final status) =>
     const {404, 408, 410, 429}.contains(status) ||
         status >= 500 && status < 600,
