@@ -138,7 +138,7 @@ bool hongguoUnavailable(Object error) => switch (error) {
   HongguoStructureError(unavailable: true) ||
   TimeoutException() ||
   SocketException() ||
-  HandshakeException() ||
+  HandshakeException() => true,
   HttpException(:final message) => RegExp(
     r'(connection|connect|reset|closed|timed out|timeout|network|socket)',
     caseSensitive: false,

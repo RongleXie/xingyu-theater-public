@@ -393,13 +393,13 @@ void main() {
     () async {
       expect(hongguoUnavailable(const TimeoutException('slow')), isTrue);
       expect(hongguoUnavailable(const SocketException('offline')), isTrue);
-      expect(hongguoUnavailable(const HandshakeException('tls')), isTrue);
+      expect(hongguoUnavailable(HandshakeException('tls')), isTrue);
       expect(
-        hongguoUnavailable(const HttpException('connection reset')),
+        hongguoUnavailable(HttpException('connection reset')),
         isTrue,
       );
       expect(
-        hongguoUnavailable(const HttpException('invalid response')),
+        hongguoUnavailable(HttpException('invalid response')),
         isFalse,
       );
 
