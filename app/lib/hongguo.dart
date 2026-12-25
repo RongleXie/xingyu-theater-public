@@ -137,7 +137,9 @@ bool hongguoUnavailable(Object error) => switch (error) {
   HongguoChallenge() ||
   HongguoStructureError(unavailable: true) ||
   TimeoutException() ||
-  SocketException() => true,
+  SocketException() ||
+  HandshakeException() ||
+  HttpException() => true,
   HongguoHttpError(:final status) =>
     const {404, 408, 410, 429}.contains(status) ||
         status >= 500 && status < 600,

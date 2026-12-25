@@ -22,7 +22,7 @@ summary{display:flex;align-items:center;gap:13px;cursor:pointer;list-style:none}
 <div class="row controls"><button id="back5" disabled>退 5 秒</button><button id="toggle" disabled>播放</button><button id="forward5" disabled>进 5 秒</button><button id="next" disabled>下一集</button></div><div class="row controls"><label for="speed">倍速</label><select id="speed" aria-label="播放倍速"><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></div>
 </div>
 </section>
-<p id="message" role="alert"></p><button id="retry" hidden>重新连接</button>
+<p id="message" role="status" aria-live="polite"></p><button id="retry" hidden>重新连接</button>
 <section class="library" id="library" hidden>
 <button id="go">⌕　搜索剧名或拼音首字母</button><div id="shelves"></div>
 <h2 id="heading">选集</h2><div id="boards"></div><input type="search" id="query" placeholder="搜索剧名、题材或拼音首字母" aria-label="搜索剧集" maxlength="100" autocomplete="off">
@@ -213,6 +213,8 @@ function render(data) {
   const phase = data.phase || (data.playing ? 'playing' : 'paused');
   el('mode').textContent = !show ? '电视遥控' : ({loading:'电视正在加载',failed:'播放失败',playing:'电视正在播放',paused:'播放已暂停'})[phase];
   if (phase === 'failed') el('subtitle').textContent = data.error || '请重试或切换剧集';
+  const notice = data.error || data.lineError || data.saveError || data.speedNotice || data.temporaryNotice || (data.preloading ? '正在准备下一集' : '');
+  el('message').textContent = notice;
   el('toggle').textContent = data.speedPending ? '取消倍速' : (({failed:'重试',loading:'加载中',playing:'暂停'})[phase] || '播放');
   el('next').dataset.last = show && show.episodes[show.episodes.length-1].id === data.episode ? 'yes' : 'no';
   el('bar').max = data.duration || 1;

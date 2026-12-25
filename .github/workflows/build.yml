@@ -64,6 +64,10 @@ jobs:
           $info = flutter --version --machine | ConvertFrom-Json
           if ($info.frameworkRevision -ne '493b58a7f990b9f69491a0116208c713946ece77') { throw 'Flutter revision mismatch' }
           flutter pub get --enforce-lockfile
+      - name: Check Android acceptance contract
+        id: android_acceptance
+        if: runner.os == 'Linux'
+        run: python3 tool/android_acceptance.py --output build/android-acceptance.json
       - name: Configure release signing
         if: inputs.release_signing
         shell: pwsh
@@ -182,7 +186,16 @@ jobs:
         run: |
           flutter build apk --release --target-platform android-arm,android-arm64 --split-per-abi
           bash tool/check_apks.sh
-          python3 tool/release_manifest.py android
+      - name: Upload Android acceptance evidence
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-acceptance
+          path: app/build/android-acceptance.json
+          if-no-files-found: error
+      - name: Record Android release manifest
+        if: runner.os == 'Linux'
+        run: python3 tool/release_manifest.py android
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
