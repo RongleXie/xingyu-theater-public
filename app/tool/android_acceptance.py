@@ -36,10 +36,10 @@ def inspect() -> dict:
     require(pubspec, r"remote_web/index\.html", "remote web asset", checks)
     require(pubspec, r"assets/catalog\.json", "catalog asset", checks)
     require(network_security, r"<base-config cleartextTrafficPermitted=\"false\"", "cleartext denied by default", checks)
-    require(network_security, r"<domain includeSubdomains=\"false\">localhost</domain>", "localhost media relay allowed", checks)
+    require(network_security, r"<domain includeSubdomains=\"false\">127\.0\.0\.1</domain>", "IPv4 loopback media relay allowed", checks)
     checks.append({
         "name": "numeric loopback is not the Android relay allowlist",
-        "passed": "<domain includeSubdomains=\"false\">127.0.0.1</domain>" not in network_security,
+        "passed": "<domain includeSubdomains=\"false\">localhost</domain>" not in network_security,
     })
     failures = [item["name"] for item in checks if not item["passed"]]
     return {

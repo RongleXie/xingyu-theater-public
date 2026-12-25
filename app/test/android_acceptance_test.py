@@ -20,4 +20,4 @@ def test_android_acceptance_report() -> None:
     assert report["passed"] is True
     assert "安装并启动 Android APK" in report["device_required"]
     assert "media playback service type" in report["ci_proven"]
-    assert "localhost media relay allowed" in report["ci_proven"]
+    assert "IPv4 loopback media relay allowed" in report["ci_proven"]

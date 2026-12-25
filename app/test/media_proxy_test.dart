@@ -43,7 +43,7 @@ void main() {
           Uri.parse('http://media.example.test/episode.mp4'),
           {'Referer': 'https://player.example.test/'},
         );
-        expect(route.uri.host, 'localhost');
+        expect(route.uri.host, '127.0.0.1');
         final request = await client.getUrl(route.uri);
         request.headers.set(HttpHeaders.rangeHeader, 'bytes=10-19');
         final response = await request.close();
