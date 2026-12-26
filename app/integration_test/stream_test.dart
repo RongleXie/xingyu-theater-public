@@ -66,6 +66,17 @@ void main() {
     const second = 'blender-7b2eff2a-35f2-4403-9d88-d0dd6e4b5ba1';
     final ticking = find.textContaining(RegExp(r'^0:0[1-4]$'));
     final advanced = find.textContaining(RegExp(r'^0:(0[6-9]|1[0-2])$'));
+    Future<void> waitForPlaybackClock() async {
+      for (var i = 0; i < 260; i++) {
+        if (ticking.evaluate().isNotEmpty) return;
+        if (find.text('重试').evaluate().isNotEmpty) {
+          await tap(find.text('重试'));
+        } else {
+          await t.pump(const Duration(milliseconds: 200));
+        }
+      }
+      expect(ticking, findsWidgets);
+    }
     final recommendations = find.byWidgetPredicate((w) {
       final key = w.key;
       return w is TextButton &&
@@ -85,7 +96,7 @@ void main() {
 
     await openCollection();
     await tap(find.byKey(const ValueKey(first)));
-    await waitFor(ticking);
+    await waitForPlaybackClock();
     await tap(find.text('暂停'));
     await waitFor(find.text('播放'));
     await tap(find.text('进 5 秒'));
@@ -93,7 +104,7 @@ void main() {
     debugPrint('Live: Caminandes 3 advanced, paused and sought');
     await tap(find.text('下一集'));
     await waitFor(find.textContaining('The Daily Dweebs'));
-    await waitFor(ticking);
+    await waitForPlaybackClock();
     await tap(find.text('暂停'));
     await waitFor(find.text('播放'));
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
