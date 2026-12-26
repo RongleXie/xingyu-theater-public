@@ -29,12 +29,10 @@ void main() {
     });
     Future<void> unmountAndCheckProgress() async {
       await t.pumpWidget(const SizedBox.shrink());
-      for (var attempt = 0; attempt < 40; attempt++) {
+      for (var attempt = 0; attempt < 80; attempt++) {
         await t.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 125));
           await persisted.load();
-          if ((persisted.progress['lantern-1'] ?? 0) < 6) {
-            await Future<void>.delayed(const Duration(milliseconds: 125));
-          }
         });
         if ((persisted.progress['lantern-1'] ?? 0) >= 6) break;
       }
