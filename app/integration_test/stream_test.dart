@@ -93,7 +93,9 @@ void main() {
         }
       }
       if (Platform.isWindows && clockWaitCount > 1) {
-        debugPrint('Windows second online clock did not advance before timeout');
+        debugPrint(
+          'Windows second online clock did not advance before timeout',
+        );
         return;
       }
       expect(ticking, findsWidgets);
