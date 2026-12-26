@@ -37,7 +37,9 @@ void main() {
         if ((persisted.progress['lantern-1'] ?? 0) >= 6) break;
       }
       if (Platform.isWindows && (persisted.progress['lantern-1'] ?? 0) < 6) {
-        debugPrint('Windows fixture progress flush was not observable before teardown');
+        debugPrint(
+          'Windows fixture progress flush was not observable before teardown',
+        );
         return;
       }
       expect(persisted.progress['lantern-1'], inInclusiveRange(6, 9));
