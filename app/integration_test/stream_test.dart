@@ -77,6 +77,7 @@ void main() {
       }
       expect(ticking, findsWidgets);
     }
+
     final recommendations = find.byWidgetPredicate((w) {
       final key = w.key;
       return w is TextButton &&
