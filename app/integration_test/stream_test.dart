@@ -66,11 +66,26 @@ void main() {
     const second = 'blender-7b2eff2a-35f2-4403-9d88-d0dd6e4b5ba1';
     final ticking = find.textContaining(RegExp(r'^0:0[1-4]$'));
     final advanced = find.textContaining(RegExp(r'^0:(0[6-9]|1[0-2])$'));
+    Future<void> retryPlayback() async {
+      final retry = find.widgetWithText(TextButton, '重试');
+      for (var i = 0; i < 30; i++) {
+        if (retry.evaluate().isNotEmpty &&
+            t.widget<TextButton>(retry.first).onPressed != null) {
+          await t.ensureVisible(retry.first);
+          await t.tap(retry.first, warnIfMissed: false);
+          await t.pump();
+          return;
+        }
+        await t.pump(const Duration(milliseconds: 200));
+      }
+      expect(retry, findsWidgets);
+    }
+
     Future<void> waitForPlaybackClock() async {
       for (var i = 0; i < 260; i++) {
         if (ticking.evaluate().isNotEmpty) return;
-        if (find.text('重试').evaluate().isNotEmpty) {
-          await tap(find.text('重试'));
+        if (find.widgetWithText(TextButton, '重试').evaluate().isNotEmpty) {
+          await retryPlayback();
         } else {
           await t.pump(const Duration(milliseconds: 200));
         }
