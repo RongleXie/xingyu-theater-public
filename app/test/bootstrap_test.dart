@@ -18,7 +18,7 @@ void main() {
   tearDown(() async {
     for (var attempt = 0; ; attempt++) {
       try {
-        if (profile.existsSync()) profile.deleteSync(recursive: true);
+        if (await profile.exists()) await profile.delete(recursive: true);
         return;
       } on FileSystemException catch (error) {
         if (attempt >= 60 || error.osError?.errorCode != 32) rethrow;
