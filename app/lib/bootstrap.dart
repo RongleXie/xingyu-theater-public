@@ -201,7 +201,8 @@ class _BootstrapState extends State<_Bootstrap> {
         return Lounge(
           key: ObjectKey(l),
           profileStore: _profiles,
-          onProfileChanged: _reloadProfile,
+          // A caller-supplied file is fixed, even with a separate profile list.
+          onProfileChanged: widget.libraryFile == null ? _reloadProfile : null,
           catalog: c,
           library: l,
           html: h,

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/main.dart';
+import 'package:xingyu/profile_store.dart';
 
 void main() {
   late Directory profile;
@@ -26,11 +27,7 @@ void main() {
     }
   });
 
-  Future<Library> launch(WidgetTester tester) async {
-    // Do not reuse asset futures from another test's fake async zone.
-    rootBundle.evict('assets/catalog.json');
-    rootBundle.evict('remote_web/index.html');
-    await tester.pumpWidget(Theater(libraryFile: file, localOnly: true));
+  Future<Lounge> waitForLounge(WidgetTester tester) async {
     // Alternate real disk completions with widget frames on the fake clock.
     for (var i = 0; i < 200 && find.byType(Lounge).evaluate().isEmpty; i++) {
       await tester.runAsync(
@@ -41,18 +38,79 @@ void main() {
     expect(find.byType(Lounge), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.text('热门剧'), findsOneWidget);
-    return tester.widget<Lounge>(find.byType(Lounge)).library;
+    return tester.widget<Lounge>(find.byType(Lounge));
+  }
+
+  Future<Lounge> mount(WidgetTester tester, Theater theater) async {
+    // Do not reuse asset futures from another test's fake async zone.
+    rootBundle.evict('assets/catalog.json');
+    rootBundle.evict('remote_web/index.html');
+    await tester.pumpWidget(theater);
+    return waitForLounge(tester);
+  }
+
+  Future<Library> launch(WidgetTester tester) async {
+    final lounge = await mount(
+      tester,
+      Theater(libraryFile: file, localOnly: true),
+    );
+    return lounge.library;
   }
 
   testWidgets('creates the profile directory and loads a fresh library', (
     tester,
   ) async {
     final library = await launch(tester);
+    expect(tester.widget<Lounge>(find.byType(Lounge)).onProfileChanged, isNull);
     expect(find.textContaining('仅在本窗口有效'), findsNothing);
     expect(find.textContaining('已备份'), findsNothing);
     expect(library.favorites, isEmpty);
     expect(file.parent.existsSync(), isTrue);
     expect(file.existsSync(), isFalse);
+  });
+
+  testWidgets('a profile list cannot enable switching a fixed library', (
+    tester,
+  ) async {
+    final profilesFile = File.fromUri(profile.uri.resolve('profiles.json'));
+    final store = ProfileStore(profilesFile);
+    await tester.runAsync(store.load);
+    store.dispose();
+    final lounge = await mount(
+      tester,
+      Theater(libraryFile: file, profilesFile: profilesFile, localOnly: true),
+    );
+    expect(lounge.profileStore!.current!.id, 'admin');
+    expect(lounge.onProfileChanged, isNull);
+  });
+
+  testWidgets('switching remounts the active library and survives restart', (
+    tester,
+  ) async {
+    final profilesFile = File.fromUri(profile.uri.resolve('profiles.json'));
+    final theater = Theater(profilesFile: profilesFile, localOnly: true);
+    final first = await mount(tester, theater);
+    final profiles = first.profileStore!;
+    final adminFile = profiles.libraryFileFor('admin');
+    await tester.runAsync(() async {
+      await first.library.setFavorite('roof', true);
+      await profiles.add(const UserProfile(id: 'guest', name: 'Guest'));
+      await profiles.switchTo('guest');
+    });
+    final original = adminFile.readAsBytesSync();
+    first.onProfileChanged!();
+    await tester.pump();
+    final guest = await waitForLounge(tester);
+    expect(guest.key, isNot(first.key));
+    expect(guest.profileStore!.current!.id, 'guest');
+    expect(guest.library.favorites, isEmpty);
+    await tester.runAsync(() => guest.library.setFavorite('tide', true));
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    final reopened = await mount(tester, theater);
+    expect(reopened.profileStore!.current!.id, 'guest');
+    expect(reopened.library.favorites, {'tide'});
+    expect(adminFile.readAsBytesSync(), original);
   });
 
   testWidgets('local-only restart keeps the migrated profile library', (
@@ -66,19 +124,11 @@ void main() {
     );
 
     Future<Library> launchProfile() async {
-      rootBundle.evict('assets/catalog.json');
-      rootBundle.evict('remote_web/index.html');
-      await tester.pumpWidget(
+      final lounge = await mount(
+        tester,
         Theater(profilesFile: profilesFile, localOnly: true),
       );
-      for (var i = 0; i < 200 && find.byType(Lounge).evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 15)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      expect(find.byType(Lounge), findsOneWidget);
-      return tester.widget<Lounge>(find.byType(Lounge)).library;
+      return lounge.library;
     }
 
     final migrated = await launchProfile();

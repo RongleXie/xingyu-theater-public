@@ -75,7 +75,10 @@ class MediaProxyServer {
         scheme: 'http',
         host: '127.0.0.1',
         port: server.port,
-        path: '/$token',
+        // Media Foundation selects its MP4 byte-stream handler from the URL
+        // suffix before it has seen the response headers. Keep the token as
+        // the route key and add a harmless hint for native Windows playback.
+        path: '/$token.mp4',
       ),
       () async {
         _routes.remove(token);
@@ -127,7 +130,10 @@ class MediaProxyServer {
       await _respond(request.response, HttpStatus.notFound);
       return;
     }
-    final source = _routes[segments.single];
+    final token = segments.single.endsWith('.mp4')
+        ? segments.single.substring(0, segments.single.length - 4)
+        : segments.single;
+    final source = _routes[token];
     if (source == null) {
       await _respond(request.response, HttpStatus.notFound);
       return;

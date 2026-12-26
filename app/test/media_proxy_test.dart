@@ -44,6 +44,7 @@ void main() {
           {'Referer': 'https://player.example.test/'},
         );
         expect(route.uri.host, '127.0.0.1');
+        expect(route.uri.path, endsWith('.mp4'));
         final request = await client.getUrl(route.uri);
         request.headers.set(HttpHeaders.rangeHeader, 'bytes=10-19');
         final response = await request.close();

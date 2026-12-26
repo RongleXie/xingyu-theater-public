@@ -1,11 +1,22 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:xingyu/download_store.dart';
 import 'package:xingyu/proxy_settings.dart';
+
+Future<DownloadState> _loadInIsolate(String path) => Isolate.run(() async {
+  final store = DownloadStore(File(path));
+  try {
+    await store.load();
+    return store.jobs.single.state;
+  } finally {
+    store.dispose();
+  }
+});
 
 void main() {
   late Directory directory;
@@ -42,6 +53,13 @@ void main() {
       filePath: media.path,
     );
     return media;
+  }
+
+  Future<DownloadStore> otherWindow() async {
+    final other = DownloadStore(File('${directory.path}/downloads.json'));
+    addTearDown(other.dispose);
+    await other.load();
+    return other;
   }
 
   test('5-9/20 stays resumable after failure and completes at 20', () async {
@@ -236,6 +254,162 @@ void main() {
     expect(job.title, '潮汐');
     expect(job.episodeTitle, '潮起');
     expect(job.dramaId, 'drama-1');
+  });
+
+  test('a stale window resumes only the latest representation', () async {
+    final requests = <String>[];
+    final url = await serve((request) {
+      requests.add(request.uri.path);
+      expect(request.headers.value(HttpHeaders.rangeHeader), 'bytes=5-');
+      request.response
+        ..statusCode = HttpStatus.partialContent
+        ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 5-9/10')
+        ..write(request.uri.path == '/new' ? 'YYYYY' : 'XXXXX')
+        ..close();
+    });
+    final media = await queue(url, prefix: 'AAAAA');
+    final staleRemover = await otherWindow();
+    final refreshed = await otherWindow();
+    final updatedUrl = url.replace(path: '/new');
+    await refreshed.enqueue(
+      id: 'video',
+      episodeId: 'episode-1',
+      url: updatedUrl,
+      filePath: media.path,
+    );
+    final part = File('${media.path}.part');
+    await part.writeAsString('BBBBB');
+    await refreshed.markProgress('video', bytes: 5, total: 10);
+    await refreshed.pause('video');
+    await expectLater(staleRemover.remove('video'), throwsStateError);
+    expect(await part.readAsString(), 'BBBBB');
+    await store.download('video');
+    expect(requests, ['/new']);
+    expect(await media.readAsString(), 'BBBBBYYYYY');
+    expect(store.jobs.single.state, DownloadState.completed);
+    expect((await otherWindow()).jobs.single.url, updatedUrl);
+  });
+
+  test('stale transitions and transfers cannot revive a deleted job', () async {
+    var requests = 0;
+    final url = await serve((request) {
+      requests++;
+      request.response
+        ..write('old')
+        ..close();
+    });
+    final media = await queue(url);
+    final stale = await otherWindow();
+    await (await otherWindow()).remove('video');
+    await expectLater(store.download('video'), throwsStateError);
+    await expectLater(stale.retry('video'), throwsStateError);
+    expect(requests, 0);
+    expect(await media.exists(), isFalse);
+    expect(await File('${media.path}.part').exists(), isFalse);
+    expect((await otherWindow()).jobs, isEmpty);
+  });
+
+  test('a failed write cannot leak into an unrelated commit', () async {
+    final url = Uri.parse('https://example.test/one.mp4');
+    await queue(url);
+    final other = await otherWindow();
+    final blocker = Directory('${directory.path}/downloads.json.tmp');
+    await blocker.create();
+    await expectLater(
+      store.fail('video', 'failed'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(store.jobs.single.state, DownloadState.queued);
+    await blocker.delete();
+    await other.remove('video');
+    await store.enqueue(
+      id: 'second',
+      episodeId: 'episode-2',
+      url: url,
+      filePath: '${directory.path}/second.mp4',
+    );
+    expect((await otherWindow()).jobs.single.id, 'second');
+  });
+
+  test(
+    'loading an abandoned transfer preserves its available prefix',
+    () async {
+      await queue(Uri.parse('https://example.test/one.mp4'));
+      await store.markProgress('video', bytes: 4, total: 10);
+      final recovered = (await otherWindow()).jobs.single;
+      expect(recovered.state, DownloadState.paused);
+      expect(recovered.bytes, 5);
+      expect(recovered.total, 10);
+      expect((await otherWindow()).jobs.single.state, DownloadState.paused);
+    },
+  );
+
+  test('load and competing mutations leave a live transfer alone', () async {
+    final started = Completer<void>();
+    final finish = Completer<void>();
+    final url = await serve((request) async {
+      final response = request.response
+        ..bufferOutput = false
+        ..contentLength = 10
+        ..write('12345');
+      await response.flush();
+      await finish.future;
+      response
+        ..write('67890')
+        ..close();
+    });
+    final media = await queue(url, prefix: '');
+    store.addListener(() {
+      if (store.jobs.first.bytes == 5 && !started.isCompleted) {
+        started.complete();
+      }
+    });
+    final transfer = store.download('video');
+    try {
+      await started.future.timeout(const Duration(seconds: 5));
+      final other = await otherWindow();
+      expect(other.jobs.single.state, DownloadState.downloading);
+      if (Platform.isWindows) {
+        // A separate isolate cannot see the in-memory lock registry.
+        final path = '${directory.path}/downloads.json';
+        expect(await _loadInIsolate(path), DownloadState.downloading);
+      }
+      await other.pauseAll();
+      await expectLater(other.download('video'), throwsStateError);
+      await expectLater(other.remove('video'), throwsStateError);
+      await expectLater(
+        other.enqueue(
+          id: 'video',
+          episodeId: 'episode-1',
+          url: url.replace(path: '/different'),
+          filePath: media.path,
+        ),
+        throwsStateError,
+      );
+      await expectLater(
+        other.enqueue(
+          id: 'alias',
+          episodeId: 'episode-2',
+          url: url,
+          filePath: media.path,
+        ),
+        throwsFormatException,
+      );
+      await other.enqueue(
+        id: 'second',
+        episodeId: 'episode-2',
+        url: url,
+        filePath: '${directory.path}/second.mp4',
+      );
+      expect(other.jobs.first.state, DownloadState.downloading);
+    } finally {
+      finish.complete();
+      await transfer;
+    }
+    expect(await media.readAsString(), '1234567890');
+    final saved = await otherWindow();
+    expect(saved.jobs.map((e) => e.id), ['video', 'second']);
+    expect(saved.jobs.first.state, DownloadState.completed);
   });
 
   test('pausing an incomplete response saves the prefix and resumes', () async {

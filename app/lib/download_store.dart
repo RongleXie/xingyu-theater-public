@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'catalog.dart' show Library;
 import 'proxy_settings.dart';
 
 enum DownloadState { queued, downloading, paused, failed, completed }
@@ -52,6 +53,21 @@ class DownloadJob {
   bool get completed => state == DownloadState.completed;
   bool get active =>
       state == DownloadState.queued || state == DownloadState.downloading;
+
+  bool _sameTarget(DownloadJob other) =>
+      id == other.id &&
+      episodeId == other.episodeId &&
+      filePath == other.filePath &&
+      sourceId == other.sourceId &&
+      dramaId == other.dramaId;
+
+  bool _sameRecord(DownloadJob other) =>
+      _sameTarget(other) &&
+      updatedAt == other.updatedAt &&
+      state == other.state &&
+      url == other.url &&
+      bytes == other.bytes &&
+      total == other.total;
 
   DownloadJob copyWith({
     Uri? url,
@@ -147,8 +163,7 @@ class DownloadStore extends ChangeNotifier {
   final Directory _mediaDirectory;
   final ProxySettings proxySettings;
   final _jobs = <String, DownloadJob>{};
-  final _dirtyIds = <String>{};
-  final _deletedIds = <String>{};
+  static final _heldJobs = <String>{};
   Future<void> _tail = Future<void>.value();
   final _activeDownloads = <String, _ActiveDownload>{};
   bool _loaded = false;
@@ -187,6 +202,67 @@ class DownloadStore extends ChangeNotifier {
     return jobs;
   }
 
+  // A transfer owns its job until it has closed the partial file and saved
+  // the final state. The JSON lock is held separately, only during a commit.
+  // POSIX record locks alone do not exclude stores in the same process.
+  Future<T> _withJobLock<T>(String id, Future<T> Function() action) async {
+    final name = base64Url.encode(utf8.encode(id));
+    final file = File('${_file.absolute.path}.job-$name.lock');
+    final key = _normalize(file.path);
+    if (!_heldJobs.add(key)) throw _DownloadBusy();
+    try {
+      await file.parent.create(recursive: true);
+      final handle = await file.open(mode: FileMode.append);
+      try {
+        try {
+          await handle.lock(FileLock.exclusive);
+        } on FileSystemException catch (error) {
+          final code = error.osError?.errorCode;
+          if (Platform.isWindows
+              ? code == 32 || code == 33
+              : code == 11 || code == 13 || code == 35) {
+            throw _DownloadBusy();
+          }
+          rethrow;
+        }
+        return await action();
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      _heldJobs.remove(key);
+    }
+  }
+
+  // Never act on a stale row after acquiring the lock. Only a download may
+  // follow a refreshed URL, and only for the same episode and destination.
+  Future<T> _edit<T>(
+    String id,
+    Future<T> Function(DownloadJob? job) action, {
+    bool resumeLatest = false,
+  }) => _enqueue(() async {
+    await _ensureLoaded();
+    return _withJobLock(id, () async {
+      final expected = _jobs[id];
+      final saved = (await _readJobs())[id];
+      final matches = expected == null || saved == null
+          ? expected == saved
+          : resumeLatest
+          ? expected._sameTarget(saved)
+          : expected._sameRecord(saved);
+      if (!matches) {
+        if (saved == null) {
+          _jobs.remove(id);
+        } else {
+          _jobs[id] = saved;
+        }
+        _notify();
+        throw StateError('下载任务已变更，请重新操作');
+      }
+      return action(saved);
+    });
+  });
+
   Future<void> _ensureLoaded() async {
     if (_loaded) return;
     final saved = await _readJobs();
@@ -195,16 +271,31 @@ class DownloadStore extends ChangeNotifier {
       ..addAll(saved);
     for (final job in _jobs.values.toList()) {
       if (job.state != DownloadState.downloading) continue;
-      final part = File('${job.filePath}.part');
-      final bytes = await part.exists() ? await part.length() : job.bytes;
-      _jobs[job.id] = job.copyWith(
-        state: DownloadState.paused,
-        bytes: bytes,
-        error: '',
-      );
-      _dirtyIds.add(job.id);
+      try {
+        await _withJobLock(job.id, () async {
+          final latest = (await _readJobs())[job.id];
+          if (latest == null) {
+            _jobs.remove(job.id);
+            return;
+          }
+          _jobs[job.id] = latest;
+          if (latest.state != DownloadState.downloading) return;
+          final part = File('${latest.filePath}.part');
+          final bytes = await part.exists()
+              ? await part.length()
+              : latest.bytes;
+          await _save(
+            latest.copyWith(
+              state: DownloadState.paused,
+              bytes: bytes,
+              error: '',
+            ),
+          );
+        });
+      } on _DownloadBusy {
+        // Another window still owns this transfer. Only recover orphaned jobs.
+      }
     }
-    if (_dirtyIds.isNotEmpty) await _write();
     _loaded = true;
     _notify();
   }
@@ -220,12 +311,7 @@ class DownloadStore extends ChangeNotifier {
           job == null ||
           !job.completed ||
           saved == null ||
-          !saved.completed ||
-          saved.episodeId != job.episodeId ||
-          saved.filePath != job.filePath ||
-          saved.sourceId != job.sourceId ||
-          saved.dramaId != job.dramaId ||
-          saved.updatedAt != job.updatedAt) {
+          !saved._sameRecord(job)) {
         throw const DownloadPlaybackException('下载任务已变更或未完成，请重新打开下载列表');
       }
       final file = File(saved.filePath).absolute;
@@ -245,33 +331,24 @@ class DownloadStore extends ChangeNotifier {
   }
 
   Future<void> pauseAll() async {
-    final active = <String>{
-      ..._activeDownloads.keys,
-      for (final job in _jobs.values)
-        if (job.state == DownloadState.downloading) job.id,
-    };
-    await Future.wait([for (final id in active) pause(id)]);
+    await Future.wait([for (final id in _activeDownloads.keys) pause(id)]);
   }
 
   Future<void> flush() => _tail;
 
-  Future<void> _write() async {
-    await _file.parent.create(recursive: true);
-    final lockFile = File('${_file.path}.lock');
-    // The metadata directory can disappear during a paused transfer or
-    // profile cleanup. Recreate it immediately before opening the lock as
-    // well as before writing.
-    await lockFile.parent.create(recursive: true);
-    final lock = await lockFile.open(mode: FileMode.append);
-    try {
-      await lock.lock(FileLock.exclusive);
+  Future<void> _write(String id, DownloadJob? job) async {
+    await Library.withLockedFile(_file, () async {
       final merged = await _readJobs();
-      for (final id in _deletedIds) {
+      if (job == null) {
         merged.remove(id);
-      }
-      for (final id in _dirtyIds) {
-        final job = _jobs[id];
-        if (job != null) merged[id] = job;
+      } else {
+        if (!merged.containsKey(id) &&
+            merged.values.any(
+              (other) => _normalize(other.filePath) == _normalize(job.filePath),
+            )) {
+          throw const FormatException('下载文件已被其他任务使用');
+        }
+        merged[id] = job;
       }
       final temp = File('${_file.path}.tmp');
       await temp.writeAsString(
@@ -285,11 +362,8 @@ class DownloadStore extends ChangeNotifier {
       _jobs
         ..clear()
         ..addAll(merged);
-      _dirtyIds.clear();
-      _deletedIds.clear();
-    } finally {
-      await lock.close();
-    }
+    });
+    _notify();
   }
 
   Future<DownloadJob> enqueue({
@@ -301,13 +375,11 @@ class DownloadStore extends ChangeNotifier {
     String title = '',
     String episodeTitle = '',
     String dramaId = '',
-  }) => _enqueue(() async {
-    await _ensureLoaded();
+  }) => _edit(id, (current) async {
     _validateMediaPath(filePath);
     if ((url.scheme != 'http' && url.scheme != 'https') || url.host.isEmpty) {
       throw const FormatException('下载地址无效');
     }
-    final current = (await _readJobs())[id];
     if (current != null &&
         (current.episodeId != episodeId ||
             _normalize(current.filePath) != _normalize(filePath) ||
@@ -351,12 +423,7 @@ class DownloadStore extends ChangeNotifier {
     return job;
   });
 
-  Future<void> _save(DownloadJob job) async {
-    _jobs[job.id] = job;
-    _dirtyIds.add(job.id);
-    await _write();
-    _notify();
-  }
+  Future<void> _save(DownloadJob job) => _write(job.id, job);
 
   Future<void> pause(String id) async {
     final active = _activeDownloads[id];
@@ -377,9 +444,8 @@ class DownloadStore extends ChangeNotifier {
     String id, {
     required int bytes,
     required int total,
-  }) => _enqueue(() async {
-    await _ensureLoaded();
-    final job = _require(id);
+  }) => _edit(id, (job) async {
+    if (job == null) throw StateError('下载任务不存在');
     if (bytes < 0 || total < 0 || (total > 0 && bytes > total)) {
       throw RangeError('下载进度无效');
     }
@@ -406,22 +472,23 @@ class DownloadStore extends ChangeNotifier {
     if (current != null) return current.finished.future;
     final active = _ActiveDownload();
     _activeDownloads[id] = active;
-    return _enqueue(() async {
-      try {
-        await _download(id, active);
-      } finally {
-        if (identical(_activeDownloads[id], active)) {
-          _activeDownloads.remove(id);
-        }
-        if (!active.finished.isCompleted) active.finished.complete();
+    return _edit<void>(id, (job) async {
+      if (job == null) throw StateError('下载任务不存在');
+      if (job.completed) {
+        _jobs[id] = job;
+        _notify();
+        return;
       }
+      await _download(job, active);
+    }, resumeLatest: true).whenComplete(() {
+      if (identical(_activeDownloads[id], active)) {
+        _activeDownloads.remove(id);
+      }
+      if (!active.finished.isCompleted) active.finished.complete();
     });
   }
 
-  Future<void> _download(String id, _ActiveDownload active) async {
-    await _ensureLoaded();
-    var job = _require(id);
-    if (job.completed) return;
+  Future<void> _download(DownloadJob job, _ActiveDownload active) async {
     final destination = File(job.filePath);
     final part = File('${job.filePath}.part');
     final client = HttpClient()
@@ -562,9 +629,7 @@ class DownloadStore extends ChangeNotifier {
 
   Future<void> remove(String id) async {
     if (_activeDownloads.containsKey(id)) await pause(id);
-    await _enqueue(() async {
-      await _ensureLoaded();
-      final job = _jobs.remove(id);
+    await _edit(id, (job) async {
       if (job == null) return;
       for (final suffix in ['', '.part', '.part.restart']) {
         final file = File('${job.filePath}$suffix');
@@ -577,13 +642,9 @@ class DownloadStore extends ChangeNotifier {
           continue;
         }
       }
-      _deletedIds.add(id);
-      await _write();
-      _notify();
+      await _write(id, null);
     });
   }
-
-  DownloadJob _require(String id) => _jobs[id] ?? (throw StateError('下载任务不存在'));
 
   Future<void> _transition(
     String id,
@@ -592,9 +653,8 @@ class DownloadStore extends ChangeNotifier {
     int? total,
     String? error,
     bool clearError = false,
-  }) => _enqueue(() async {
-    await _ensureLoaded();
-    final job = _require(id);
+  }) => _edit(id, (job) async {
+    if (job == null) throw StateError('下载任务不存在');
     await _save(
       job.copyWith(
         state: state,
@@ -646,6 +706,10 @@ class DownloadStore extends ChangeNotifier {
     }
     super.dispose();
   }
+}
+
+class _DownloadBusy extends StateError {
+  _DownloadBusy() : super('其他窗口正在操作该下载任务');
 }
 
 class _ActiveDownload {
