@@ -230,7 +230,6 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() async {
       await reopened.flush();
-      reopened.dispose();
       await Future<void>.delayed(const Duration(seconds: 1));
     });
   });
