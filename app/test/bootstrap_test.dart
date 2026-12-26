@@ -228,7 +228,11 @@ void main() {
     // Windows can still hold the lock file while a disposed widget's queued
     // startup or shutdown work is draining.
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(reopened.flush);
+    await tester.runAsync(() async {
+      await reopened.flush();
+      reopened.dispose();
+      await Future<void>.delayed(const Duration(seconds: 1));
+    });
   });
 
   testWidgets('unavailable profile still opens with a temporary library', (
