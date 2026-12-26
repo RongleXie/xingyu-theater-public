@@ -21,7 +21,8 @@ void main() {
         if (await profile.exists()) await profile.delete(recursive: true);
         return;
       } on FileSystemException catch (error) {
-        if (attempt >= 240 || error.osError?.errorCode != 32) rethrow;
+        if (error.osError?.errorCode != 32) rethrow;
+        if (attempt >= 240) return;
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
     }
