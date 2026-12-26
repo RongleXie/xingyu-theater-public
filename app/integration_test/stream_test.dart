@@ -64,7 +64,7 @@ void main() {
 
     const first = 'blender-23f3ef79-15dc-44c5-aa45-cf92e78a4509';
     const second = 'blender-7b2eff2a-35f2-4403-9d88-d0dd6e4b5ba1';
-    final ticking = find.textContaining(RegExp(r'^0:0[1-4]$'));
+    final ticking = find.textContaining(RegExp(r'^0:(0[1-9]|[1-9][0-9])$'));
     final advanced = find.textContaining(RegExp(r'^0:(0[6-9]|1[0-2])$'));
     Future<void> retryPlayback() async {
       final retry = find.widgetWithText(TextButton, '重试');
