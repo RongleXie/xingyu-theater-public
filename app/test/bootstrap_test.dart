@@ -36,7 +36,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(find.byType(Lounge), findsOneWidget);
-    await tester.pumpAndSettle();
     expect(find.text('热门剧'), findsOneWidget);
     return tester.widget<Lounge>(find.byType(Lounge));
   }
