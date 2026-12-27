@@ -670,6 +670,45 @@ void main() {
     });
 
     test(
+      'a Windows waiter reserves the next turn until it owns the data lock',
+      () async {
+        final owner = await File('${file.path}.lock')
+            .open(mode: FileMode.append);
+        try {
+          await owner.lock(FileLock.exclusive, 0, 1);
+          final waiting = Library.withLockedFile(file, () async {
+            // Once the protected work starts a new waiter can reserve a turn,
+            // but it still cannot enter the critical section.
+            await owner.lock(FileLock.exclusive, 1, 2);
+            await expectLater(
+              owner.lock(FileLock.exclusive, 0, 1),
+              throwsA(isA<FileSystemException>()),
+            );
+            await owner.unlock(1, 2);
+          });
+          var reserved = false;
+          for (var i = 0; i < 100 && !reserved; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+            try {
+              await owner.lock(FileLock.exclusive, 1, 2);
+            } on FileSystemException catch (error) {
+              if (error.osError?.errorCode != 33) rethrow;
+              reserved = true;
+              break;
+            }
+            await owner.unlock(1, 2);
+          }
+          await owner.unlock(0, 1);
+          await waiting;
+          expect(reserved, isTrue);
+        } finally {
+          await owner.close();
+        }
+      },
+      skip: !Platform.isWindows,
+    );
+
+    test(
       'read and write locking also serializes separate Dart isolates',
       () async {
         final path = file.path;

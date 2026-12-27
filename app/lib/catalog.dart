@@ -567,21 +567,51 @@ class Library extends ChangeNotifier {
   static Future<RandomAccessFile> _acquireLock(String path) async {
     final file = File('$path.lock');
     // A timeout on a blocking OS lock would leave a pending acquisition.
-    // Only retry acquisition, never replay the protected mutation.
-    for (var attempt = 0; ; attempt++) {
-      RandomAccessFile? handle;
-      try {
-        final lock = await _LibraryOperation.open.run(
-          () => file.open(mode: FileMode.append),
-        );
-        handle = lock;
-        await _LibraryOperation.lock.run(() => lock.lock(FileLock.exclusive));
-        return lock;
-      } on _LibraryFailure catch (error) {
-        if (handle != null) await _LibraryOperation.close.run(handle.close);
-        if (attempt >= 20 || !_isContention(error)) rethrow;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+    // Share one retry budget across opening and acquiring every lock range.
+    var retries = 0;
+    Future<RandomAccessFile> acquire(
+      _LibraryOperation stage,
+      Future<RandomAccessFile> Function() operation,
+    ) async {
+      while (true) {
+        try {
+          return await stage.run(operation);
+        } on _LibraryFailure catch (error) {
+          if (!_isContention(error) || retries >= 20) rethrow;
+          retries++;
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
       }
+    }
+
+    final handle = await acquire(
+      _LibraryOperation.open,
+      () => file.open(mode: FileMode.append),
+    );
+    try {
+      if (Platform.isWindows) {
+        // Reserve the next turn on byte 1 while waiting for byte 0. Otherwise
+        // the current writer can repeatedly reacquire between our polls.
+        // Both ranges conflict with older versions' whole-file locks.
+        await acquire(
+          _LibraryOperation.lock,
+          () => handle.lock(FileLock.exclusive, 1, 2),
+        );
+        await acquire(
+          _LibraryOperation.lock,
+          () => handle.lock(FileLock.exclusive, 0, 1),
+        );
+        await _LibraryOperation.lock.run(() => handle.unlock(1, 2));
+      } else {
+        await acquire(
+          _LibraryOperation.lock,
+          () => handle.lock(FileLock.exclusive),
+        );
+      }
+      return handle;
+    } catch (_) {
+      await _LibraryOperation.close.run(handle.close);
+      rethrow;
     }
   }
 
