@@ -61,6 +61,8 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   bool broken = false;
   bool failPlay = false;
   int plays = 0;
+  int pauses = 0;
+  Completer<void>? pausing;
   int seeks = 0;
   double rate = 1;
   bool rejectSpeed = false;
@@ -96,7 +98,11 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   }
 
   @override
-  Future<void> pause() async => value = value.copyWith(isPlaying: false);
+  Future<void> pause() async {
+    pauses++;
+    if (pausing != null) await pausing!.future;
+    if (!closed) value = value.copyWith(isPlaying: false);
+  }
 
   @override
   Future<void> seekTo(Duration position) async {
@@ -471,20 +477,152 @@ void main() {
     final nextFile = Uri.https('example.org', '/two.mp4');
     late List<Uri> opened;
 
-    void useSource(Future<Uri> Function(Episode) lookup) {
+    void useSource(
+      Future<Uri> Function(Episode) lookup, {
+      bool? preloadNetworkDecoder,
+    }) {
       playback.dispose();
       opened = [];
       playback = Playback(
         library,
         catalog,
         factory: (_) => queue.removeAt(0),
+        fileFactory: (_) => queue.removeAt(0),
         source: _Source(lookup),
+        preloadNetworkDecoder: preloadNetworkDecoder,
         networkFactory: (url) {
           opened.add(url);
           return queue.removeAt(0);
         },
       );
       playback.updateCatalog(catalog.mergeOnline([collection]));
+    }
+
+    test(
+      'system previous finds a later collection and stops at its start',
+      () async {
+        useSource((e) async => e == first ? file : nextFile);
+        await playback.select(second);
+        await playback.handleSystemCommand(PlaybackCommand.previous);
+        expect(playback.episode, first);
+        await playback.handleSystemCommand(PlaybackCommand.previous);
+        expect(playback.episode, first);
+        expect(opened, [nextFile, file]);
+      },
+    );
+
+    test('a refreshed episode cannot reuse an old prepared decoder', () async {
+      useSource(
+        (e) async => e == second ? nextFile : file,
+        preloadNetworkDecoder: true,
+      );
+      final stale = queue[1];
+      await playback.select(episodes.first);
+      await playback.preload(second);
+      expect(stale.value.isInitialized, isTrue);
+      final refreshed = Episode.online(
+        id: second.id,
+        title: 'Replacement',
+        remoteId: 'new',
+      );
+      await playback.select(refreshed);
+      expect(stale.closed, isTrue);
+      expect(stale.plays, 0);
+      expect(opened, [nextFile, file]);
+      expect(playback.phase, 'playing');
+    });
+
+    test(
+      'plan-only preload opens once after release and resolves afresh on retry',
+      () async {
+        var calls = 0;
+        useSource((e) async {
+          if (e == first) return file;
+          return ++calls == 1 ? nextFile : file;
+        }, preloadNetworkDecoder: false);
+        final active = queue.first..disposing = Completer<void>();
+        queue[1].broken = true;
+        await playback.select(first);
+        await playback.preload(second);
+        await playback.preload(second);
+        expect(calls, 1);
+        expect(opened, [file]);
+        expect(playback.preloading, isFalse);
+        final switching = playback.next();
+        await active.startedDisposal.future;
+        expect(opened, [file]);
+        active.disposing!.complete();
+        await switching;
+        expect(playback.phase, 'failed');
+        expect(opened, [file, nextFile]);
+        expect(calls, 1);
+        await playback.play();
+        expect(calls, 2);
+        expect(opened, [file, nextFile, file]);
+        expect(playback.phase, 'playing');
+      },
+    );
+
+    test(
+      'line switches still validate the decoder and invalidate the next plan',
+      () async {
+        playback.dispose();
+        final resolver = _RouteResolver();
+        playback = Playback(
+          library,
+          catalog.mergeOnline([collection]),
+          resolver: resolver,
+          preloadNetworkDecoder: false,
+          networkFactory: (_) => queue.removeAt(0),
+        );
+        await playback.select(first);
+        await playback.preload(second);
+        final backup = queue.first..waitFor = Completer<void>();
+        final changing = playback.selectLine('backup');
+        await backup.started.future;
+        expect(playback.playing, isTrue);
+        expect(playback.selectedLineId, 'default');
+        backup.waitFor!.complete();
+        await changing;
+        expect(playback.selectedLineId, 'backup');
+        expect(backup.plays, 1);
+        await playback.next();
+        expect(resolver.calls, 4);
+        expect(playback.episode, second);
+        expect(playback.phase, 'playing');
+      },
+    );
+
+    for (final reason in ['close', 'refresh', 'offline']) {
+      test('plan-only preload is retired after $reason', () async {
+        var calls = 0;
+        useSource(
+          (e) async => ++calls == 1 ? nextFile : file,
+          preloadNetworkDecoder: false,
+        );
+        await playback.select(episodes.first);
+        await playback.preload(second);
+        expect(opened, isEmpty);
+        var target = second;
+        if (reason == 'close') {
+          await playback.close();
+        } else if (reason == 'refresh') {
+          target = Episode.online(
+            id: second.id,
+            title: 'Replacement',
+            remoteId: 'new',
+          );
+        } else {
+          final path = await File('${directory.path}/offline.mp4')
+              .writeAsBytes([1]);
+          await playback.select(second, offlineFile: path);
+          expect(opened, isEmpty);
+        }
+        await playback.select(target);
+        expect(calls, 2);
+        expect(opened, [file]);
+        expect(playback.phase, 'playing');
+      });
     }
 
     for (final switchEpisode in [false, true]) {
@@ -619,6 +757,7 @@ void main() {
           library,
           catalog.mergeOnline([collection]),
           resolver: resolver,
+          preloadNetworkDecoder: true,
           factory: (_) => _Player(),
           networkFactory: (_) {
             networkOpens++;
@@ -1184,6 +1323,93 @@ void main() {
       await player.close();
     },
   );
+
+  test(
+    'play during registration overrides a pause before initialization',
+    () async {
+      final memory = _MemoryLibrary();
+      final backend = _Player()..waitFor = Completer<void>();
+      final session = _FakePlaybackMediaSession();
+      final player = Playback(
+        memory,
+        catalog,
+        factory: (_) => backend,
+        systemMediaSession: session,
+      );
+      addTearDown(memory.dispose);
+      addTearDown(player.dispose);
+      final gate = memory.starting = Completer<void>();
+      final selecting = player.select(episodes.first);
+      await backend.started.future;
+      await player.pause();
+      backend.waitFor!.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(player.loading, isTrue);
+      expect(backend.plays, 0);
+      await session.dispatch(PlaybackCommand.play);
+      gate.complete();
+      await selecting;
+      expect(player.phase, 'playing');
+      expect(backend.plays, 1);
+      expect(backend.pauses, 0);
+      await player.close();
+    },
+  );
+
+  test('pause during progress registration stops the clock and saves the resumed position', () async {
+    final memory = _MemoryLibrary();
+    final backend = _Player();
+    final player = Playback(memory, catalog, factory: (_) => backend);
+    addTearDown(memory.dispose);
+    addTearDown(player.dispose);
+    final id = episodes.first.id;
+    memory.positions[id] = 6;
+    final gate = memory.starting = Completer<void>();
+    final selecting = player.select(episodes.first);
+    await backend.started.future;
+    await Future<void>.delayed(Duration.zero);
+    expect(backend.plays, 1);
+    expect(player.loading, isTrue);
+    await player.pause();
+    expect(backend.value.isPlaying, isFalse);
+    expect(memory.writes, isEmpty);
+    gate.complete();
+    await selecting;
+    expect(player.phase, 'paused');
+    expect(backend.pauses, 1);
+    expect(player.position, 6);
+    expect(memory.writes, [6]);
+    await player.close();
+    expect(memory.positions[id], 6);
+  });
+
+  for (final resume in [false, true]) {
+    test('startup waits for one native pause, resume = $resume', () async {
+      final memory = _MemoryLibrary();
+      final backend = _Player()..pausing = Completer<void>();
+      final player = Playback(memory, catalog, factory: (_) => backend);
+      addTearDown(memory.dispose);
+      addTearDown(player.dispose);
+      final gate = memory.starting = Completer<void>();
+      final selecting = player.select(episodes.first);
+      await backend.started.future;
+      await Future<void>.delayed(Duration.zero);
+      final pause = player.pause();
+      final again = player.pause();
+      if (resume) await player.play();
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(player.loading, isTrue);
+      expect(backend.pauses, 1);
+      backend.pausing!.complete();
+      await Future.wait([selecting, pause, again]);
+      expect(player.phase, resume ? 'playing' : 'paused');
+      expect(backend.plays, resume ? 2 : 1);
+      expect(backend.pauses, 1);
+      await player.close();
+    });
+  }
+
   test(
     'a failed decoder cannot claim progress while waiting for storage',
     () async {

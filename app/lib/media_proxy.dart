@@ -22,7 +22,10 @@ class MediaProxyRoute {
 
 /// Relays native-player HTTP requests through the active profile's proxy.
 class MediaProxyServer {
-  MediaProxyServer(this._settings);
+  MediaProxyServer(
+    this._settings, {
+    this.readTimeout = const Duration(seconds: 20),
+  });
 
   static const _connectTimeout = Duration(seconds: 20);
   static const _responseHeaders = [
@@ -54,6 +57,7 @@ class MediaProxyServer {
   };
 
   final ProxySettings _settings;
+  final Duration readTimeout;
   final _random = Random.secure();
   final _routes = <String, _MediaSource>{};
   HttpServer? _server;
@@ -68,20 +72,14 @@ class MediaProxyServer {
     }
 
     final server = await _ensureServer();
-    final token = _newToken();
-    _routes[token] = _MediaSource(url, Map.unmodifiable(headers));
+    if (_disposed) throw StateError('媒体代理已关闭');
+    // Media Foundation uses the suffix to select the MP4 handler.
+    final name = '${_newToken()}.mp4';
+    _routes[name] = _MediaSource(url, Map.unmodifiable(headers));
     return MediaProxyRoute._(
-      Uri(
-        scheme: 'http',
-        host: '127.0.0.1',
-        port: server.port,
-        // Media Foundation selects its MP4 byte-stream handler from the URL
-        // suffix before it has seen the response headers. Keep the token as
-        // the route key and add a harmless hint for native Windows playback.
-        path: '/$token.mp4',
-      ),
+      Uri(scheme: 'http', host: '127.0.0.1', port: server.port, path: '/$name'),
       () async {
-        _routes.remove(token);
+        _routes.remove(name)?.close();
       },
     );
   }
@@ -126,25 +124,23 @@ class MediaProxyServer {
       return;
     }
     final segments = request.uri.pathSegments;
-    if (segments.length != 1) {
-      await _respond(request.response, HttpStatus.notFound);
-      return;
-    }
-    final token = segments.single.endsWith('.mp4')
-        ? segments.single.substring(0, segments.single.length - 4)
-        : segments.single;
-    final source = _routes[token];
+    final source = segments.length == 1 ? _routes[segments.single] : null;
     if (source == null) {
       await _respond(request.response, HttpStatus.notFound);
       return;
     }
 
     final client = HttpClient()..autoUncompress = false;
-    applyProxy(client, _settings);
+    final response = request.response;
+    source.active[response] = client;
+    response.done.ignore();
+    var responseStarted = false;
     try {
+      applyProxy(client, _settings);
       final upstreamRequest = await client
           .openUrl(request.method, source.url)
           .timeout(_connectTimeout);
+      if (!source.active.containsKey(response)) return;
       upstreamRequest.maxRedirects = 5;
       for (final entry in source.headers.entries) {
         if (!_blockedRequestHeaders.contains(entry.key.toLowerCase())) {
@@ -158,41 +154,63 @@ class MediaProxyServer {
       upstreamRequest.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
 
       final upstream = await upstreamRequest.close().timeout(_connectTimeout);
-      request.response.statusCode = upstream.statusCode;
+      if (!source.active.containsKey(response)) return;
+      response.statusCode = upstream.statusCode;
       for (final name in _responseHeaders) {
         for (final value in upstream.headers[name] ?? const <String>[]) {
-          request.response.headers.add(name, value);
+          response.headers.add(name, value);
         }
       }
+      // Only time out stalled reads. A long video or a paused downstream
+      // consumer must not hit a deadline for the entire stream.
+      final body = upstream.timeout(readTimeout);
       if (request.method == 'HEAD') {
-        await upstream.drain<void>();
-        await request.response.close();
-        return;
+        await body.drain<void>();
+        responseStarted = true;
+      } else {
+        responseStarted = true;
+        response.bufferOutput = false;
+        await response.addStream(body);
       }
-      await request.response.addStream(upstream);
-      await request.response.close();
+      await response.close();
     } catch (_) {
-      try {
-        request.response.statusCode = HttpStatus.badGateway;
-        request.response.headers.contentType = ContentType.text;
-        request.response.write('媒体请求失败');
-        await request.response.close();
-      } catch (_) {
-        // The native player may have closed its local connection already.
+      if (!source.active.containsKey(response)) return;
+      if (responseStarted) {
+        // A partial MP4 cannot be followed by a second HTTP response.
+        response.deadline = Duration.zero;
+      } else {
+        await _respond(response, HttpStatus.badGateway);
       }
     } finally {
+      source.active.remove(response);
       client.close(force: true);
     }
   }
 
   Future<void> _respond(HttpResponse response, int statusCode) async {
-    response.statusCode = statusCode;
-    await response.close();
+    try {
+      response.statusCode = statusCode;
+      if (statusCode == HttpStatus.badGateway) {
+        final body = utf8.encode('媒体请求失败');
+        // Clearing the source headers also disables chunked encoding.
+        // Frame the error explicitly so keep-alive readers can finish.
+        response.headers.clear();
+        response.headers.contentType = ContentType.text;
+        response.contentLength = body.length;
+        response.add(body);
+      }
+      await response.close();
+    } on IOException {
+      // The native player can drop a pending request during a seek.
+    }
   }
 
   Future<void> close() async {
     if (_disposed) return;
     _disposed = true;
+    for (final source in _routes.values) {
+      source.close();
+    }
     _routes.clear();
     final server = _server;
     _server = null;
@@ -209,8 +227,19 @@ class MediaProxyServer {
 }
 
 class _MediaSource {
-  const _MediaSource(this.url, this.headers);
+  _MediaSource(this.url, this.headers);
 
   final Uri url;
   final Map<String, String> headers;
+  final active = <HttpResponse, HttpClient>{};
+
+  void close() {
+    // Seek and preload can leave multiple reads pending on one route. Close
+    // both ends even when a native decoder has stopped draining its socket.
+    for (final entry in active.entries) {
+      entry.key.deadline = Duration.zero;
+      entry.value.close(force: true);
+    }
+    active.clear();
+  }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +7,177 @@ import 'package:xingyu/media_proxy.dart';
 import 'package:xingyu/proxy_settings.dart';
 
 void main() {
+  const direct = ProxySettings(mode: ProxyMode.direct);
+  const deadline = Duration(seconds: 4);
+
+  test(
+    'a headerless MP4 route streams from zero and seeks via Range',
+    () async {
+      final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => origin.close(force: true));
+      final ranges = <String?>[];
+      origin.listen((request) async {
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        ranges.add(range);
+        final response = request.response;
+        response.headers.contentType = ContentType('video', 'mp4');
+        response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+        if (range != null) {
+          response.statusCode = HttpStatus.partialContent;
+          response.headers.set(HttpHeaders.contentRangeHeader, 'bytes 2-3/4');
+        }
+        response.contentLength = range == null ? 4 : 2;
+        response.add(range == null ? [0, 1, 2, 3] : [2, 3]);
+        await response.close();
+      });
+      final relay = MediaProxyServer(direct);
+      addTearDown(relay.close);
+      final client = HttpClient()..findProxy = (_) => 'DIRECT';
+      addTearDown(() => client.close(force: true));
+      final route = await relay.open(
+        Uri.parse('http://127.0.0.1:${origin.port}/video?source=private'),
+        const {},
+      );
+      final uri = route.uri;
+      expect(uri.host, '127.0.0.1');
+      expect(uri.path, matches(r'^/[a-zA-Z0-9_-]{32}\.mp4$'));
+      expect(uri.hasQuery, isFalse);
+      final full = await (await client.getUrl(uri)).close();
+      expect(full.statusCode, HttpStatus.ok);
+      expect(full.contentLength, 4);
+      expect(full.headers.contentType?.mimeType, 'video/mp4');
+      expect(await full.expand((chunk) => chunk).toList(), [0, 1, 2, 3]);
+      final seek = await client.getUrl(uri);
+      seek.headers.set(HttpHeaders.rangeHeader, 'bytes=2-');
+      final partial = await seek.close();
+      expect(partial.statusCode, HttpStatus.partialContent);
+      expect(partial.contentLength, 2);
+      expect(
+        partial.headers.value(HttpHeaders.contentRangeHeader),
+        'bytes 2-3/4',
+      );
+      expect(await partial.expand((chunk) => chunk).toList(), [2, 3]);
+      final bare = uri.replace(path: uri.path.split('.').first);
+      final rejected = await (await client.getUrl(bare)).close();
+      expect(rejected.statusCode, HttpStatus.notFound);
+      await rejected.drain<void>();
+      expect(ranges, [null, 'bytes=2-']);
+    },
+  );
+
+  test('upstream disconnect before headers returns a generic 502', () async {
+    final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => origin.close(force: true));
+    origin.listen((request) async {
+      final socket = await request.response.detachSocket(writeHeaders: false);
+      socket.destroy();
+    });
+    final relay = MediaProxyServer(direct);
+    addTearDown(relay.close);
+    final client = HttpClient()..findProxy = (_) => 'DIRECT';
+    addTearDown(() => client.close(force: true));
+    final route = await relay.open(
+      Uri.parse('http://127.0.0.1:${origin.port}/video?source=private'),
+      const {},
+    );
+    final response = await (await client.getUrl(route.uri))
+        .close()
+        .timeout(deadline);
+    expect(response.statusCode, HttpStatus.badGateway);
+    expect(response.headers.contentType?.mimeType, 'text/plain');
+    expect(response.contentLength, utf8.encode('媒体请求失败').length);
+    final bytes = await response
+        .expand((chunk) => chunk)
+        .toList()
+        .timeout(deadline);
+    expect(utf8.decode(bytes), '媒体请求失败');
+  });
+
+  for (final action in ['route close', 'server close', 'read timeout']) {
+    test('$action interrupts outstanding relay reads', () async {
+      final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => origin.close(force: true));
+      final pending = <Socket>[];
+      addTearDown(() {
+        for (final socket in pending) {
+          socket.destroy();
+        }
+      });
+      final idleTimeout = action == 'read timeout';
+      final waiting = Completer<void>();
+      final disconnected = Completer<void>();
+      var closed = 0;
+      origin.listen((request) async {
+        if (request.uri.path == '/other') {
+          request.response.write('ok');
+          await request.response.close();
+          return;
+        }
+        // Observe the peer's actual socket closure even before sending headers.
+        final socket = await request.response.detachSocket(writeHeaders: false);
+        pending.add(socket);
+        socket.listen(
+          null,
+          onError: (_) {},
+          onDone: () {
+            if (++closed == (idleTimeout ? 1 : 2)) disconnected.complete();
+          },
+        );
+        if (request.headers.value(HttpHeaders.rangeHeader) == null) {
+          socket.write('HTTP/1.1 200 OK\r\nContent-Length: 128\r\n\r\nx');
+          await socket.flush();
+        } else {
+          waiting.complete();
+        }
+      });
+      final relay = MediaProxyServer(
+        direct,
+        readTimeout: idleTimeout
+            ? const Duration(milliseconds: 500)
+            : deadline * 2,
+      );
+      addTearDown(relay.close);
+      final client = HttpClient()..findProxy = (_) => 'DIRECT';
+      addTearDown(() => client.close(force: true));
+      final base = Uri.parse('http://127.0.0.1:${origin.port}/');
+      final route = await relay.open(base.resolve('stall'), const {});
+      final other = await relay.open(base.resolve('other'), const {});
+      final body = await (await client.getUrl(route.uri))
+          .close()
+          .timeout(deadline);
+      expect(body.contentLength, 128);
+      final first = Completer<void>();
+      final interrupted = expectLater(
+        body.map((bytes) {
+          expect(bytes, [120]);
+          first.complete();
+        }).drain<void>(),
+        throwsA(isA<IOException>()),
+      );
+      await first.future.timeout(deadline);
+      if (!idleTimeout) {
+        final seek = await client.getUrl(route.uri);
+        seek.headers.set(HttpHeaders.rangeHeader, 'bytes=20-');
+        final rejected = expectLater(seek.close(), throwsA(isA<IOException>()));
+        await waiting.future.timeout(deadline);
+        await (action == 'route close' ? route.close() : relay.close()).timeout(
+          deadline,
+        );
+        await rejected.timeout(deadline);
+      }
+      await interrupted.timeout(deadline);
+      await disconnected.future.timeout(deadline);
+      if (action != 'server close') {
+        final independent = await (await client.getUrl(other.uri)).close();
+        expect(independent.statusCode, HttpStatus.ok);
+        expect(
+          await independent.expand((chunk) => chunk).toList(),
+          'ok'.codeUnits,
+        );
+      }
+    });
+  }
+
   test(
     'media relay forwards Range, source headers, and 206 response headers',
     () async {

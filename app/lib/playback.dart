@@ -178,6 +178,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     PlaybackBackend Function(Uri)? networkFactory,
     PlaybackBackend Function(Uri, Map<String, String>)?
     networkFactoryWithHeaders,
+    bool? preloadNetworkDecoder,
     PlaybackMediaSession? systemMediaSession,
     this.mediaProxy,
   }) : _factory = factory ?? _VideoBackend.new,
@@ -185,6 +186,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
        _elapsed = elapsed ?? _now,
        _source = source ?? const BlenderSource(),
        _hongguo = hongguo ?? const HongguoSource(),
+       _preloadNetworkDecoder = preloadNetworkDecoder ?? !Platform.isWindows,
        _systemMediaSession = systemMediaSession ?? createPlaybackMediaSession(),
        _networkFactory = networkFactory ?? _VideoBackend.network,
        _networkFactoryWithHeaders =
@@ -197,6 +199,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   final OnlineSource _source;
   final HongguoSource _hongguo;
   final MediaResolver? _resolver;
+  final bool _preloadNetworkDecoder;
   final MediaProxyServer? mediaProxy;
   final PlaybackMediaSession _systemMediaSession;
   bool _systemMediaSessionActive = false;
@@ -268,7 +271,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool _introSkipped = false;
   bool _outroSkipped = false;
   PlaybackBackend? _preparedBackend;
-  String? _preparedEpisodeId;
+  Episode? _preparedEpisode;
+  ({Episode episode, MediaPlan plan})? _preloaded;
   int _lineRequest = 0;
   String? get selectedLineId => _selectedLineId;
   String? get lineError => _lineError;
@@ -306,6 +310,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   double _desiredSpeed = 1;
   bool _restoringSpeed = false;
   bool _starting = false;
+  Future<void>? _startupPause;
   bool _speedPending = false;
   bool _resumeAfterSpeed = false;
   int _speedRequest = 0;
@@ -592,6 +597,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<bool> _release() {
+    _startupPause = null;
     _resumeAfterSpeed = false;
     // A timeout ends a caller's wait, never the underlying disposal.
     final inFlight = _releasing;
@@ -709,10 +715,15 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   void _cancelPreparation({bool keepPrepared = false}) {
     _lineRequest++;
     _preloadingEpisodeId = null;
+    _preloaded = null;
     if (keepPrepared) return;
+    _discardPreparedDecoder();
+  }
+
+  void _discardPreparedDecoder() {
     final stale = _preparedBackend;
     _preparedBackend = null;
-    _preparedEpisodeId = null;
+    _preparedEpisode = null;
     if (stale != null) Future<void>.sync(stale.dispose).ignore();
   }
 
@@ -765,11 +776,17 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       _introSkipped = false;
       _outroSkipped = false;
     }
-    final verified = plan?.episodeId == e.id ? plan : null;
+    // A catalog refresh can replace an episode while keeping its public ID.
+    // Consume the preloaded plan once and only for the original selection.
+    final verified = plan?.episodeId == e.id
+        ? plan
+        : identical(_preloaded?.episode, e)
+        ? _preloaded!.plan
+        : null;
     final hasPrepared =
         offlineFile == null &&
         verified == null &&
-        _preparedEpisodeId == e.id &&
+        identical(_preparedEpisode, e) &&
         _preparedBackend != null;
     final token = ++_generation;
     _cancelPreparation(keepPrepared: hasPrepared);
@@ -834,7 +851,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       final prepared = hasPrepared ? _preparedBackend : null;
       if (prepared != null) {
         _preparedBackend = null;
-        _preparedEpisodeId = null;
+        _preparedEpisode = null;
       }
       final PlaybackBackend backend;
       if (offlineFile != null) {
@@ -889,12 +906,17 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         if (!_current(token) || _backend != backend) return;
         _lastCheckpoint = resumeHint;
       }
-      if (_autoplay && !_hidden) {
+      final startImmediately = _autoplay && !_hidden;
+      if (startImmediately) {
         stage = 'play';
         await _start(backend).timeout(_deadline);
         if (!_current(token) || _backend != backend) return;
-        if (!backend.value.isPlaying) {
+        if (!backend.value.isPlaying && _startupPause == null) {
           throw StateError('播放器未能开始播放');
+        }
+        if (!_autoplay) {
+          await pause();
+          if (!_current(token) || _backend != backend) return;
         }
       }
       unawaited(_activateSystemMediaSession());
@@ -929,8 +951,24 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         if (!_current(token) || _backend != backend) return;
       }
       _lastCheckpoint = resume >= 0 && resume < duration ? resume : 0;
+      // A pause can arrive after native play but before the locked progress
+      // claim completes. Finish that command before publishing a ready player.
+      final startupPause = _startupPause;
+      if (startupPause != null) {
+        await startupPause;
+        if (!_current(token) || _backend != backend) return;
+        _startupPause = null;
+      }
       _loading = false;
-      if (_autoplay && !_hidden) {
+      if (startupPause != null && !_autoplay) {
+        await _save();
+      } else if (_autoplay &&
+          !_hidden &&
+          (!startImmediately || startupPause != null)) {
+        // Play may arrive during registration after autoplay was suppressed
+        // while initializing, before there was a native player to pause.
+        await play();
+      } else if (_autoplay && !_hidden) {
         await _applyDesiredSpeed(token);
       }
       if (!_current(token) || _backend != backend) return;
@@ -977,7 +1015,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       }
       final previous = _preparedBackend;
       _preparedBackend = candidate;
-      _preparedEpisodeId = e.id;
+      _preparedEpisode = e;
       retained = true;
       if (previous != null && !identical(previous, candidate)) {
         Future<void>.sync(previous.dispose).ignore();
@@ -999,7 +1037,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (lineId == _selectedLineId && quality == _selectedQuality) return;
     final token = _generation;
-    final request = ++_lineRequest;
+    final wasPreloading = preloading;
+    _cancelPreparation();
+    final request = _lineRequest;
+    if (wasPreloading) notifyListeners();
     bool active() => _current(token) && request == _lineRequest;
     try {
       await _prepare(current, active: active, lineId: lineId, quality: quality);
@@ -1026,14 +1067,33 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         preloading ||
         episode == null ||
         episode?.id == e.id ||
-        _preparedEpisodeId == e.id) {
+        identical(_preloaded?.episode, e) ||
+        identical(_preparedEpisode, e)) {
       return;
     }
     final token = _generation;
-    bool active() => _current(token) && _preloadingEpisodeId == e.id;
+    final lineRequest = _lineRequest;
+    bool active() =>
+        _current(token) &&
+        lineRequest == _lineRequest &&
+        _preloadingEpisodeId == e.id;
+    _preloaded = null;
     _preloadingEpisodeId = e.id;
     notifyListeners();
     try {
+      // Concurrent WinHTTP decoders can block the active loopback stream.
+      // Resolve metadata now, then open the route after the old player exits.
+      if (!_preloadNetworkDecoder && e.remoteId != null) {
+        if (!active()) return;
+        _discardPreparedDecoder();
+        final plan = await _resolve(
+          e,
+          lineId: _preferredLine,
+          quality: _selectedQuality,
+        ).timeout(_deadline);
+        if (active()) _preloaded = (episode: e, plan: plan);
+        return;
+      }
       await _prepare(
         e,
         active: active,
@@ -1160,9 +1220,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _run(
     Future<void> Function(PlaybackBackend backend) operation, {
     bool save = false,
+    bool duringStartup = false,
   }) async {
     final backend = _backend;
-    if (_disposed || _loading || backend == null) return;
+    if (_disposed || (_loading && !duringStartup) || backend == null) return;
     final token = _generation;
     try {
       await operation(backend).timeout(_deadline);
@@ -1188,6 +1249,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     if (_error != null) return select(current, offlineFile: _offlineFile);
     final token = _generation;
     _autoplay = true;
+    if (_loading) return;
     await _run((backend) async {
       if (backend.value.isCompleted ||
           backend.value.position >= backend.value.duration) {
@@ -1203,6 +1265,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> pause() async {
     _autoplay = false;
     _resumeAfterSpeed = false;
+    if (_loading) {
+      if (_starting || !playing) return;
+      return _startupPause ??= _run(
+        (backend) => backend.pause(),
+        duringStartup: true,
+      );
+    }
     await _run((backend) => backend.pause(), save: true);
   }
 
@@ -1251,6 +1320,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     if (current == null || isOfflineFile) return;
     for (final show in _catalog.items) {
       final index = show.episodes.indexWhere((e) => e.id == current.id);
+      if (index < 0) continue;
       if (index > 0) await select(show.episodes[index - 1]);
       return;
     }
