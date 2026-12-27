@@ -37,6 +37,7 @@ class _FollowingSource extends HongguoSource {
   bool unavailable = false;
   bool wrongEpisodeSource = false;
   Completer<void>? detailGate;
+  Completer<void>? detailStarted;
   final details = <String>[];
   int active = 0;
   int peak = 0;
@@ -47,6 +48,8 @@ class _FollowingSource extends HongguoSource {
   @override
   Future<Drama> detail(String seriesId) async {
     details.add(seriesId);
+    detailStarted?.complete();
+    detailStarted = null;
     active++;
     if (active > peak) peak = active;
     try {
@@ -199,15 +202,17 @@ void main() {
     final feed = HongguoFeed(source, library);
     addTearDown(feed.dispose);
 
+    final firstStarted = source.detailStarted = Completer<void>();
     final retired = feed.refreshFollowingUpdates();
-    await Future<void>.delayed(Duration.zero);
+    await firstStarted.future;
     expect(source.details, ['123']);
     await feed.setLocalOnly(true);
     expect(feed.followingUpdateLoading, isEmpty);
     await feed.setLocalOnly(false);
     await feed.start();
+    final secondStarted = source.detailStarted = Completer<void>();
     final current = feed.refreshFollowingUpdates();
-    await Future<void>.delayed(Duration.zero);
+    await secondStarted.future;
     expect(source.details, ['123', '123']);
 
     source.detailGate!.complete();

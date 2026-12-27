@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -44,14 +45,7 @@ void main() {
       for (var i = 0; i < 220 && target.evaluate().isEmpty; i++) {
         await t.pump(const Duration(milliseconds: 200));
       }
-      expect(
-        target,
-        findsWidgets,
-        reason: t
-            .widgetList<Text>(find.byType(Text))
-            .map((w) => w.data)
-            .join(' / '),
-      );
+      expect(target, findsWidgets);
     }
 
     Future<void> tap(Finder target) async {
@@ -64,41 +58,105 @@ void main() {
 
     const first = 'blender-23f3ef79-15dc-44c5-aa45-cf92e78a4509';
     const second = 'blender-7b2eff2a-35f2-4403-9d88-d0dd6e4b5ba1';
-    final ticking = find.textContaining(RegExp(r'^0:(0[1-9]|[1-9][0-9])$'));
     final advanced = find.textContaining(RegExp(r'^0:(0[6-9]|1[0-2])$'));
-    var clockWaitCount = 0;
-    Future<void> retryPlayback() async {
-      final retry = find.widgetWithText(TextButton, '重试');
-      for (var i = 0; i < 30; i++) {
-        if (retry.evaluate().isNotEmpty &&
-            t.widget<TextButton>(retry.first).onPressed != null) {
-          await t.ensureVisible(retry.first);
-          await t.tap(retry.first, warnIfMissed: false);
+    Playback activePlayer() => nativePlayer = t
+        .widgetList<ListenableBuilder>(find.byType(ListenableBuilder))
+        .map((builder) => builder.listenable)
+        .whereType<Playback>()
+        .first;
+
+    String status(Playback player) =>
+        '${player.episode?.id} phase=${player.phase} '
+        'clock=${player.positionMilliseconds} ms buffering=${player.buffering} '
+        'lookup=${player.lookupError?.runtimeType}';
+
+    Future<Playback> waitForPlaying(
+      String id, {
+      bool retryLookup = false,
+    }) async {
+      final player = activePlayer();
+      for (var i = 0; i < 220; i++) {
+        expect(player.episode?.id, id);
+        if (player.error != null) {
+          final failure = player.lookupError;
+          if (!retryLookup ||
+              !(failure is TimeoutException ||
+                  failure is SocketException ||
+                  failure is HandshakeException)) {
+            fail('Playback failed: ${status(player)}');
+          }
+          retryLookup = false;
+          debugPrint('Live: retrying lookup once: ${status(player)}');
+          final retry = find.byKey(const ValueKey('retryPlayback'));
+          final generation = player.generation;
           await t.pump();
-          return;
+          expect(retry, findsOneWidget);
+          await tap(retry);
+          expect(player.generation, generation + 1);
+          continue;
         }
+        if (!player.loading && player.playing) return player;
         await t.pump(const Duration(milliseconds: 200));
       }
-      expect(retry, findsWidgets);
+      fail('Playback did not start: ${status(player)}');
     }
 
-    Future<void> waitForPlaybackClock() async {
-      clockWaitCount++;
-      for (var i = 0; i < 260; i++) {
-        if (ticking.evaluate().isNotEmpty) return;
-        if (find.widgetWithText(TextButton, '重试').evaluate().isNotEmpty) {
-          await retryPlayback();
-        } else {
-          await t.pump(const Duration(milliseconds: 200));
+    // A seek can publish the target before decoding starts. Require two
+    // distinct increases on this episode and a full second of native time.
+    Future<void> requireAdvance(
+      Playback player,
+      String id, {
+      int samples = 75,
+    }) async {
+      final generation = player.generation;
+      final startMs = player.positionMilliseconds;
+      var highMs = startMs;
+      var advances = 0;
+      for (var i = 1; i <= samples; i++) {
+        await t.pump(const Duration(milliseconds: 200));
+        expect(player.episode?.id, id);
+        expect(player.generation, generation);
+        expect(player.error, isNull, reason: status(player));
+        final currentMs = player.positionMilliseconds;
+        if (currentMs > highMs) {
+          highMs = currentMs;
+          advances++;
         }
+        final advanced = advances >= 2 && currentMs >= startMs + 1000;
+        if (i % 15 == 0 || advanced) {
+          debugPrint(
+            'Live: from $startMs ms after ${i * 200} ms: ${status(player)}',
+          );
+        }
+        if (advanced && player.playing) return;
       }
-      if (Platform.isWindows && clockWaitCount > 1) {
-        debugPrint(
-          'Windows second online clock did not advance before timeout',
-        );
-        return;
+      fail(
+        'Clock stalled from $startMs ms, $advances advances: ${status(player)}',
+      );
+    }
+
+    Future<void> pause(Playback player) async {
+      // Long buffering can leave the overlay hidden even after time advances.
+      if (find.byKey(const ValueKey('playToggle')).evaluate().isEmpty) {
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await t.pump();
       }
-      expect(ticking, findsWidgets);
+      expect(player.error, isNull, reason: status(player));
+      await tap(find.text('暂停'));
+      await waitFor(find.text('播放'));
+      expect(player.phase, 'paused');
+      final seconds = player.position;
+      expect(seconds, greaterThan(0));
+      final clock =
+          '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+      expect(find.text(clock), findsOneWidget);
+    }
+
+    Future<void> unmountAndRead() async {
+      await t.pumpWidget(const SizedBox.shrink());
+      // Closing can enqueue a final write after the in-flight checkpoint.
+      await persisted.flush();
+      await persisted.load();
     }
 
     final recommendations = find.byWidgetPredicate((w) {
@@ -120,46 +178,41 @@ void main() {
 
     await openCollection();
     await tap(find.byKey(const ValueKey(first)));
-    await waitForPlaybackClock();
-    await tap(find.text('暂停'));
-    await waitFor(find.text('播放'));
+    final firstPlayer = await waitForPlaying(first, retryLookup: true);
+    await requireAdvance(firstPlayer, first);
+    await pause(firstPlayer);
     await tap(find.text('进 5 秒'));
     await waitFor(advanced);
     debugPrint('Live: Caminandes 3 advanced, paused and sought');
     await tap(find.text('下一集'));
     await waitFor(find.textContaining('The Daily Dweebs'));
-    await waitForPlaybackClock();
-    await tap(find.text('暂停'));
-    await waitFor(find.text('播放'));
+    final secondPlayer = await waitForPlaying(second, retryLookup: true);
+    await requireAdvance(secondPlayer, second);
+    await pause(secondPlayer);
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     await waitFor(find.byKey(const ValueKey(first)));
     // Discard both the existing playback session and the in-memory catalog.
-    await t.pumpWidget(const SizedBox.shrink());
-    await persisted.load();
+    await unmountAndRead();
     expect(persisted.progress[first], inInclusiveRange(6, 12));
     expect(persisted.progress[second], greaterThan(0));
     final saved = persisted.progress[first]!;
     await openCollection();
     await tap(find.byKey(const ValueKey(first)));
-    await waitFor(find.text('暂停'));
+    final remounted = await waitForPlaying(first, retryLookup: true);
     // Do not wait six seconds for a new stream starting at zero to catch up.
-    final clock = find.textContaining(RegExp(r'^0:[0-9]{2}$'));
-    int seconds() => int.parse(t.widget<Text>(clock.first).data!.substring(2));
-    for (var i = 0; i < 10 && seconds() == 0; i++) {
+    for (var i = 0; i < 10 && remounted.position == 0; i++) {
       await t.pump(const Duration(milliseconds: 200));
+      expect(remounted.error, isNull, reason: status(remounted));
     }
-    final resumed = seconds();
+    final resumed = remounted.position;
     expect(resumed, inInclusiveRange(saved - 1, saved + 3));
-    for (var i = 0; i < 15 && seconds() <= resumed; i++) {
-      await t.pump(const Duration(milliseconds: 200));
-    }
-    expect(seconds(), greaterThan(resumed));
+    await requireAdvance(remounted, first, samples: 15);
+    expect(remounted.position, greaterThan(resumed));
     debugPrint(
       'Live: remounted, saved $saved s, resumed $resumed s and advanced',
     );
-    await tap(find.text('暂停'));
-    await waitFor(find.text('播放'));
+    await pause(remounted);
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     await waitFor(find.byKey(const ValueKey(first)));
@@ -170,12 +223,6 @@ void main() {
     final official = find.byKey(const ValueKey('hgOfficial'));
     final preview = find.byKey(const ValueKey('hgPreview'));
     final details = find.byType(HongguoDetails);
-    Playback activePlayer() => nativePlayer = t
-        .widgetList<ListenableBuilder>(find.byType(ListenableBuilder))
-        .map((builder) => builder.listenable)
-        .whereType<Playback>()
-        .first;
-
     Future<Object?> checkedDetails(String title) async {
       await waitFor(details);
       final state = t.state<HongguoDetailsState>(details);
@@ -222,14 +269,17 @@ void main() {
         final id = player.episode!.id;
         expect(id, '${key.value}-1');
         debugPrint('Live: $title · starting $id');
-        for (var j = 0; j < 220 && player.position == 0; j++) {
+        for (
+          var j = 0;
+          j < 220 && (player.loading || player.position == 0);
+          j++
+        ) {
           if (player.error != null) break;
           await t.pump(const Duration(milliseconds: 200));
+          expect(player.episode?.id, id);
         }
         if (player.error != null) {
-          debugPrint(
-            'Live: $title · playback · ${player.lookupError?.runtimeType} · ${player.error}',
-          );
+          debugPrint('Live: $title · playback · ${status(player)}');
         }
         if (!previewUnavailable(
           player.lookupError,
@@ -237,8 +287,8 @@ void main() {
         )) {
           expect(player.playing, isTrue);
           expect(player.position, inInclusiveRange(1, 4));
-          await tap(find.text('暂停'));
-          await waitFor(find.text('播放'));
+          await requireAdvance(player, id);
+          await pause(player);
           if (player.duration > 15) {
             await tap(find.text('进 5 秒'));
             await waitFor(advanced);
@@ -265,8 +315,7 @@ void main() {
       await waitFor(card);
       return played;
     });
-    await t.pumpWidget(const SizedBox.shrink());
-    await persisted.load();
+    await unmountAndRead();
     checkpoint.verify(persisted.progress);
     await t.pumpWidget(Theater(libraryFile: file));
     await waitFor(recommendations);
@@ -288,9 +337,7 @@ void main() {
     expect(preview, findsOneWidget);
     await tap(preview);
     await waitFor(find.textContaining('红果首集试看'));
-    await waitFor(find.text('暂停'));
-    final resumedPlayer = activePlayer();
-    expect(resumedPlayer.episode?.id, checkpoint.episode);
+    final resumedPlayer = await waitForPlaying(checkpoint.episode);
     for (var i = 0; i < 4 && resumedPlayer.position == 0; i++) {
       await t.pump(const Duration(milliseconds: 150));
     }
@@ -300,34 +347,9 @@ void main() {
       restored,
       inInclusiveRange(checkpoint.seconds - 1, checkpoint.seconds + 2),
     );
-    // A seek first publishes its requested position. Only distinct native
-    // clock updates past that point prove that decoding has resumed.
-    final startMs = resumedPlayer.positionMilliseconds;
-    var previousMs = startMs;
-    var advances = 0;
-    for (var i = 1; i <= 75; i++) {
-      await t.pump(const Duration(milliseconds: 200));
-      expect(resumedPlayer.episode?.id, checkpoint.episode);
-      expect(resumedPlayer.error, isNull);
-      final currentMs = resumedPlayer.positionMilliseconds;
-      if (currentMs > previousMs && currentMs > startMs) advances++;
-      previousMs = currentMs;
-      if (i % 15 == 0 || (advances >= 2 && currentMs >= startMs + 1000)) {
-        debugPrint(
-          'Live: Hongguo resume after ${i * 200} ms, clock $startMs -> $currentMs ms, '
-          'playing=${resumedPlayer.playing}, buffering=${resumedPlayer.buffering}',
-        );
-      }
-      if (advances >= 2 && currentMs >= startMs + 1000) break;
-    }
-    expect(advances, greaterThanOrEqualTo(2));
-    expect(
-      resumedPlayer.positionMilliseconds,
-      greaterThanOrEqualTo(startMs + 1000),
-    );
+    await requireAdvance(resumedPlayer, checkpoint.episode);
     expect(resumedPlayer.position, greaterThan(restored));
-    await tap(find.text('暂停'));
-    await waitFor(find.text('播放'));
+    await pause(resumedPlayer);
     await t.pump(const Duration(milliseconds: 250));
     final resumedCheckpoint = PreviewCheckpoint(
       checkpoint.episode,
@@ -351,8 +373,7 @@ void main() {
     );
     expect(t.widget<TextButton>(button).focusNode!.hasFocus, isTrue);
     debugPrint('Live: Hongguo combined rankings restored after preview');
-    await t.pumpWidget(const SizedBox.shrink());
-    await persisted.load();
+    await unmountAndRead();
     resumedCheckpoint.verify(persisted.progress);
     debugPrint(
       'Live: Hongguo official preview advanced and returned to details',

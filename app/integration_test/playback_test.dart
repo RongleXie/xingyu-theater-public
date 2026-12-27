@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/main.dart';
+import 'package:xingyu/playback.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -27,22 +28,22 @@ void main() {
         if (await directory.exists()) await directory.delete(recursive: true);
       }
     });
-    Future<void> unmountAndCheckProgress() async {
+    const first = 'lantern-1';
+    String clock(int seconds) => '0:${seconds.toString().padLeft(2, '0')}';
+
+    Future<void> checkSaved(String stage, int displayed) async {
+      await persisted.flush();
+      await persisted.load();
+      final saved = persisted.progress[first];
+      debugPrint(
+        'Native playback $stage: displayed=$displayed s, saved=$saved s',
+      );
+      expect(saved, displayed, reason: stage);
+    }
+
+    Future<void> unmountAndCheckProgress(int displayed) async {
       await t.pumpWidget(const SizedBox.shrink());
-      for (var attempt = 0; attempt < 80; attempt++) {
-        await t.runAsync(() async {
-          await Future<void>.delayed(const Duration(milliseconds: 125));
-          await persisted.load();
-        });
-        if ((persisted.progress['lantern-1'] ?? 0) >= 6) break;
-      }
-      if (Platform.isWindows && (persisted.progress['lantern-1'] ?? 0) < 6) {
-        debugPrint(
-          'Windows fixture progress flush was not observable before teardown',
-        );
-        return;
-      }
-      expect(persisted.progress['lantern-1'], inInclusiveRange(6, 9));
+      await checkSaved('after unmount', displayed);
     }
 
     await t.pumpWidget(Theater(libraryFile: file, localOnly: true));
@@ -50,14 +51,7 @@ void main() {
       for (int i = 0; i < 150 && target.evaluate().isEmpty; i++) {
         await t.pump(const Duration(milliseconds: 150));
       }
-      expect(
-        target,
-        findsWidgets,
-        reason: t
-            .widgetList<Text>(find.byType(Text))
-            .map((w) => w.data)
-            .join(" / "),
-      );
+      expect(target, findsWidgets);
     }
 
     Future<void> tap(String label) async {
@@ -68,43 +62,121 @@ void main() {
       await t.pump();
     }
 
+    Future<Playback> playing(String id) async {
+      final player = t
+          .widgetList<ListenableBuilder>(find.byType(ListenableBuilder))
+          .map((builder) => builder.listenable)
+          .whereType<Playback>()
+          .first;
+      // The controller can report playing before the session owns progress.
+      // Wait for the session before testing persisted controls.
+      for (var i = 0; i < 150 && player.phase != 'playing'; i++) {
+        expect(player.episode?.id, id);
+        expect(player.error, isNull);
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(player.episode?.id, id);
+      expect(player.phase, 'playing');
+      expect(player.temporaryNotice, isNull);
+      await waitFor(find.text('暂停'));
+      return player;
+    }
+
+    Future<int> checkPaused(Playback player, {int? seekTarget}) async {
+      final library = t.widget<Lounge>(find.byType(Lounge)).library;
+      // A pause icon or seek target can appear before the write is queued.
+      for (var i = 0; i < 60; i++) {
+        expect(player.episode?.id, first);
+        expect(player.error, isNull);
+        expect(player.saveError, isNull);
+        if (player.phase == 'paused' &&
+            (seekTarget == null || player.position == seekTarget) &&
+            library.progress[first] == player.position &&
+            !player.canRetrySave) {
+          break;
+        }
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      final seconds = player.position;
+      expect(player.phase, 'paused');
+      if (seekTarget != null) expect(seconds, seekTarget);
+      expect(seconds, inInclusiveRange(1, player.duration - 1));
+      expect(library.progress[first], seconds);
+      expect(player.canRetrySave, isFalse);
+      expect(find.text('播放'), findsOneWidget);
+      expect(find.text(clock(seconds)), findsOneWidget);
+      await checkSaved(seekTarget == null ? 'paused' : 'after seek', seconds);
+      return seconds;
+    }
+
     await tap('详情');
     final episode = find.textContaining('第八盏灯');
     await waitFor(episode);
     await t.ensureVisible(episode);
     await t.tap(episode);
     await t.pump();
-    await waitFor(find.text('暂停'));
+    final player = await playing(first);
     // A pause icon alone cannot establish that the native clock is running.
     await waitFor(find.textContaining(RegExp(r'^0:0[1-3]$')));
     await tap('暂停');
-    await waitFor(find.text('播放'));
+    final paused = await checkPaused(player);
+    expect(paused, inInclusiveRange(1, 3));
     await tap('进 5 秒');
-    await waitFor(find.textContaining(RegExp(r'^0:0[6-9]$')));
+    await waitFor(find.text(clock(paused + 5)));
+    await checkPaused(player, seekTarget: paused + 5);
     await tap('播放');
-    await waitFor(find.text('暂停'));
+    await playing(first);
     await tap('下一集');
     await waitFor(find.textContaining('纸上迷城'));
-    await waitFor(find.text('暂停'));
+    await playing('lantern-2');
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     await waitFor(find.text('返回片库'));
-    await waitFor(find.textContaining(RegExp(r'^续播 0:0[6-9]$')));
-    await unmountAndCheckProgress();
+    final saved = t
+        .widget<Lounge>(find.byType(Lounge))
+        .library
+        .progress[first]!;
+    expect(saved, inInclusiveRange(paused + 5, 9));
+    await waitFor(find.text('续播 ${clock(saved)}'));
+    await unmountAndCheckProgress(saved);
     await t.pumpWidget(Theater(libraryFile: file, localOnly: true));
     await tap('详情');
-    await waitFor(find.textContaining(RegExp(r'^续播 0:0[6-9]$')));
+    await waitFor(find.text('续播 ${clock(saved)}'));
     await waitFor(episode);
     await t.ensureVisible(episode);
     await t.tap(episode);
     await t.pump();
-    await waitFor(find.text('暂停'));
-    await waitFor(find.textContaining(RegExp(r'^0:0[6-9]$')));
+    final resumed = await playing(first);
+    final startMs = resumed.positionMilliseconds;
+    final savedMs = saved * 1000;
+    expect(startMs, inInclusiveRange(savedMs - 250, savedMs + 1000));
+    final generation = resumed.generation;
+    var highMs = startMs > savedMs ? startMs : savedMs;
+    var advances = 0;
+    for (var i = 0; i < 30; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+      expect(resumed.episode?.id, first);
+      expect(resumed.generation, generation);
+      expect(resumed.phase, 'playing');
+      final currentMs = resumed.positionMilliseconds;
+      if (currentMs > highMs) {
+        highMs = currentMs;
+        advances++;
+      }
+      if (advances >= 2 && resumed.position > saved) break;
+    }
+    debugPrint(
+      'Native playback resume: $savedMs saved, $startMs -> $highMs ms, $advances advances',
+    );
+    expect(advances, greaterThanOrEqualTo(2));
+    expect(resumed.position, greaterThan(saved));
     await tap('暂停');
-    await waitFor(find.text('播放'));
+    final finalSeconds = await checkPaused(resumed);
+    expect(finalSeconds, inInclusiveRange(saved + 1, saved + 3));
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     await waitFor(find.text('返回片库'));
-    await unmountAndCheckProgress();
+    await waitFor(find.text('续播 ${clock(finalSeconds)}'));
+    await unmountAndCheckProgress(finalSeconds);
   });
 }
