@@ -2,7 +2,7 @@
 
 #include <cstdio>
 
-static bool PlayerHasDisplay() {
+inline bool PlayerHasDisplay() {
 #ifdef _DEBUG
   if (GetEnvironmentVariableW(L"XINGYU_TEST_NO_DISPLAY", nullptr, 0)) {
     return false;
@@ -12,7 +12,7 @@ static bool PlayerHasDisplay() {
 }
 
 // A GUI runner may have no console. Keep diagnostics opt-in and debug only.
-static void PlayerDiagnostic(const char* stage, HRESULT result) {
+inline void PlayerDiagnostic(const char* stage, HRESULT result) {
 #ifdef _DEBUG
   wchar_t path[MAX_PATH];
   DWORD length = GetEnvironmentVariableW(L"XINGYU_PLAYER_LOG", path, MAX_PATH);

@@ -257,6 +257,7 @@ jobs:
         timeout-minutes: 7
         run: flutter test --no-pub tool/live_hongguo_test.dart --reporter expanded
       - name: Exercise native HTTPS playback and resume
+        id: native_stream
         if: >-
           !cancelled() && steps.player.outcome == 'success' &&
           (inputs.live || contains(github.event.head_commit.message, '[live]'))
@@ -265,9 +266,13 @@ jobs:
           $env:XINGYU_TEST_NO_DISPLAY = '1'
           $env:XINGYU_PLAYER_LOG = "$env:RUNNER_TEMP/native-stream.log"
           flutter test --no-pub -d windows integration_test/stream_test.dart --reporter expanded
-          $result = $LASTEXITCODE
-          if (Test-Path $env:XINGYU_PLAYER_LOG) { Get-Content $env:XINGYU_PLAYER_LOG }
-          exit $result
+      # The test process is terminated on timeout. Inspect its debug-only
+      # stage and HRESULT log in a separate step so the last event survives.
+      - name: Show native stream stages
+        if: always() && runner.os == 'Windows' && steps.native_stream.outcome != 'skipped'
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'native-stream.log'
+          if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 100 }
   verify-release-pair:
     needs: build
     runs-on: ubuntu-24.04

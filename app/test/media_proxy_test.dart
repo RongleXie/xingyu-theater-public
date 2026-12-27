@@ -1,14 +1,77 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xingyu/media_proxy.dart';
 import 'package:xingyu/proxy_settings.dart';
 
+Future<void> _serveRange(SendPort ready) async {
+  final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  ready.send(origin.port);
+  await for (final request in origin) {
+    final response = request.response;
+    if (request.headers.value(HttpHeaders.rangeHeader) == 'bytes=2-') {
+      response.statusCode = HttpStatus.partialContent;
+      response.headers.set(HttpHeaders.contentRangeHeader, 'bytes 2-3/4');
+      response.contentLength = 2;
+      response.write('cd');
+    }
+    await response.close();
+    break;
+  }
+  await origin.close(force: true);
+}
+
 void main() {
   const direct = ProxySettings(mode: ProxyMode.direct);
   const deadline = Duration(seconds: 4);
+
+  test('a native synchronous seek can read while Flutter is blocked', () async {
+    final ready = ReceivePort();
+    addTearDown(ready.close);
+    final origin = await Isolate.spawn(_serveRange, ready.sendPort);
+    addTearDown(() => origin.kill(priority: Isolate.immediate));
+    final port = await ready.first.timeout(deadline) as int;
+    final relay = MediaProxyServer(direct, runInIsolate: true);
+    addTearDown(relay.close);
+    final route = await relay.open(Uri.parse('http://127.0.0.1:$port/'), {});
+    final uri = route.uri;
+    final socket = RawSynchronousSocket.connectSync(uri.host, uri.port);
+    addTearDown(socket.closeSync);
+    // No await until the full response arrives. A UI-isolate relay stalls here.
+    socket.writeFromSync(
+      ascii.encode(
+        'GET ${uri.path} HTTP/1.1\r\nHost: ${uri.authority}\r\n'
+        'Range: bytes=2-\r\nConnection: close\r\n\r\n',
+      ),
+    );
+    final elapsed = Stopwatch()..start();
+    var response = '';
+    while (!response.endsWith('\r\n\r\ncd') && elapsed.elapsed < deadline) {
+      final count = socket.available();
+      if (count > 0) {
+        response += ascii.decode(socket.readSync(count)!);
+      } else {
+        sleep(const Duration(milliseconds: 5));
+      }
+    }
+    expect(response, startsWith('HTTP/1.1 206 '));
+    expect(response, endsWith('\r\n\r\ncd'));
+  });
+
+  test('closing during worker startup cancels all pending opens', () async {
+    final relay = MediaProxyServer(direct, runInIsolate: true);
+    final url = Uri.parse('http://127.0.0.1/');
+    final opening = [
+      for (var i = 0; i < 2; i++)
+        expectLater(relay.open(url, {}), throwsStateError),
+    ];
+    await relay.close().timeout(deadline);
+    await Future.wait(opening).timeout(deadline);
+    await expectLater(relay.open(url, {}), throwsStateError);
+  });
 
   test(
     'a headerless MP4 route streams from zero and seeks via Range',
@@ -132,6 +195,7 @@ void main() {
       });
       final relay = MediaProxyServer(
         direct,
+        runInIsolate: true,
         readTimeout: idleTimeout
             ? const Duration(milliseconds: 500)
             : deadline * 2,
@@ -140,8 +204,13 @@ void main() {
       final client = HttpClient()..findProxy = (_) => 'DIRECT';
       addTearDown(() => client.close(force: true));
       final base = Uri.parse('http://127.0.0.1:${origin.port}/');
-      final route = await relay.open(base.resolve('stall'), const {});
-      final other = await relay.open(base.resolve('other'), const {});
+      final routes = await Future.wait([
+        relay.open(base.resolve('stall'), const {}),
+        relay.open(base.resolve('other'), const {}),
+      ]);
+      final [route, other] = routes;
+      expect(route.uri.port, other.uri.port);
+      expect(route.uri.path, isNot(other.uri.path));
       final body = await (await client.getUrl(route.uri))
           .close()
           .timeout(deadline);
@@ -168,6 +237,11 @@ void main() {
       await interrupted.timeout(deadline);
       await disconnected.future.timeout(deadline);
       if (action != 'server close') {
+        if (!idleTimeout) {
+          final expired = await (await client.getUrl(route.uri)).close();
+          expect(expired.statusCode, HttpStatus.notFound);
+          await expired.drain<void>();
+        }
         final independent = await (await client.getUrl(other.uri)).close();
         expect(independent.statusCode, HttpStatus.ok);
         expect(
@@ -208,6 +282,7 @@ void main() {
           host: '127.0.0.1',
           port: proxy.port,
         ),
+        runInIsolate: true,
       );
       final client = HttpClient();
       MediaProxyRoute? route;

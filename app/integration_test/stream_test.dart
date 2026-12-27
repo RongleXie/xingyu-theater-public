@@ -184,10 +184,17 @@ void main() {
     await tap(find.text('进 5 秒'));
     await waitFor(advanced);
     debugPrint('Live: Caminandes 3 advanced, paused and sought');
+    final switching = Stopwatch()..start();
     await tap(find.text('下一集'));
     await waitFor(find.textContaining('The Daily Dweebs'));
+    debugPrint(
+      'Live: selected second episode after ${switching.elapsedMilliseconds} ms',
+    );
     final secondPlayer = await waitForPlaying(second, retryLookup: true);
     await requireAdvance(secondPlayer, second);
+    debugPrint(
+      'Live: second clock advanced after ${switching.elapsedMilliseconds} ms',
+    );
     await pause(secondPlayer);
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();

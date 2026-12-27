@@ -8,6 +8,8 @@ import 'package:xingyu/catalog.dart';
 import 'package:xingyu/main.dart';
 import 'package:xingyu/playback.dart';
 
+import 'relay_playback.dart';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('open a bundled clip, pause, seek, resume and switch episode', (
@@ -179,4 +181,10 @@ void main() {
     await waitFor(find.text('续播 ${clock(finalSeconds)}'));
     await unmountAndCheckProgress(finalSeconds);
   });
+  if (Platform.isWindows) {
+    testWidgets(
+      'switch and resume through the Windows HTTP player',
+      checkRelayPlayback,
+    );
+  }
 }
