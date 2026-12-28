@@ -454,15 +454,19 @@ extension _Screens on _LoungeState {
                         colors: [Colors.black87, Colors.transparent],
                       ),
                     ),
-                    alignment: Alignment.topLeft,
-                    child: link(
-                      offline
-                          ? '${d.title}   /   ${e.title} · 离线播放'
-                          : preview == null
-                          ? '${d.title}   /   ${e.title}'
-                          : '${d.title}   /   红果首集试看',
-                      back,
-                      icon: Icons.arrow_back,
+                    // The gradient must not cover the retry buttons below it.
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      heightFactor: 1,
+                      child: link(
+                        offline
+                            ? '${d.title}   /   ${e.title} · 离线播放'
+                            : preview == null
+                            ? '${d.title}   /   ${e.title}'
+                            : '${d.title}   /   红果首集试看',
+                        back,
+                        icon: Icons.arrow_back,
+                      ),
                     ),
                   ),
                 ),

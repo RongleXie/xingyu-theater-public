@@ -1011,6 +1011,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         '片库 ${library.preferences.localOnly ? '本地' : '红果'}',
         '追剧 ${library.following.length} · 收藏 ${library.favorites.length}',
         '已记录进度 ${statistics.totalLabel} · ${statistics.episodes} 集',
+        if (player.lastFailureSummary case final summary?) '上次播放失败 · $summary',
         for (final capability in AppCapability.values)
           unsupportedCapabilityMessage(capability),
         if (evidence.isNotEmpty) '已记录崩溃证据 ${evidence.length} 条',

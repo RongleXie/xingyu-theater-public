@@ -131,11 +131,17 @@ void main() {
   test('upstream disconnect before headers returns a generic 502', () async {
     final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => origin.close(force: true));
+    var recovered = false;
     origin.listen((request) async {
+      if (recovered) {
+        request.response.write('ok');
+        await request.response.close();
+        return;
+      }
       final socket = await request.response.detachSocket(writeHeaders: false);
       socket.destroy();
     });
-    final relay = MediaProxyServer(direct);
+    final relay = MediaProxyServer(direct, runInIsolate: false);
     addTearDown(relay.close);
     final client = HttpClient()..findProxy = (_) => 'DIRECT';
     addTearDown(() => client.close(force: true));
@@ -154,6 +160,47 @@ void main() {
         .toList()
         .timeout(deadline);
     expect(utf8.decode(bytes), '媒体请求失败');
+    expect(route.readFailure, MediaReadFailure.interrupted);
+    recovered = true;
+    final retry = await (await client.getUrl(route.uri)).close();
+    await retry.drain<void>();
+    expect(route.readFailure, isNull);
+  });
+
+  test('an old GET cannot report a read failure after a new Range', () async {
+    final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => origin.close(force: true));
+    final pending = Completer<Socket>();
+    origin.listen((request) async {
+      if (request.headers.value(HttpHeaders.rangeHeader) == null) {
+        pending.complete(
+          await request.response.detachSocket(writeHeaders: false),
+        );
+        return;
+      }
+      request.response.statusCode = HttpStatus.partialContent;
+      request.response.write('ok');
+      await request.response.close();
+    });
+    final relay = MediaProxyServer(direct, runInIsolate: false);
+    addTearDown(relay.close);
+    final client = HttpClient()..findProxy = (_) => 'DIRECT';
+    addTearDown(() => client.close(force: true));
+    final route = await relay.open(
+      Uri.parse('http://127.0.0.1:${origin.port}/'),
+      const {},
+    );
+    final old = (await client.getUrl(route.uri)).close();
+    final socket = await pending.future.timeout(deadline);
+    final next = await client.getUrl(route.uri);
+    next.headers.set(HttpHeaders.rangeHeader, 'bytes=20-');
+    final response = await next.close().timeout(deadline);
+    await response.drain<void>();
+    socket.destroy();
+    final stale = await old.timeout(deadline);
+    expect(stale.statusCode, HttpStatus.badGateway);
+    await stale.drain<void>();
+    expect(route.readFailure, isNull);
   });
 
   for (final action in ['route close', 'server close', 'read timeout']) {
@@ -236,6 +283,8 @@ void main() {
       }
       await interrupted.timeout(deadline);
       await disconnected.future.timeout(deadline);
+      expect(other.readFailure, isNull);
+      expect(route.readFailure, idleTimeout ? MediaReadFailure.timeout : null);
       if (action != 'server close') {
         if (!idleTimeout) {
           final expired = await (await client.getUrl(route.uri)).close();

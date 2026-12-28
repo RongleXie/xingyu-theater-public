@@ -139,6 +139,51 @@ void main() {
     expect(source.details, ['100']);
   });
 
+  testWidgets(
+    'a local retry leaves only a profile-scoped failure in settings',
+    (t) async {
+      final source = _Source();
+      var attempts = 0;
+      final player = await boot(
+        t,
+        source,
+        networkFactory: (_) {
+          if (++attempts == 1) {
+            throw StateError('private detail https://example.invalid/secret');
+          }
+          return TestDecoder();
+        },
+      );
+      await tap(t, byKey('hg-100'));
+      await tap(t, byKey('hgPreview'));
+      await tap(t, byKey('retryPlayback'));
+      expect(player.playing, isTrue);
+      expect(source.resolved, ['hg-100-1', 'hg-100-1']);
+      await back(t);
+      await back(t);
+      await tap(t, byKey('action-3'));
+      await tap(t, find.text('诊断信息'));
+      final report = t
+          .widget<SelectableText>(find.byType(SelectableText))
+          .data!;
+      expect(report, contains('上次播放失败 · 红果首集 · 打开片源'));
+      for (final secret in [
+        'hg-100',
+        '剧目 100',
+        '潮汐之约',
+        'private detail',
+        'example.invalid',
+        'https://',
+      ]) {
+        expect(report, isNot(contains(secret)));
+      }
+      await t.pumpWidget(const SizedBox.shrink());
+      expect(player.lastFailureSummary, isNull);
+      final other = await boot(t, source);
+      expect(other.lastFailureSummary, isNull);
+    },
+  );
+
   testWidgets('cold Hongguo loading and failure expose stable visual states', (
     t,
   ) async {

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
 import 'catalog.dart';
+import 'diagnostics.dart';
 import 'hongguo.dart';
 import 'media.dart';
 import 'media_proxy.dart';
@@ -138,6 +139,25 @@ class _PendingProgress {
   final bool preserveOrder;
 }
 
+PlaybackFailureKind _failureKind(Object error) => switch (error) {
+  TimeoutException() => PlaybackFailureKind.timeout,
+  SocketException() || HandshakeException() => PlaybackFailureKind.connection,
+  HttpException() ||
+  HongguoHttpError() ||
+  HongguoChallenge() => PlaybackFailureKind.response,
+  HongguoNoPreview() || HongguoNoEpisodes() => PlaybackFailureKind.noPreview,
+  FormatException() ||
+  HongguoStructureError() ||
+  MediaResolutionFailure() => PlaybackFailureKind.invalid,
+  FileSystemException() => PlaybackFailureKind.file,
+  _ => PlaybackFailureKind.unknown,
+};
+
+class _RelayOpenFailure implements Exception {
+  const _RelayOpenFailure(this.kind);
+  final PlaybackFailureKind kind;
+}
+
 // Clock callbacks can arrive out of order after a seek. Keep the latest
 // plausible sample even when it has not reached the five-second save interval.
 class _SeekBarrier {
@@ -229,7 +249,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
           ? _networkFactory(url)
           : _networkFactoryWithHeaders(url, headers);
     }
-    final route = await proxy.open(url, headers);
+    final MediaProxyRoute route;
+    try {
+      route = await proxy.open(url, headers);
+    } catch (error) {
+      throw _RelayOpenFailure(_failureKind(error));
+    }
     try {
       return _ProxiedBackend(_networkFactory(route.uri), route);
     } catch (_) {
@@ -251,7 +276,17 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool _loading = false;
   String? _preloadingEpisodeId;
   bool _autoplay = false;
+  // Keep an explicit restart through failed startup attempts. Once the
+  // progress session is claimed, subsequent retries resume its new position.
+  bool _pendingStartOver = false;
   String? _error;
+  // Only this controller's most recent failure survives a close or retry.
+  String? _lastFailureSummary;
+  String? get lastFailureSummary => _lastFailureSummary;
+  Duration _attemptStart = Duration.zero;
+  bool _resumed = false;
+  bool _clockAdvanced = false;
+  Duration _clockBaseline = Duration.zero;
   Object? _lookupError;
   Object? get lookupError => _lookupError;
   String? _saveError;
@@ -261,6 +296,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   // retries separate, as both stores may issue the same revision number.
   Library? _temporary;
   final _temporaryNotices = <String, String>{};
+  // Views can subscribe before the first disk failure. Forward only published
+  // checkpoints, never the decoder's raw position ticks.
+  final _windowProgress = ValueNotifier<Map<String, int>>(const {});
+  late final Listenable progressChanges = Listenable.merge([
+    _library,
+    _windowProgress,
+  ]);
   int? _sessionRevision;
   PlaybackBackend? _releaseFailed;
   Future<bool>? _releasing;
@@ -302,6 +344,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
 
   void _sampleClock(VideoPlayerValue value) {
     _seekBarrier?.sample(_elapsed(), value, _effectiveRate(value));
+    if (_clockAdvanced || _loading) return;
+    final sample = _seekBarrier == null
+        ? value.position
+        : Duration(seconds: _seekBarrier!.position);
+    if (sample <= _clockBaseline) return;
+    _clockBaseline = sample;
+    _clockAdvanced = _autoplay && value.isPlaying && !value.isBuffering;
   }
 
   static const speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -549,7 +598,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         debugPrint('Native playback failure during decoder callback');
         return true;
       }());
-      _fail(_generation);
+      _fail(token, PlaybackStage.callback);
       return;
     }
     if (_systemMediaSessionActive &&
@@ -620,10 +669,62 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         });
   }
 
-  void _fail(int token, [String? message]) {
+  PlaybackOrigin get _origin {
+    if (isOfflineFile) return PlaybackOrigin.download;
+    final current = _episode!;
+    if (current.remoteId == null) return PlaybackOrigin.asset;
+    if (current.id.startsWith('hg-') || current.sourceId == 'hongguo') {
+      return PlaybackOrigin.hongguo;
+    }
+    return current.sourceId == 'blender'
+        ? PlaybackOrigin.blender
+        : PlaybackOrigin.online;
+  }
+
+  void _recordFailure(PlaybackStage stage, PlaybackFailureKind kind) {
+    _lastFailureSummary = playbackFailureSummary(
+      origin: _origin,
+      stage: stage,
+      kind: kind,
+      elapsed: _elapsed() - _attemptStart,
+      resumed: _resumed,
+      clockAdvanced: _clockAdvanced,
+    );
+  }
+
+  String _failureMessage(PlaybackStage stage, PlaybackFailureKind kind) {
+    final detail = stage == PlaybackStage.callback
+        ? '播放器报错，原因未知'
+        : '${stage.label}${kind == PlaybackFailureKind.timeout ? '超时' : '失败'}';
+    if (isOfflineFile) return '下载文件无法播放，$detail，请检查文件或重新下载';
+    return '片源无法播放，$detail，请重试或返回';
+  }
+
+  void _fail(
+    int token,
+    PlaybackStage stage, {
+    PlaybackFailureKind kind = PlaybackFailureKind.unknown,
+    String? message,
+  }) {
     if (!_current(token) || _error != null) return;
-    _error =
-        message ?? (isOfflineFile ? '下载文件无法播放，请检查文件或重新下载' : '片源无法播放，请重试或更换剧集');
+    // A cancelled request or an optional preload is not a playback failure.
+    // Read evidence matters only when this same decoder is failing as well.
+    final backend = _backend;
+    if (backend is _ProxiedBackend &&
+        kind == PlaybackFailureKind.unknown &&
+        (stage == PlaybackStage.callback ||
+            stage == PlaybackStage.initialize ||
+            stage == PlaybackStage.play)) {
+      final failure = backend._route.readFailure;
+      if (failure != null) {
+        stage = PlaybackStage.read;
+        kind = failure == MediaReadFailure.timeout
+            ? PlaybackFailureKind.timeout
+            : PlaybackFailureKind.connection;
+      }
+    }
+    _recordFailure(stage, kind);
+    _error = message ?? _failureMessage(stage, kind);
     _loading = false;
     _autoplay = false;
     _cancelPreparation();
@@ -699,7 +800,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       if (!identical(memory, _temporary)) memory.dispose();
       return null;
     }
-    _temporary = memory;
+    if (_temporary == null) {
+      _temporary = memory;
+      memory.addListener(() => _windowProgress.value = memory.progress);
+    }
     _temporaryNotices[id] = '$reason。该集进度仅在本窗口有效';
     if (!startOver && seconds != null) await memory.saveProgress(id, seconds);
     if (!isCurrent()) return null;
@@ -762,6 +866,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   String? get _preferredLine =>
       _selectedLineId == 'default' ? null : _selectedLineId;
 
+  int resumeSeconds(String id) => _temporaryNotices.containsKey(id)
+      ? _windowProgress.value[id] ?? 0
+      : _library.progress[id] ?? 0;
+
   Future<void> select(
     Episode e, {
     bool startOver = false,
@@ -794,6 +902,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final released = _release();
     _episode = e;
     _offlineFile = offlineFile;
+    _pendingStartOver = startOver;
+    _attemptStart = _elapsed();
+    _resumed = !startOver && resumeSeconds(e.id) > 0;
+    _clockAdvanced = false;
+    _clockBaseline = Duration.zero;
     _sessionRevision = null;
     _loading = true;
     _autoplay = !_hidden;
@@ -812,6 +925,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final ready = await released.timeout(_deadline, onTimeout: () => false);
     if (!_current(token)) return;
     if (!ready) {
+      _recordFailure(
+        PlaybackStage.release,
+        _releaseFailed == null
+            ? PlaybackFailureKind.timeout
+            : PlaybackFailureKind.unknown,
+      );
       _cancelPreparation();
       unawaited(_deactivateSystemMediaSession());
       _loading = _autoplay = false;
@@ -841,12 +960,17 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
           _ when hongguoUnavailable(error) => '首集试看暂不可用，请重试或返回详情前往红果官网',
           _ => '无法核实首集试看信息，请返回详情前往红果官网',
         };
-        _fail(token, message);
+        _fail(
+          token,
+          PlaybackStage.resolve,
+          kind: _failureKind(error),
+          message: message,
+        );
         return;
       }
       if (!_current(token)) return;
     }
-    var stage = 'open';
+    var stage = offlineFile == null ? PlaybackStage.open : PlaybackStage.file;
     try {
       final prepared = hasPrepared ? _preparedBackend : null;
       if (prepared != null) {
@@ -861,7 +985,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         );
         if (type != FileSystemEntityType.file ||
             await offlineFile.length() == 0) {
-          _fail(token, '下载文件已丢失或损坏，请重新下载');
+          _fail(
+            token,
+            stage,
+            kind: PlaybackFailureKind.missing,
+            message: '下载文件已丢失或损坏，请重新下载',
+          );
           return;
         }
         if (!_current(token)) return;
@@ -881,7 +1010,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       }
       _backend = backend;
       backend.addListener(_onEvent);
-      stage = 'initialize';
+      stage = PlaybackStage.initialize;
       if (prepared == null) await backend.initialize().timeout(_deadline);
       if (!_current(token) || _backend != backend) return;
       final initial = backend.value;
@@ -892,23 +1021,20 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
           debugPrint('Invalid native player initialization');
           return true;
         }());
-        _fail(token);
+        _fail(token, stage);
         return;
       }
-      final resumeHint = startOver
-          ? 0
-          : _temporaryNotices.containsKey(e.id)
-          ? _temporary!.progress[e.id] ?? 0
-          : _library.progress[e.id] ?? 0;
-      if (resumeHint > 0 && resumeHint < duration) {
-        stage = 'seek';
+      final resumeHint = startOver ? 0 : resumeSeconds(e.id);
+      _resumed = resumeHint > 0 && resumeHint < duration;
+      if (_resumed) {
+        stage = PlaybackStage.restore;
         await backend.seekTo(Duration(seconds: resumeHint)).timeout(_deadline);
         if (!_current(token) || _backend != backend) return;
         _lastCheckpoint = resumeHint;
       }
       final startImmediately = _autoplay && !_hidden;
       if (startImmediately) {
-        stage = 'play';
+        stage = PlaybackStage.play;
         await _start(backend).timeout(_deadline);
         if (!_current(token) || _backend != backend) return;
         if (!backend.value.isPlaying && _startupPause == null) {
@@ -937,20 +1063,27 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         }());
         _fail(
           token,
-          error is NewerLibraryVersion ? error.message : '观看进度读取失败，请重试',
+          PlaybackStage.progress,
+          kind: _failureKind(error),
+          message: error is NewerLibraryVersion
+              ? error.message
+              : '观看进度读取失败，请重试',
         );
         return;
       }
       if (!_current(token) || _backend != backend) return;
       _sessionRevision = session.revision;
+      _pendingStartOver = false;
       if (_unsaved.isEmpty) _saveError = null;
       final resume = session.seconds;
+      _resumed = resume > 0 && resume < duration;
       if (resume != resumeHint && resume >= 0 && resume < duration) {
-        stage = 'resume';
+        stage = PlaybackStage.restore;
         await backend.seekTo(Duration(seconds: resume)).timeout(_deadline);
         if (!_current(token) || _backend != backend) return;
       }
       _lastCheckpoint = resume >= 0 && resume < duration ? resume : 0;
+      _clockBaseline = Duration(seconds: _lastCheckpoint);
       // A pause can arrive after native play but before the locked progress
       // claim completes. Finish that command before publishing a ready player.
       final startupPause = _startupPause;
@@ -974,13 +1107,15 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       if (!_current(token) || _backend != backend) return;
       unawaited(_updateSystemMediaState(force: true));
       notifyListeners();
+    } on _RelayOpenFailure catch (error) {
+      _fail(token, PlaybackStage.relay, kind: error.kind);
     } catch (error) {
       if (!_current(token)) return;
       assert(() {
         debugPrint('Native player $stage failed: ${error.runtimeType}');
         return true;
       }());
-      _fail(token);
+      _fail(token, stage, kind: _failureKind(error));
     }
   }
 
@@ -1218,6 +1353,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _run(
+    PlaybackStage stage,
     Future<void> Function(PlaybackBackend backend) operation, {
     bool save = false,
     bool duringStartup = false,
@@ -1233,7 +1369,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         debugPrint('Native player control failed: ${error.runtimeType}');
         return true;
       }());
-      _fail(token);
+      _fail(token, stage, kind: _failureKind(error));
       return;
     }
     if (!_current(token) || _backend != backend) return;
@@ -1246,15 +1382,22 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> play() async {
     final current = episode;
     if (current == null || _disposed || _hidden) return;
-    if (_error != null) return select(current, offlineFile: _offlineFile);
+    if (_error != null) {
+      return select(
+        current,
+        offlineFile: _offlineFile,
+        startOver: _pendingStartOver,
+      );
+    }
     final token = _generation;
     _autoplay = true;
     if (_loading) return;
-    await _run((backend) async {
+    await _run(PlaybackStage.play, (backend) async {
       if (backend.value.isCompleted ||
           backend.value.position >= backend.value.duration) {
         _seekBarrier = null;
         _lastCheckpoint = 0;
+        _clockBaseline = Duration.zero;
         await backend.seekTo(Duration.zero);
       }
       if (_backend == backend && _autoplay && !_hidden) await _start(backend);
@@ -1268,11 +1411,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     if (_loading) {
       if (_starting || !playing) return;
       return _startupPause ??= _run(
+        PlaybackStage.pause,
         (backend) => backend.pause(),
         duringStartup: true,
       );
     }
-    await _run((backend) => backend.pause(), save: true);
+    await _run(PlaybackStage.pause, (backend) => backend.pause(), save: true);
   }
 
   void cancelSpeedChange() {
@@ -1289,10 +1433,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  Future<void> seek(int seconds) => _run((backend) async {
+  Future<void> seek(int seconds) => _run(PlaybackStage.seek, (backend) async {
     final target = seconds.clamp(0, duration).toInt();
     if (_backend == backend) {
       _lastCheckpoint = target;
+      _clockBaseline = Duration(seconds: target);
       _seekBarrier = _SeekBarrier(
         target,
         _elapsed(),
@@ -1348,6 +1493,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final released = _release();
     _episode = null;
     _offlineFile = null;
+    _pendingStartOver = false;
     _sessionRevision = null;
     _loading = _autoplay = false;
     _error = null;
@@ -1365,10 +1511,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _disposed = true;
+    _lastFailureSummary = null;
     _generation++;
     _cancelPreparation();
     unawaited(_save());
     _temporary?.dispose();
+    _windowProgress.dispose();
     _release().ignore();
     _deactivateSystemMediaSession().ignore();
     mediaProxy?.close().ignore();

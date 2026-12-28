@@ -41,6 +41,8 @@ class _DelayedRelay extends MediaProxyServer {
 class _Route implements MediaProxyRoute {
   @override
   final uri = Uri.http('127.0.0.1', '/fixture');
+  @override
+  MediaReadFailure? readFailure;
   int closes = 0;
   @override
   Future<void> close() async {
@@ -60,6 +62,7 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   bool closed = false;
   bool broken = false;
   bool failPlay = false;
+  bool failSeek = false;
   int plays = 0;
   int pauses = 0;
   Completer<void>? pausing;
@@ -107,6 +110,7 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   @override
   Future<void> seekTo(Duration position) async {
     seeks++;
+    if (failSeek) throw StateError('seek https://private.test/?token=secret');
     value = value.copyWith(position: position, isCompleted: false);
   }
 
@@ -445,12 +449,18 @@ void main() {
       await playback.select(preview);
       expect(playback.lookupError, isA<HongguoNoPreview>());
       expect(playback.error, contains('暂不可用'));
+      expect(playback.lastFailureSummary, contains('红果首集 · 解析地址 · 无公开试看'));
       await playback.play();
       expect(playback.lookupError, isNull);
       expect(playback.error, contains('无法播放'));
+      final summary = playback.lastFailureSummary;
+      expect(summary, contains('红果首集 · 初始化 · 原因未知'));
+      expect(summary, isNot(contains('星河')));
+      expect(summary, isNot(contains(preview.id)));
       await playback.play();
       expect(playback.playing, isTrue);
       expect(playback.error, isNull);
+      expect(playback.lastFailureSummary, summary);
       expect(attempts, 3);
       await playback.seek(7);
       await playback.close();
@@ -497,6 +507,100 @@ void main() {
       );
       playback.updateCatalog(catalog.mergeOnline([collection]));
     }
+
+    test(
+      'a failed relay read alone never interrupts a healthy decoder',
+      () async {
+        playback.dispose();
+        final relay = _DelayedRelay();
+        final route = _Route();
+        final backend = queue.first;
+        playback = Playback(
+          library,
+          catalog,
+          mediaProxy: relay,
+          resolver: _RouteResolver(),
+          networkFactory: (_) => backend,
+        );
+        final opening = playback.select(first);
+        await relay.opening.future;
+        relay.pending.complete(route);
+        await opening;
+        route.readFailure = MediaReadFailure.timeout;
+        expect(playback.playing, isTrue);
+        expect(playback.lastFailureSummary, isNull);
+        backend.value = VideoPlayerValue.erroneous('private decoder details');
+        expect(playback.lastFailureSummary, contains('代理读流 · 超时'));
+        expect(playback.error, contains('代理读流超时'));
+        await playback.close();
+        expect(route.closes, 1);
+      },
+    );
+
+    test('reports relay startup only for the current selection', () async {
+      for (final cancelled in [false, true]) {
+        playback.dispose();
+        final relay = _DelayedRelay();
+        playback = Playback(
+          library,
+          catalog,
+          resolver: _RouteResolver(),
+          mediaProxy: relay,
+          networkFactory: (_) => throw StateError('unexpected decoder'),
+        );
+        expect(playback.lastFailureSummary, isNull);
+        final opening = playback.select(first);
+        await relay.opening.future;
+        if (cancelled) await playback.close();
+        relay.pending.completeError(const SocketException('127.0.0.1:12345'));
+        await opening;
+        if (cancelled) {
+          expect(playback.error, isNull);
+          expect(playback.lastFailureSummary, isNull);
+        } else {
+          expect(playback.error, contains('代理启动'));
+          expect(playback.lastFailureSummary, contains('代理启动 · 连接异常'));
+          expect(playback.lastFailureSummary, isNot(contains('127.0.0.1')));
+        }
+      }
+    });
+
+    test(
+      'failed resume retries the same episode and advances from 11 to 16',
+      () async {
+        final requests = <Episode>[];
+        useSource((episode) async {
+          requests.add(episode);
+          return requests.length == 1 ? file : nextFile;
+        });
+        await library.saveProgress(first.id, 11);
+        queue.first.failSeek = true;
+        final retry = queue[1];
+        await playback.select(first);
+        expect(playback.error, contains('恢复位置'));
+        expect(playback.lastFailureSummary, contains('恢复位置 · 原因未知'));
+        expect(playback.lastFailureSummary, contains('续播 · 时钟未前进'));
+        expect(playback.lastFailureSummary, isNot(contains('secret')));
+        expect(library.progress[first.id], 11);
+        await playback.play();
+        expect(requests, [first, first]);
+        expect(opened, [file, nextFile]);
+        expect(playback.position, 11);
+        retry.value = retry.value.copyWith(
+          position: const Duration(seconds: 16),
+        );
+        await playback.close();
+        final reopened = Library(File('${directory.path}/library.json'));
+        addTearDown(reopened.dispose);
+        await reopened.load();
+        expect(reopened.progress[first.id], 16);
+        expect(playback.lastFailureSummary, contains('恢复位置'));
+        expect(
+          await File('${directory.path}/library.json').readAsString(),
+          isNot(contains('恢复位置')),
+        );
+      },
+    );
 
     test(
       'system previous finds a later collection and stops at its start',
@@ -781,6 +885,7 @@ void main() {
         expect(prepared.closed, isTrue);
         expect(playback.isOfflineFile, isTrue);
         expect(playback.error, contains('下载文件'));
+        expect(playback.lastFailureSummary, contains('下载文件 · 初始化'));
         await playback.play();
         expect(playback.playing, isTrue);
         expect(playback.position, 4);
@@ -801,6 +906,9 @@ void main() {
         await playback.play();
         expect(playback.error, contains('下载文件'));
         expect(playback.error, isNot(contains(directory.path)));
+        expect(playback.lastFailureSummary, contains('下载文件 · 打开文件 · 缺失或损坏'));
+        expect(playback.lastFailureSummary, isNot(contains(directory.path)));
+        expect(library.progress[first.id], 8);
         expect(files, hasLength(2));
         expect(resolver.calls, 1);
         expect(networkOpens, 1);
@@ -913,6 +1021,7 @@ void main() {
         expect(opened, [nextFile]);
         expect(playback.episode, second);
         expect(playback.phase, 'playing');
+        expect(playback.lastFailureSummary, isNull);
         expect(
           await library.saveProgressForSession(first.id, 5, owner.revision),
           isTrue,
@@ -1006,6 +1115,7 @@ void main() {
       await failed.select(first);
       expect(failed.phase, 'failed');
       expect(backend.plays, 1);
+      expect(failed.lastFailureSummary, contains('开始播放 · 原因未知'));
       expect(
         await other.saveProgressForSession(first.id, 5, owner.revision),
         isTrue,
@@ -1019,6 +1129,7 @@ void main() {
       expect(playback.loading, isTrue);
       await selecting.timeout(const Duration(seconds: 22));
       expect(playback.error, contains('超时'));
+      expect(playback.lastFailureSummary, contains('解析地址 · 超时'));
       pending.complete(file);
       await Future<void>.delayed(Duration.zero);
       expect(opened, isEmpty);
@@ -1593,6 +1704,67 @@ void main() {
       expect(p.saveError, contains('接管'));
     },
   );
+  test(
+    'a pending start-over survives retry only until playback succeeds',
+    () async {
+      final episode = episodes.first;
+      await library.saveProgress(episode.id, 11);
+      queue.first.broken = true;
+      final restarted = queue[1];
+      await playback.select(episode, startOver: true);
+      expect(playback.error, contains('初始化'));
+      expect(playback.lastFailureSummary, contains('从头'));
+      expect(library.progress[episode.id], 11);
+      await playback.play();
+      expect(playback.playing, isTrue);
+      expect(playback.position, 0);
+      expect(restarted.seeks, 0);
+      await playback.seek(7);
+      restarted.value = VideoPlayerValue.erroneous('decoder error');
+      await playback.play();
+      expect(playback.playing, isTrue);
+      expect(playback.position, 7);
+    },
+  );
+
+  test(
+    'closing a failed start-over cancels the intent and preserves progress',
+    () async {
+      final episode = episodes.first;
+      await library.saveProgress(episode.id, 11);
+      queue.first.failPlay = true;
+      await playback.select(episode, startOver: true);
+      expect(playback.error, contains('开始播放'));
+      await playback.close();
+      expect(library.progress[episode.id], 11);
+      await playback.select(episode);
+      expect(playback.position, 11);
+    },
+  );
+
+  test(
+    'save errors and successful save retries preserve native failure evidence',
+    () async {
+      final l = _MemoryLibrary()..fail = true;
+      addTearDown(l.dispose);
+      final backend = _Player();
+      final p = Playback(l, catalog, factory: (_) => backend);
+      addTearDown(p.dispose);
+      await p.select(episodes.first);
+      await p.seek(8);
+      expect(p.saveError, contains('保存失败'));
+      expect(p.lastFailureSummary, isNull);
+      backend.value = VideoPlayerValue.erroneous('token=private');
+      final failure = p.lastFailureSummary;
+      expect(failure, contains('播放器回调 · 原因未知'));
+      l.fail = false;
+      await p.retrySaves();
+      expect(p.saveError, isNull);
+      expect(p.lastFailureSummary, failure);
+      expect(p.error, contains('原因未知'));
+    },
+  );
+
   test('from-start selection retires an unsaved checkpoint', () async {
     final l = _MemoryLibrary()..fail = true;
     addTearDown(l.dispose);
@@ -1624,13 +1796,20 @@ void main() {
         final original = await file.readAsString();
         if (suffix == 'lock') await File('${file.path}.lock').delete();
         final blocker = await Directory('${file.path}.$suffix').create();
+        final observed = <int>[];
+        playback.progressChanges.addListener(() {
+          observed.add(playback.resumeSeconds(episode.id));
+        });
         await playback.select(episode);
         expect(playback.playing, isTrue);
         expect(playback.temporaryNotice, contains('仅在本窗口有效'));
         expect(playback.temporaryNotice, isNot(contains(directory.path)));
         expect(playback.position, 6);
+        expect(observed.last, 6);
         await playback.seek(13);
         await playback.close();
+        expect(observed.last, 13);
+        expect(library.progress[episode.id], isNull);
         expect(playback.canRetrySave, isFalse);
         expect(await file.readAsString(), original);
 
@@ -1646,6 +1825,8 @@ void main() {
         await playback.seek(17);
         await playback.close();
         await playback.retrySaves();
+        expect(observed.last, 17);
+        expect(playback.resumeSeconds(episodes.last.id), 4);
         await other.load();
         expect(other.progress[episode.id], 9);
         expect(other.progress[episodes.last.id], 4);
@@ -2093,6 +2274,55 @@ void main() {
     await playback.close();
     expect(library.progress[episodes.last.id], 0);
   });
+
+  test(
+    'a seek, pause, buffering and a static clock are not playback progress',
+    () async {
+      playback.dispose();
+      var now = Duration.zero;
+      playback = Playback(
+        library,
+        catalog,
+        elapsed: () => now,
+        factory: (_) => queue.removeAt(0),
+      );
+      final backend = queue.first;
+      final next = queue[1];
+      await library.saveProgress(episodes.first.id, 11);
+      await playback.select(episodes.first);
+      await playback.seek(18);
+      now = const Duration(seconds: 2);
+      await playback.pause();
+      await playback.play();
+      backend.value = backend.value.copyWith(isBuffering: true);
+      now = const Duration(seconds: 8);
+      backend.value = backend.value.copyWith(isBuffering: false);
+      expect(playback.lastFailureSummary, isNull);
+      expect(playback.error, isNull);
+      expect(backend.seeks, 2);
+      backend.value = VideoPlayerValue.erroneous(
+        'https://secret.test?token=123',
+      );
+      expect(playback.error, contains('原因未知'));
+      expect(
+        playback.lastFailureSummary,
+        '内置样片 · 播放器回调 · 原因未知 · 8000 毫秒 · 续播 · 时钟未前进',
+      );
+      await playback.play();
+      expect(playback.position, 18);
+      now += const Duration(seconds: 2);
+      next.value = next.value.copyWith(position: const Duration(seconds: 20));
+      next.value = VideoPlayerValue.erroneous('Authorization: Bearer secret');
+      final summary = playback.lastFailureSummary;
+      expect(summary, '内置样片 · 播放器回调 · 原因未知 · 2000 毫秒 · 续播 · 时钟已前进');
+      await playback.close();
+      expect(playback.lastFailureSummary, summary);
+      playback.dispose();
+      expect(playback.lastFailureSummary, isNull);
+      playback = Playback(library, catalog);
+      expect(playback.lastFailureSummary, isNull);
+    },
+  );
 
   test(
     'initialization error and native playback error both allow explicit retry',

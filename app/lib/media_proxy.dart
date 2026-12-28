@@ -6,6 +6,8 @@ import 'dart:math';
 
 import 'proxy_settings.dart';
 
+enum MediaReadFailure { interrupted, timeout }
+
 /// A loopback URL and its registered upstream request.
 class MediaProxyRoute {
   MediaProxyRoute._(this.uri, this._release);
@@ -13,10 +15,21 @@ class MediaProxyRoute {
   final Uri uri;
   final Future<void> Function() _release;
   bool _closed = false;
+  MediaReadFailure? _readFailure;
+  MediaReadFailure? get readFailure => _readFailure;
+  void Function(MediaReadFailure?)? _onReadChange;
+
+  void _setFailure(MediaReadFailure? value) {
+    if (_closed || _readFailure == value) return;
+    _readFailure = value;
+    _onReadChange?.call(value);
+  }
 
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _readFailure = null;
+    _onReadChange = null;
     await _release();
   }
 }
@@ -87,11 +100,12 @@ class MediaProxyServer {
     if (_disposed) throw StateError('媒体代理已关闭');
     // Media Foundation uses the suffix to select the MP4 handler.
     final name = '${_newToken()}.mp4';
-    _routes[name] = _MediaSource(url, Map.unmodifiable(headers));
-    return MediaProxyRoute._(
+    final route = MediaProxyRoute._(
       Uri(scheme: 'http', host: '127.0.0.1', port: server.port, path: '/$name'),
       () async => _retire(name),
     );
+    _routes[name] = _MediaSource(url, Map.unmodifiable(headers), route);
+    return route;
   }
 
   void _retire(String name) => _routes.remove(name)?.close();
@@ -145,8 +159,24 @@ class MediaProxyServer {
     final client = HttpClient()..autoUncompress = false;
     final response = request.response;
     source.active[response] = client;
+    // A seek may supersede a pending GET without closing its socket. Never
+    // let that older read or a metadata-only HEAD affect the newest one.
+    if (request.method == 'GET') {
+      source.latestRead = response;
+      source.route._setFailure(null);
+    }
+    void upstreamFailed(Object error) {
+      if (!identical(source.latestRead, response)) return;
+      if (error is TimeoutException) {
+        source.route._setFailure(MediaReadFailure.timeout);
+      } else if (error is IOException) {
+        source.route._setFailure(MediaReadFailure.interrupted);
+      }
+    }
+
     response.done.ignore();
     var responseStarted = false;
+    var awaitingHeaders = true;
     try {
       applyProxy(client, _settings);
       final upstreamRequest = await client
@@ -166,6 +196,7 @@ class MediaProxyServer {
       upstreamRequest.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
 
       final upstream = await upstreamRequest.close().timeout(_connectTimeout);
+      awaitingHeaders = false;
       if (!source.active.containsKey(response)) return;
       response.statusCode = upstream.statusCode;
       for (final name in _responseHeaders) {
@@ -175,7 +206,12 @@ class MediaProxyServer {
       }
       // Only time out stalled reads. A long video or a paused downstream
       // consumer must not hit a deadline for the entire stream.
-      final body = upstream.timeout(readTimeout);
+      // Observe only upstream errors. Writing to a native player which has
+      // abandoned its request during a seek can itself throw an IOException.
+      final body = upstream.timeout(readTimeout).handleError((Object error) {
+        upstreamFailed(error);
+        throw error;
+      });
       if (request.method == 'HEAD') {
         await body.drain<void>();
         responseStarted = true;
@@ -185,8 +221,9 @@ class MediaProxyServer {
         await response.addStream(body);
       }
       await response.close();
-    } catch (_) {
+    } catch (error) {
       if (!source.active.containsKey(response)) return;
+      if (awaitingHeaders) upstreamFailed(error);
       if (responseStarted) {
         // A partial MP4 cannot be followed by a second HTTP response.
         response.deadline = Duration.zero;
@@ -194,6 +231,7 @@ class MediaProxyServer {
         await _respond(response, HttpStatus.badGateway);
       }
     } finally {
+      if (identical(source.latestRead, response)) source.latestRead = null;
       source.active.remove(response);
       client.close(force: true);
     }
@@ -241,7 +279,8 @@ class MediaProxyServer {
 }
 
 // On Windows a synchronous native seek or shutdown can block Flutter's event
-// loop while waiting for a loopback read. Only route commands cross isolates.
+// loop while waiting for a loopback read. Diagnostics send only a temporary
+// route ID and a closed error category, never an upstream exception.
 class _RelayWorker {
   _RelayWorker(ProxySettings settings, Duration readTimeout) {
     _events.listen((event) {
@@ -251,6 +290,11 @@ class _RelayWorker {
         _ready.complete();
       } else if (event case (int id, Uri? uri)) {
         _pending.remove(id)?.complete(uri);
+      } else if (event case (
+        route: int id,
+        failure: MediaReadFailure? failure,
+      )) {
+        _routes[id]?._setFailure(failure);
       } else {
         // Exit and uncaught error notifications both retire this worker.
         // Do not forward exceptions that may contain private URLs.
@@ -276,6 +320,7 @@ class _RelayWorker {
   final _ready = Completer<void>();
   final _exited = Completer<void>();
   final _pending = <int, Completer<Uri?>>{};
+  final _routes = <int, MediaProxyRoute>{};
   Isolate? _isolate;
   SendPort? _commands;
   int _nextId = 0;
@@ -290,6 +335,7 @@ class _RelayWorker {
       reply.complete(null);
     }
     _pending.clear();
+    _routes.clear();
     _exited.complete();
   }
 
@@ -298,8 +344,7 @@ class _RelayWorker {
     _finish();
   }
 
-  Future<Uri?> _send(SendPort port, Object request) {
-    final id = ++_nextId;
+  Future<Uri?> _send(SendPort port, int id, Object request) {
     final reply = _pending[id] = Completer<Uri?>();
     port.send((id, request));
     return reply.future.timeout(
@@ -315,11 +360,15 @@ class _RelayWorker {
     await _ready.future.timeout(_limit, onTimeout: _abort);
     final port = _commands;
     if (port == null || stopped || _closing) throw StateError('媒体代理已关闭');
-    final uri = await _send(port, (url, headers));
+    final id = ++_nextId;
+    final uri = await _send(port, id, (url, headers));
     if (uri == null || stopped || _closing) throw StateError('媒体代理已关闭');
-    return MediaProxyRoute._(uri, () async {
+    return _routes[id] = MediaProxyRoute._(uri, () async {
+      _routes.remove(id);
       // Send cancellation before the parent can enter native shutdown.
-      if (!stopped && !_closing) await _send(port, uri.pathSegments.single);
+      if (!stopped && !_closing) {
+        await _send(port, ++_nextId, uri.pathSegments.single);
+      }
     });
   }
 
@@ -345,6 +394,8 @@ class _RelayWorker {
       switch (command) {
         case (int id, (Uri url, Map<String, String> headers)):
           final route = await relay.open(url, headers);
+          route._onReadChange = (failure) =>
+              owner.send((route: id, failure: failure));
           owner.send((id, route.uri));
         case (int id, String name):
           relay._retire(name);
@@ -359,13 +410,16 @@ class _RelayWorker {
 }
 
 class _MediaSource {
-  _MediaSource(this.url, this.headers);
+  _MediaSource(this.url, this.headers, this.route);
 
   final Uri url;
   final Map<String, String> headers;
+  final MediaProxyRoute route;
+  HttpResponse? latestRead;
   final active = <HttpResponse, HttpClient>{};
 
   void close() {
+    latestRead = null;
     // Seek and preload can leave multiple reads pending on one route. Close
     // both ends even when a native decoder has stopped draining its socket.
     for (final entry in active.entries) {
