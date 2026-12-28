@@ -302,10 +302,18 @@ class DownloadStore extends ChangeNotifier {
 
   Future<void> load() => _enqueue(_ensureLoaded);
 
-  Future<File> playableFile(String id) async {
+  // Read the atomically published file without waiting behind a transfer or
+  // replacing its in-memory queue. A different window may have completed or
+  // removed a job since this store first loaded.
+  Future<List<DownloadJob>> completedSnapshot() async => [
+    for (final job in (await _readJobs()).values)
+      if (job.completed) job,
+  ];
+
+  Future<File> playableFile(String id, {DownloadJob? expected}) async {
     try {
-      if (!_loaded) await load();
-      final job = _jobs[id];
+      if (expected == null && !_loaded) await load();
+      final job = expected ?? _jobs[id];
       final saved = (await _readJobs())[id];
       if (_disposed ||
           job == null ||

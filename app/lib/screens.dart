@@ -57,11 +57,13 @@ extension _Screens on _LoungeState {
     VoidCallback? action, {
     bool selected = false,
     bool focus = false,
+    FocusNode? focusNode,
     IconData? icon,
     Key? key,
   }) => TextButton(
     key: key,
     autofocus: focus,
+    focusNode: focusNode,
     onPressed: action,
     style: TextButton.styleFrom(
       backgroundColor: selected ? accent.withValues(alpha: .16) : null,
@@ -382,6 +384,7 @@ extension _Screens on _LoungeState {
     final e = player.episode;
     if (d == null || e == null) return const SizedBox.shrink();
     final offline = offlineDrama != null;
+    final offlineBack = tab == 2 ? '返回最近观看' : '返回设置';
     final togglePlay = player.playing ? player.pause : player.play;
     final show = controlsVisible || !player.playing;
     return Listener(
@@ -428,7 +431,7 @@ extension _Screens on _LoungeState {
                                   focus: true,
                                 ),
                                 link(
-                                  offline ? '返回设置' : '返回详情',
+                                  offline ? offlineBack : '返回详情',
                                   back,
                                   key: const ValueKey('returnPlaybackDetail'),
                                   icon: Icons.arrow_back,
@@ -544,7 +547,7 @@ extension _Screens on _LoungeState {
                                 ),
                               link(
                                 offline
-                                    ? '返回设置'
+                                    ? offlineBack
                                     : preview == null
                                     ? '选集'
                                     : '返回详情',

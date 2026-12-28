@@ -596,7 +596,11 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     File? offlineFile,
   }) async {
     if (_exitRequest != null || _switchingProfile) return;
-    if (!watching) detailFocus = FocusManager.instance.primaryFocus;
+    if (!watching) {
+      detailFocus = offlineFile != null && tab == 2
+          ? recentDownloadsEntry
+          : FocusManager.instance.primaryFocus;
+    }
     setState(() {
       lastPlayedId = e.id;
       preview = isPreview ? d : null;
@@ -716,6 +720,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
 
   final hongguoEntry = FocusNode(debugLabel: 'hongguoOpen');
   final onlineEntry = FocusNode(debugLabel: 'onlineOpen');
+  final recentDownloadsEntry = FocusNode(debugLabel: 'recentDownloads');
 
   void navigate(int i) {
     // Source panels replace the home subtree. Refocus once it is mounted.
@@ -1321,6 +1326,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     }
     hongguoEntry.dispose();
     onlineEntry.dispose();
+    recentDownloadsEntry.dispose();
     search.removeListener(queryChanged);
     search.dispose();
     downloads?.dispose();

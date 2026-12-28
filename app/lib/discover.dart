@@ -984,6 +984,20 @@ extension _Discover on _LoungeState {
                                         icon: Icons.refresh,
                                       ),
                                     ],
+                                    if (tab == 2 &&
+                                        downloads != null &&
+                                        profiles?.isLoaded == true) ...[
+                                      const Spacer(),
+                                      link(
+                                        '已下载',
+                                        () => unawaited(
+                                          downloadsDialog(completedOnly: true),
+                                        ),
+                                        key: const ValueKey('recentDownloads'),
+                                        focusNode: recentDownloadsEntry,
+                                        icon: Icons.download_done,
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
