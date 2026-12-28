@@ -633,6 +633,12 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     revealControls();
   }
 
+  void restartPreview(Drama drama, Episode episode, MediaPlan? plan) {
+    unawaited(
+      watch(drama, episode, isPreview: true, plan: plan, startOver: true),
+    );
+  }
+
   void refresh(VoidCallback fn) => setState(fn);
   void resetCardLimit() => visibleCards = _cardBatch;
   void queryChanged() {
@@ -649,7 +655,12 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   void restore(FocusNode? node) {
     if (node == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || node.context == null || !node.canRequestFocus) return;
+      if (!mounted ||
+          node.context?.mounted != true ||
+          node.parent == null ||
+          !node.canRequestFocus) {
+        return;
+      }
       node.requestFocus();
       for (final policy in [
         ScrollPositionAlignmentPolicy.keepVisibleAtStart,
@@ -1368,7 +1379,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                 : null,
             body: SafeArea(
               child: ListenableBuilder(
-                listenable: library,
+                listenable: player.progressChanges,
                 builder: (context, _) => Stack(
                   fit: StackFit.expand,
                   children: [
@@ -1397,6 +1408,9 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
                                     feed: feed,
                                     library: library,
                                     onBack: back,
+                                    active: !watching && !showRemote,
+                                    resumeSeconds: player.resumeSeconds,
+                                    onRestartPreview: restartPreview,
                                     onPreview: (d, e) =>
                                         unawaited(watch(d, e, isPreview: true)),
                                     onPreviewWithPlan: (d, e, plan) =>

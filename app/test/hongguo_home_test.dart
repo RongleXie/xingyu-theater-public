@@ -184,6 +184,60 @@ void main() {
     },
   );
 
+  for (final panel in [false, true]) {
+    testWidgets(
+      'preview resumes and restarts from the verified detail (panel=$panel)',
+      (t) async {
+        final source = _Source();
+        final library = await Library.temporary();
+        await library.saveProgress('hg-100-1', 11);
+        var attempts = 0;
+        final player = await boot(
+          t,
+          source,
+          profile: library,
+          networkFactory: (_) {
+            if (++attempts == 2) throw StateError('cannot open');
+            return TestDecoder();
+          },
+        );
+        if (panel) await tap(t, byKey('hongguoOpen'));
+        await tap(t, byKey(panel ? 'hgCard-0' : 'hg-100'));
+        expect(find.text('继续试看 00:11'), findsOneWidget);
+        await tap(t, byKey('hgPreview'));
+        expect(player.position, 11);
+        expect(source.resolved, ['hg-100-1']);
+        await player.seek(16);
+        await back(t);
+        expect(find.text('继续试看 00:16'), findsOneWidget);
+        await tap(t, byKey('hgRestartPreview'));
+        expect(player.error, isNotNull);
+        expect(library.progress['hg-100-1'], 16);
+        await back(t);
+        expect(find.text('继续试看 00:16'), findsOneWidget);
+        expect(
+          t
+              .widget<OutlinedButton>(byKey('hgRestartPreview'))
+              .focusNode!
+              .hasFocus,
+          isTrue,
+        );
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.pumpAndSettle();
+        expect(player.playing, isTrue);
+        expect(player.position, 0);
+        expect(source.resolved, List.filled(3, 'hg-100-1'));
+        await back(t);
+        expect(byKey('hgRestartPreview'), findsNothing);
+        expect(
+          t.widget<FilledButton>(byKey('hgPreview')).focusNode!.hasFocus,
+          isTrue,
+        );
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('cold Hongguo loading and failure expose stable visual states', (
     t,
   ) async {

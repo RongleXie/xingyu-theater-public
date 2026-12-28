@@ -30,6 +30,9 @@ class HongguoPanel extends StatefulWidget {
     required this.onBack,
     required this.onPreview,
     this.onPreviewWithPlan,
+    this.onRestartPreview,
+    this.resumeSeconds,
+    this.active = true,
   });
   final HongguoSource source;
   final HongguoFeed feed;
@@ -38,6 +41,9 @@ class HongguoPanel extends StatefulWidget {
   final VoidCallback onBack;
   final void Function(Drama, Episode) onPreview;
   final HongguoPreviewCallback? onPreviewWithPlan;
+  final HongguoPreviewCallback? onRestartPreview;
+  final int Function(String)? resumeSeconds;
+  final bool active;
 
   @override
   HongguoPanelState createState() => HongguoPanelState();
@@ -367,6 +373,9 @@ class HongguoPanelState extends State<HongguoPanel> {
           library: widget.library,
           onPreview: widget.onPreview,
           onPreviewWithPlan: widget.onPreviewWithPlan,
+          onRestartPreview: widget.onRestartPreview,
+          resumeSeconds: widget.resumeSeconds,
+          active: widget.active,
           onBack: goBack,
           backLabel: '返回榜单',
         ),
@@ -518,6 +527,9 @@ class HongguoDetails extends StatefulWidget {
     required this.onBack,
     required this.onPreview,
     this.onPreviewWithPlan,
+    this.onRestartPreview,
+    this.resumeSeconds,
+    this.active = true,
     this.backLabel = '返回',
   });
 
@@ -528,6 +540,9 @@ class HongguoDetails extends StatefulWidget {
   final VoidCallback onBack;
   final void Function(Drama, Episode) onPreview;
   final HongguoPreviewCallback? onPreviewWithPlan;
+  final HongguoPreviewCallback? onRestartPreview;
+  final int Function(String)? resumeSeconds;
+  final bool active;
   final String backLabel;
 
   @override
@@ -536,8 +551,12 @@ class HongguoDetails extends StatefulWidget {
 
 class HongguoDetailsState extends State<HongguoDetails> {
   ProxySettings get proxySettings => widget.library.preferences.proxySettings;
+  final _previewFocus = FocusNode();
+  final _restartFocus = FocusNode();
+  FocusNode? _returnFocus;
   int _generation = 0;
   Drama? _drama;
+  Episode? _verifiedFirst;
   MediaPlan? _previewPlan;
   bool _loading = true;
   Object? _lookupError;
@@ -555,9 +574,39 @@ class HongguoDetailsState extends State<HongguoDetails> {
   @override
   void didUpdateWidget(HongguoDetails oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_selectedId != oldWidget.card.id || widget.source != oldWidget.source) {
+    if (_selectedId != oldWidget.card.id ||
+        widget.source != oldWidget.source ||
+        widget.library != oldWidget.library) {
+      _returnFocus = null;
       unawaited(_lookup());
+    } else if (!oldWidget.active && widget.active && _returnFocus != null) {
+      final target = _returnFocus!;
+      _returnFocus = null;
+      final token = _generation;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !widget.active || token != _generation) return;
+        // Starting over clears the checkpoint and can remove its own button.
+        final node = target.parent == null ? _previewFocus : target;
+        final context = node.context;
+        if (context == null || !context.mounted || !node.canRequestFocus) {
+          return;
+        }
+        node.requestFocus();
+        unawaited(
+          Scrollable.ensureVisible(
+            context,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+          ),
+        );
+      });
     }
+  }
+
+  @override
+  void dispose() {
+    _previewFocus.dispose();
+    _restartFocus.dispose();
+    super.dispose();
   }
 
   Future<void> _lookup() async {
@@ -579,6 +628,7 @@ class HongguoDetailsState extends State<HongguoDetails> {
     _loading = true;
     _lookupError = null;
     _drama = null;
+    _verifiedFirst = null;
     _previewPlan = null;
     try {
       final show = await widget.source.detail(id);
@@ -599,8 +649,11 @@ class HongguoDetailsState extends State<HongguoDetails> {
       // Playback so the normal preview path does not resolve it twice.
       final plan = await widget.source.resolvePlan(first);
       if (!current()) return;
+      if (plan.episodeId != first.id) {
+        throw const FormatException('红果首集试看信息不匹配');
+      }
+      _verifiedFirst = first;
       _previewPlan = plan;
-      setState(() {});
     } catch (error) {
       if (!current()) return;
       if (error is HongguoNoEpisodes) remember(error.title, error.posterUrl);
@@ -706,9 +759,80 @@ class HongguoDetailsState extends State<HongguoDetails> {
     label: const Text('红果官网详情'),
   );
 
+  void _playPreview(int token, {required bool restart}) {
+    if (!mounted || !widget.active || token != _generation) return;
+    final show = _drama;
+    final first = _verifiedFirst;
+    if (show == null || first == null) return;
+    final callback = restart
+        ? widget.onRestartPreview
+        : widget.onPreviewWithPlan;
+    if (restart && callback == null) return;
+    _returnFocus = restart ? _restartFocus : _previewFocus;
+    // Later attempts must resolve a fresh URL, even on the same detail page.
+    final plan = _previewPlan;
+    _previewPlan = null;
+    if (callback != null) {
+      callback(show, first, plan);
+    } else {
+      widget.onPreview(show, first);
+    }
+  }
+
+  String _previewTime(int seconds) {
+    final minutes = (seconds ~/ 60).toString().padLeft(2, '0');
+    return '$minutes:${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  Widget _previewActions({required bool retry}) => ListenableBuilder(
+    listenable: widget.library,
+    builder: (_, _) {
+      final token = _generation;
+      final first = _verifiedFirst;
+      final seconds = first == null
+          ? 0
+          : widget.resumeSeconds?.call(first.id) ??
+                widget.library.progress[first.id] ??
+                0;
+      return Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        children: [
+          if (first != null) ...[
+            FilledButton.icon(
+              key: const ValueKey('hgPreview'),
+              focusNode: _previewFocus,
+              autofocus: true,
+              onPressed: () => _playPreview(token, restart: false),
+              icon: const Icon(Icons.play_arrow),
+              label: Text(
+                seconds > 0 ? '继续试看 ${_previewTime(seconds)}' : '首集试看',
+              ),
+            ),
+            if (seconds > 0 && widget.onRestartPreview != null)
+              OutlinedButton.icon(
+                key: const ValueKey('hgRestartPreview'),
+                focusNode: _restartFocus,
+                onPressed: () => _playPreview(token, restart: true),
+                icon: const Icon(Icons.replay),
+                label: const Text('从头试看'),
+              ),
+          ],
+          _officialButton(autofocus: !_loading && first == null),
+          if (retry)
+            TextButton.icon(
+              key: const ValueKey('hgDetailRetryPreview'),
+              onPressed: _retry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('重试'),
+            ),
+        ],
+      );
+    },
+  );
+
   Widget _show(String title, String summary, Uri? poster, {Drama? show}) {
-    final first = show?.episodes.first;
-    final preview = !_loading && _lookupError == null && _previewPlan != null;
+    final preview = _verifiedFirst != null;
     final retry =
         !_loading &&
         _lookupError != null &&
@@ -747,35 +871,7 @@ class HongguoDetailsState extends State<HongguoDetails> {
                   if (show != null)
                     Text(show.genre, style: const TextStyle(color: _gold)),
                   const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    children: [
-                      if (preview && show != null && first != null)
-                        FilledButton.icon(
-                          key: const ValueKey('hgPreview'),
-                          autofocus: true,
-                          onPressed: () {
-                            final plan = _previewPlan;
-                            if (widget.onPreviewWithPlan case final callback?) {
-                              callback(show, first, plan);
-                            } else {
-                              widget.onPreview(show, first);
-                            }
-                          },
-                          icon: const Icon(Icons.play_arrow),
-                          label: const Text('首集试看'),
-                        ),
-                      _officialButton(autofocus: !_loading && !preview),
-                      if (retry)
-                        TextButton.icon(
-                          key: const ValueKey('hgDetailRetryPreview'),
-                          onPressed: _retry,
-                          icon: const Icon(Icons.refresh),
-                          label: const Text('重试'),
-                        ),
-                    ],
-                  ),
+                  _previewActions(retry: retry),
                   const SizedBox(height: 10),
                   _personalActions(),
                   const SizedBox(height: 10),

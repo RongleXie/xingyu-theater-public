@@ -610,7 +610,7 @@ extension _Discover on _LoungeState {
         ? feed.followingUpdates[d.id]
         : null;
     final episodeId = show == null ? '${d.id}-1' : resumeEpisode(show).id;
-    final time = library.progress[episodeId] ?? 0;
+    final time = player.resumeSeconds(episodeId);
     return SizedBox(
       key: ValueKey('tile-${shelf ?? ''}-${d.id}'),
       width: 160 * s,
@@ -739,6 +739,9 @@ extension _Discover on _LoungeState {
         feed: feed,
         library: library,
         onBack: () => navigate(0),
+        active: !watching && !showRemote,
+        resumeSeconds: player.resumeSeconds,
+        onRestartPreview: restartPreview,
         onPreview: (d, e) => unawaited(watch(d, e, isPreview: true)),
         onPreviewWithPlan: (d, e, plan) =>
             unawaited(watch(d, e, isPreview: true, plan: plan)),

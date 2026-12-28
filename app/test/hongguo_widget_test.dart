@@ -16,6 +16,7 @@ class _Source implements HongguoSource {
   final details = <Completer<Drama>>[];
   final lookups = <String>[];
   Completer<Uri>? checking;
+  String? planEpisodeId;
 
   @override
   Future<List<HongguoCard>> rank(String slug) {
@@ -40,7 +41,7 @@ class _Source implements HongguoSource {
 
   @override
   Future<MediaPlan> resolvePlan(Episode episode) async => MediaPlan(
-    episodeId: episode.id,
+    episodeId: planEpisodeId ?? episode.id,
     url: await resolve(episode),
     lineId: 'preview-360p',
     quality: 360,
@@ -52,9 +53,9 @@ void main() {
     HongguoCard(id: '123', title: '星河'),
     HongguoCard(id: '456', title: '长夜'),
   ];
-  Drama show({int start = 1}) => Drama.online(
+  Drama show({int start = 1, String title = '星河'}) => Drama.online(
     id: 'hg-123',
-    title: '星河',
+    title: title,
     genre: '奇幻',
     pinyin: 'xing he',
     summary: '全 79 集',
@@ -74,6 +75,8 @@ void main() {
   late GlobalKey<HongguoPanelState> key;
   late List<String> previews;
   late List<String> previewPlans;
+  late List<String> restartPlans;
+  late ValueNotifier<bool> active;
   Future<void> boot(
     WidgetTester t,
     Size size, {
@@ -100,20 +103,32 @@ void main() {
     key = GlobalKey<HongguoPanelState>();
     previews = [];
     previewPlans = [];
+    restartPlans = [];
+    active = ValueNotifier(true);
+    addTearDown(active.dispose);
     await t.pumpWidget(
       Theater(
         home: Scaffold(
-          body: HongguoPanel(
-            key: key,
-            source: source,
-            library: library,
-            feed: feed,
-            onBack: () {},
-            onPreview: (d, e) => previews.add(e.id),
-            onPreviewWithPlan: (d, e, plan) {
-              previews.add(e.id);
-              previewPlans.add([e.id, plan?.episodeId ?? ''].join(':'));
-            },
+          body: ValueListenableBuilder<bool>(
+            valueListenable: active,
+            builder: (_, visible, _) => ExcludeFocus(
+              excluding: !visible,
+              child: HongguoPanel(
+                key: key,
+                source: source,
+                library: library,
+                feed: feed,
+                active: visible,
+                onBack: () {},
+                onPreview: (d, e) => previews.add(e.id),
+                onPreviewWithPlan: (d, e, plan) {
+                  previews.add(e.id);
+                  previewPlans.add([e.id, plan?.episodeId ?? ''].join(':'));
+                },
+                onRestartPreview: (d, e, plan) =>
+                    restartPlans.add([e.id, plan?.episodeId ?? ''].join(':')),
+              ),
+            ),
           ),
         ),
       ),
@@ -136,6 +151,7 @@ void main() {
 
   final first = find.byKey(const ValueKey('hgCard-0'));
   final preview = find.byKey(const ValueKey('hgPreview'));
+  final restart = find.byKey(const ValueKey('hgRestartPreview'));
   final direct = find.byKey(const ValueKey('hgDirect'));
   final input = find.byKey(const ValueKey('hgDirectInput'));
   final submit = find.byKey(const ValueKey('hgDirectSubmit'));
@@ -380,6 +396,7 @@ void main() {
     t,
   ) async {
     await boot(t, const Size(640, 360));
+    await library.saveProgress('hg-123-1', 11);
     source.ranks.single.complete(cards);
     await t.pumpAndSettle();
     await tap(t, first);
@@ -389,14 +406,139 @@ void main() {
     await t.pump();
     expect(source.lookups, ['hg-123-1']);
     expect(preview, findsNothing);
+    expect(restart, findsNothing);
     expect(official, findsOneWidget);
     source.checking!.completeError(const HongguoNoPreview());
     await t.pumpAndSettle();
     expect(preview, findsNothing);
+    expect(restart, findsNothing);
     expect(official, findsOneWidget);
     expect(find.textContaining('暂无首集试看'), findsOneWidget);
     expect(find.byKey(const ValueKey('hg-123-2')), findsOneWidget);
     expect(previews, isEmpty);
+  });
+
+  for (final size in const [Size(750, 404), Size(1264, 681), Size(1280, 720)]) {
+    testWidgets(
+      'preview follows the verified checkpoint and restores focus $size',
+      (t) async {
+        await boot(t, size);
+        await library.saveProgress('hg-456-1', 11);
+        await library.saveProgress('hg-123-2', 35);
+        source.ranks.single.complete(cards);
+        await t.pumpAndSettle();
+        await tap(t, first);
+        source.details.single.complete(show(title: '星河长夜之穿过万千世界与你在群星尽头重逢的那一天'));
+        await t.pumpAndSettle();
+        expect(find.text('首集试看'), findsOneWidget);
+        expect(restart, findsNothing);
+
+        await library.saveProgress('hg-123-1', 11);
+        await t.pumpAndSettle();
+        expect(find.text('继续试看 00:11'), findsOneWidget);
+        expect(find.text('从头试看'), findsOneWidget);
+        await tap(t, preview);
+        expect(previewPlans, ['hg-123-1:hg-123-1']);
+        expect(restartPlans, isEmpty);
+        active.value = false;
+        await t.pump();
+        await library.saveProgress('hg-123-1', 75);
+        active.value = true;
+        await t.pumpAndSettle();
+        expect(find.text('继续试看 01:15'), findsOneWidget);
+        expect(t.widget<FilledButton>(preview).focusNode!.hasFocus, isTrue);
+
+        await t.ensureVisible(restart);
+        t.widget<OutlinedButton>(restart).focusNode!.requestFocus();
+        await t.pumpAndSettle();
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.pump();
+        expect(previews, ['hg-123-1']);
+        expect(restartPlans, ['hg-123-1:']);
+        expect(library.progress['hg-123-1'], 75);
+        // On failed initialization the original checkpoint and button survive.
+        active.value = false;
+        await t.pump();
+        active.value = true;
+        await t.pumpAndSettle();
+        expect(t.widget<OutlinedButton>(restart).focusNode!.hasFocus, isTrue);
+        expect(find.text('继续试看 01:15'), findsOneWidget);
+
+        await tap(t, restart);
+        active.value = false;
+        await t.pump();
+        await library.saveProgress('hg-123-1', 0);
+        await t.pump();
+        active.value = true;
+        await t.pumpAndSettle();
+        expect(restart, findsNothing);
+        expect(find.text('首集试看'), findsOneWidget);
+        expect(t.widget<FilledButton>(preview).focusNode!.hasFocus, isTrue);
+        expect(preview.hitTestable(), findsOneWidget);
+        expect(source.lookups, ['hg-123-1']);
+        expect(official, findsOneWidget);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('reject a mismatched plan before allowing a verified restart', (
+    t,
+  ) async {
+    await boot(t, const Size(750, 404));
+    await library.saveProgress('hg-123-1', 11);
+    source.ranks.single.complete(cards);
+    await t.pumpAndSettle();
+    await tap(t, first);
+    source.planEpisodeId = 'hg-456-1';
+    source.details.single.complete(show());
+    await t.pumpAndSettle();
+    expect(preview, findsNothing);
+    expect(restart, findsNothing);
+    expect(official, findsOneWidget);
+    source.planEpisodeId = null;
+    await tap(t, find.byKey(const ValueKey('hgDetailRetryPreview')));
+    source.details.last.complete(show());
+    await t.pumpAndSettle();
+    await tap(t, restart);
+    expect(restartPlans, ['hg-123-1:hg-123-1']);
+    expect(previews, isEmpty);
+    expect(library.progress['hg-123-1'], 11);
+  });
+
+  testWidgets('switching profiles discards old progress and preview actions', (
+    t,
+  ) async {
+    await boot(t, const Size(750, 404));
+    await library.saveProgress('hg-123-1', 11);
+    source.ranks.single.complete(cards);
+    await t.pumpAndSettle();
+    await tap(t, first);
+    final cached = show();
+    source.details.single.complete(cached);
+    await t.pumpAndSettle();
+    final oldRestart = t.widget<OutlinedButton>(restart).onPressed!;
+    final previous = library;
+    active.value = false;
+    await t.pump();
+    library = await Library.temporary();
+    feed = HongguoFeed(source, library);
+    addTearDown(library.dispose);
+    addTearDown(feed.dispose);
+    active.value = true;
+    await t.pump();
+    expect(preview, findsNothing);
+    expect(restart, findsNothing);
+    source.details.last.complete(cached);
+    await t.pumpAndSettle();
+    await previous.saveProgress('hg-123-1', 88);
+    await t.pumpAndSettle();
+    expect(find.text('首集试看'), findsOneWidget);
+    expect(restart, findsNothing);
+    oldRestart();
+    expect(restartPlans, isEmpty);
+    await tap(t, preview);
+    expect(previewPlans, ['hg-123-1:hg-123-1']);
   });
 
   testWidgets(
