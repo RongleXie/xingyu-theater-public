@@ -20,6 +20,8 @@ class _Source extends HongguoSource {
   final details = <String>[];
   final resolved = <String>[];
   List<int> episodeNumbers = [1];
+  final episodesBySeries = <String, List<int>>{};
+  final failedDetails = <String>{};
   Future<List<HongguoCard>> Function(String)? respond;
 
   @override
@@ -32,6 +34,9 @@ class _Source extends HongguoSource {
   @override
   Future<Drama> detail(String seriesId) async {
     details.add(seriesId);
+    if (failedDetails.contains(seriesId)) {
+      throw const SocketException('offline');
+    }
     return Drama.online(
       id: 'hg-$seriesId',
       title: '剧目 $seriesId',
@@ -39,7 +44,7 @@ class _Source extends HongguoSource {
       genre: '短剧',
       pinyin: 'hong guo',
       episodes: [
-        for (final number in episodeNumbers)
+        for (final number in episodesBySeries[seriesId] ?? episodeNumbers)
           Episode.online(
             id: 'hg-$seriesId-$number',
             title: '第$number集',
@@ -580,6 +585,82 @@ void main() {
       expect(t.takeException(), isNull);
     }
   });
+
+  for (final size in const [Size(750, 404), Size(1264, 681), Size(1280, 720)]) {
+    testWidgets(
+      'following filter keeps seen state, cached matches and focus at $size',
+      (t) async {
+        t.view.devicePixelRatio = 1;
+        t.view.physicalSize = size;
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        final source = _Source();
+        final library = await Library.temporary();
+        for (final id in ['hg-100', 'hg-200', 'hg-300']) {
+          await library.setFollowing(id, true);
+        }
+        await boot(t, source, profile: library);
+        await tap(t, find.text('追剧'));
+        expect(source.details, hasLength(3));
+        expect(find.text('检查完成，暂未发现新分集'), findsOneWidget);
+        source.episodesBySeries.addAll({
+          '100': [1, 2],
+          '300': [1, 3, 4],
+        });
+        await tap(t, byKey('refreshFollowingUpdates'));
+        expect(find.text('发现 3 集已公开的新分集'), findsOneWidget);
+        await tap(t, byKey('followingUpdated'));
+        expect(byKey('hg-100'), findsOneWidget);
+        expect(byKey('hg-200'), findsNothing);
+        expect(byKey('hg-300'), findsOneWidget);
+        await tap(t, byKey('followingAll'));
+        expect(byKey('hg-200'), findsOneWidget);
+        await tap(t, byKey('followingUpdated'));
+        expect(source.details, hasLength(6));
+        expect(source.requests, ['hot-drama']);
+        expect(source.resolved, isEmpty);
+
+        source.failedDetails.add('100');
+        await tap(t, byKey('refreshFollowingUpdates'));
+        expect(find.textContaining('已保留上次结果'), findsOneWidget);
+        expect(byKey('follow-update-hg-100'), findsOneWidget);
+        expect(byKey('hg-200'), findsNothing);
+        source.failedDetails.clear();
+        await tap(t, byKey('retryFollowingUpdates'));
+        expect(source.details, hasLength(10));
+        expect(source.details.last, '100');
+        await tap(t, byKey('hg-100'));
+        await back(t);
+        expect(byKey('hg-100'), findsNothing);
+        expect(byKey('hg-200'), findsNothing);
+        expect(
+          t.widget<TextButton>(byKey('hg-300')).focusNode!.hasFocus,
+          isTrue,
+        );
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.pumpAndSettle();
+        await back(t);
+        expect(byKey('hg-300'), findsNothing);
+        expect(find.textContaining('选择「全部」'), findsOneWidget);
+        expect(
+          t.widget<TextButton>(byKey('followingAll')).focusNode!.hasFocus,
+          isTrue,
+        );
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.pumpAndSettle();
+        for (final id in library.following) {
+          expect(byKey(id), findsOneWidget);
+        }
+        expect(source.details, hasLength(12));
+        expect(source.resolved, ['hg-100-1', 'hg-300-1']);
+        await tap(t, byKey('followingUpdated'));
+        await back(t);
+        await tap(t, find.text('追剧'));
+        expect(byKey('hg-200'), findsOneWidget);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('following updates refresh, show a badge and clear on detail', (
     t,

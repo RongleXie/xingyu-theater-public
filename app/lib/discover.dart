@@ -78,7 +78,24 @@ BoxDecoration _glass(double r) => BoxDecoration(
 );
 
 extension _Discover on _LoungeState {
-  Widget followingUpdateStatus(double s) {
+  Widget followingFilter(bool updated) => Semantics(
+    selected: followingUpdatesOnly == updated,
+    child: link(
+      updated ? '有更新' : '全部',
+      () => refresh(() {
+        followingUpdatesOnly = updated;
+        resetCardLimit();
+      }),
+      selected: followingUpdatesOnly == updated,
+      key: ValueKey(updated ? 'followingUpdated' : 'followingAll'),
+      focusNode: updated ? null : followingAllEntry,
+    ),
+  );
+
+  Widget followingUpdateStatus(
+    double s,
+    Map<String, HongguoFollowUpdate> updates,
+  ) {
     final followed = library.following.where((id) => id.startsWith('hg-'));
     if (followed.isEmpty) return const SizedBox.shrink();
     final failed = feed.followingUpdateFailed
@@ -86,17 +103,13 @@ extension _Discover on _LoungeState {
         .length;
     final cachedFailures = feed.followingUpdateFailed
         .where(
-          (id) =>
-              library.following.contains(id) &&
-              feed.followingUpdates.containsKey(id),
+          (id) => library.following.contains(id) && updates.containsKey(id),
         )
         .length;
     final loading = feed.followingUpdateLoading
         .where((id) => library.following.contains(id))
         .length;
-    final checked = followed.every(
-      (id) => feed.followingUpdates[id]?.checkedAt != null,
-    );
+    final checked = followed.every((id) => updates[id]?.checkedAt != null);
     final total = feed.newFollowingEpisodeCount;
     final status = loading > 0
         ? '正在检查 $loading 部红果追剧更新'
@@ -604,11 +617,14 @@ extension _Discover on _LoungeState {
     );
   }
 
-  Widget poster(_BrowseCard d, int index, double s, {String? shelf}) {
+  Widget poster(
+    _BrowseCard d,
+    int index,
+    double s, {
+    String? shelf,
+    HongguoFollowUpdate? followUpdate,
+  }) {
     final show = d.drama;
-    final followUpdate = tab == 1 && d.hongguo != null
-        ? feed.followingUpdates[d.id]
-        : null;
     final episodeId = show == null ? '${d.id}-1' : resumeEpisode(show).id;
     final time = player.resumeSeconds(episodeId);
     return SizedBox(
@@ -787,7 +803,18 @@ extension _Discover on _LoungeState {
         : tab == 5
         ? rank
         : _hotRank;
+    // The feed returns an immutable copy. Share one snapshot across the list,
+    // status and badges instead of copying the entire map for each card.
+    final updates = tab == 1 && usingHongguo
+        ? feed.followingUpdates
+        : const <String, HongguoFollowUpdate>{};
+    final filterUpdates = tab == 1 && usingHongguo && followingUpdatesOnly;
     final List<_BrowseCard> entries = switch (tab) {
+      1 when filterUpdates => personal(
+        library.following.where(
+          (id) => (updates[id]?.newEpisodeCount ?? 0) > 0,
+        ),
+      ),
       1 => personal(library.following),
       2 => recent,
       3 => (switch (calendarFilter) {
@@ -1001,8 +1028,23 @@ extension _Discover on _LoungeState {
                                   ],
                                 ),
                               ),
+                              // Keep the way back to All even if the last match disappears.
+                              if (tab == 1 &&
+                                  usingHongguo &&
+                                  (filterUpdates ||
+                                      (entries.length > 1 &&
+                                          entries.any(
+                                            (entry) => entry.hongguo != null,
+                                          ))))
+                                Wrap(
+                                  spacing: 8 * s,
+                                  children: [
+                                    followingFilter(false),
+                                    followingFilter(true),
+                                  ],
+                                ),
                               if (tab == 1 && usingHongguo)
-                                followingUpdateStatus(s),
+                                followingUpdateStatus(s, updates),
                               if (usingHongguo &&
                                   ((tab == 0 && !loadingHome) ||
                                       tab == 4 ||
@@ -1148,6 +1190,8 @@ extension _Discover on _LoungeState {
                                         (tab == 4 || tab == 5 || tab == 8)))
                                   Text(
                                     switch (tab) {
+                                      1 when filterUpdates =>
+                                        '当前没有可显示的更新，选择「全部」查看所有追剧',
                                       1 => '还没有追剧，在详情中选择「加入追剧」',
                                       2 => '还没有观看记录',
                                       3 => '还没有预约，在详情页选择预约',
@@ -1163,7 +1207,12 @@ extension _Discover on _LoungeState {
                                   runSpacing: 20 * s,
                                   children: [
                                     for (final (i, d) in visible.indexed)
-                                      poster(d, i, tileScale),
+                                      poster(
+                                        d,
+                                        i,
+                                        tileScale,
+                                        followUpdate: updates[d.id],
+                                      ),
                                   ],
                                 ),
                                 if (visible.length < entries.length)

@@ -191,6 +191,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   int introSkipSeconds = 0;
   int outroSkipSeconds = 0;
   int calendarFilter = 0;
+  bool followingUpdatesOnly = false;
   Timer? hideTimer;
   CrashEvidenceStore? crashEvidence;
   FlutterExceptionHandler? _previousFlutterError;
@@ -721,6 +722,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   final hongguoEntry = FocusNode(debugLabel: 'hongguoOpen');
   final onlineEntry = FocusNode(debugLabel: 'onlineOpen');
   final recentDownloadsEntry = FocusNode(debugLabel: 'recentDownloads');
+  final followingAllEntry = FocusNode(debugLabel: 'followingAll');
 
   void navigate(int i) {
     // Source panels replace the home subtree. Refocus once it is mounted.
@@ -734,6 +736,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         onlineSearch.clear();
       }
       tab = i;
+      if (i != 1) followingUpdatesOnly = false;
       resetCardLimit();
       detail = null;
       hongguoDetail = null;
@@ -1246,7 +1249,9 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     }
     if (showingDetail) {
       final index = resultIndex;
-      if (index != null && results.isNotEmpty) {
+      if (tab == 1 && followingUpdatesOnly && results.isEmpty) {
+        browseFocus = followingAllEntry;
+      } else if (index != null && results.isNotEmpty) {
         // A title may move or disappear while its detail is open. Resolve by
         // stable ID first, then fall back to the nearest visible card.
         final openedId = detail?.id ?? 'hg-${hongguoDetail!.id}';
@@ -1327,6 +1332,7 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     hongguoEntry.dispose();
     onlineEntry.dispose();
     recentDownloadsEntry.dispose();
+    followingAllEntry.dispose();
     search.removeListener(queryChanged);
     search.dispose();
     downloads?.dispose();
