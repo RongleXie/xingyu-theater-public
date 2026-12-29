@@ -211,6 +211,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
        _networkFactory = networkFactory ?? _VideoBackend.network,
        _networkFactoryWithHeaders =
            networkFactoryWithHeaders ?? _networkWithHeaders {
+    _foreground = switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.hidden ||
+      AppLifecycleState.paused ||
+      AppLifecycleState.detached => false,
+      _ => true,
+    };
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -273,6 +279,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   int _generation = 0;
   bool _disposed = false;
   bool _hidden = false;
+  // System media commands may permit background playback without showing UI.
+  bool _foreground = true;
   bool _loading = false;
   String? _preloadingEpisodeId;
   bool _autoplay = false;
@@ -287,6 +295,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   bool _resumed = false;
   bool _clockAdvanced = false;
   Duration _clockBaseline = Duration.zero;
+  Timer? _clockTimer;
+  Duration? _lastAdvanceAt;
+  Duration _lastClockPosition = Duration.zero;
+  bool _waitingForClock = false;
+  bool _seekPending = false;
+  int _seekRequest = 0;
+  String? get waitingNotice => _waitingForClock ? '播放暂未前进，正在等待恢复' : null;
   Object? _lookupError;
   Object? get lookupError => _lookupError;
   String? _saveError;
@@ -351,6 +366,74 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     if (sample <= _clockBaseline) return;
     _clockBaseline = sample;
     _clockAdvanced = _autoplay && value.isPlaying && !value.isBuffering;
+  }
+
+  void _stopClockWatch({bool notify = false}) {
+    _clockTimer?.cancel();
+    _clockTimer = null;
+    _lastAdvanceAt = null;
+    final wasWaiting = _waitingForClock;
+    _waitingForClock = false;
+    if (notify && wasWaiting && !_disposed) notifyListeners();
+  }
+
+  // A decoder may stop delivering events without reporting an error. The
+  // timer observes the same backend and generation as normal clock samples.
+  void _watchClock(VideoPlayerValue value, {bool reset = false}) {
+    final backend = _backend;
+    if (_disposed ||
+        backend == null ||
+        _error != null ||
+        _loading ||
+        !_foreground ||
+        !_autoplay ||
+        _starting ||
+        _seekPending ||
+        !value.isInitialized ||
+        value.isCompleted) {
+      _stopClockWatch();
+      return;
+    }
+    if (value.hasError) {
+      _fail(_generation, PlaybackStage.callback);
+      return;
+    }
+    final now = _elapsed();
+    final position = _seekBarrier == null
+        ? value.position
+        : Duration(seconds: _seekBarrier!.position);
+    if (reset || _lastAdvanceAt == null) {
+      _lastAdvanceAt = now;
+      final checkpoint = Duration(seconds: _lastCheckpoint);
+      _lastClockPosition = position > checkpoint ? position : checkpoint;
+      _waitingForClock = false;
+    } else if (position > _lastClockPosition) {
+      // Buffering and pause notifications may reuse that position later.
+      // Consume it now so a state change cannot count as fresh advancement.
+      _lastClockPosition = position;
+      if (value.isPlaying && !value.isBuffering) {
+        _lastAdvanceAt = now;
+        _waitingForClock = false;
+      }
+    }
+    final idle = now - _lastAdvanceAt!;
+    if (idle >= const Duration(seconds: 25)) {
+      // Keep a valid short interval after the last five-second checkpoint.
+      unawaited(_save());
+      _fail(_generation, PlaybackStage.stall);
+      return;
+    }
+    _waitingForClock = idle >= const Duration(seconds: 5);
+    final next = Duration(seconds: _waitingForClock ? 25 : 5) - idle;
+    final token = _generation;
+    _clockTimer?.cancel();
+    _clockTimer = Timer(next, () {
+      if (!_current(token) || _backend != backend) return;
+      final wasWaiting = _waitingForClock;
+      _sampleClock(backend.value);
+      _watchClock(backend.value);
+      if (_error == null && wasWaiting != _waitingForClock) notifyListeners();
+    });
   }
 
   static const speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -500,6 +583,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         value == null ||
         !value.isInitialized ||
         _loading ||
+        _seekPending ||
         value.hasError) {
       return _saving;
     }
@@ -606,7 +690,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(_updateSystemMediaState());
     }
     if (_loading || !value.isInitialized) return;
+    if (_seekPending) {
+      notifyListeners();
+      return;
+    }
     _sampleClock(value);
+    _watchClock(value);
+    if (_error != null) return;
     if (!_introSkipped) {
       final target = _skipRange.targetIntro(position);
       if (target != null) {
@@ -646,6 +736,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<bool> _release() {
+    _stopClockWatch();
+    _seekRequest++;
+    _seekPending = false;
     _startupPause = null;
     _resumeAfterSpeed = false;
     // A timeout ends a caller's wait, never the underlying disposal.
@@ -693,6 +786,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   String _failureMessage(PlaybackStage stage, PlaybackFailureKind kind) {
+    if (stage == PlaybackStage.stall) {
+      return isOfflineFile ? '下载文件播放已停滞，请重试或返回' : '播放长时间没有前进，请重试或返回';
+    }
     final detail = stage == PlaybackStage.callback
         ? '播放器报错，原因未知'
         : '${stage.label}${kind == PlaybackFailureKind.timeout ? '超时' : '失败'}';
@@ -714,7 +810,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         kind == PlaybackFailureKind.unknown &&
         (stage == PlaybackStage.callback ||
             stage == PlaybackStage.initialize ||
-            stage == PlaybackStage.play)) {
+            stage == PlaybackStage.play ||
+            stage == PlaybackStage.stall)) {
       final failure = backend._route.readFailure;
       if (failure != null) {
         stage = PlaybackStage.read;
@@ -1093,6 +1190,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         _startupPause = null;
       }
       _loading = false;
+      _watchClock(backend.value, reset: true);
       if (startupPause != null && !_autoplay) {
         await _save();
       } else if (_autoplay &&
@@ -1357,6 +1455,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     Future<void> Function(PlaybackBackend backend) operation, {
     bool save = false,
     bool duringStartup = false,
+    bool Function()? isActive,
   }) async {
     final backend = _backend;
     if (_disposed || (_loading && !duringStartup) || backend == null) return;
@@ -1364,7 +1463,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await operation(backend).timeout(_deadline);
     } catch (error) {
-      if (!_current(token) || _backend != backend) return;
+      if (!_current(token) ||
+          _backend != backend ||
+          isActive?.call() == false) {
+        return;
+      }
       assert(() {
         debugPrint('Native player control failed: ${error.runtimeType}');
         return true;
@@ -1372,7 +1475,10 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       _fail(token, stage, kind: _failureKind(error));
       return;
     }
-    if (!_current(token) || _backend != backend) return;
+    if (!_current(token) || _backend != backend || isActive?.call() == false) {
+      return;
+    }
+    _watchClock(backend.value);
     final saved = save ? _save() : null;
     notifyListeners();
     unawaited(_updateSystemMediaState(force: true));
@@ -1407,6 +1513,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> pause() async {
     _autoplay = false;
+    _stopClockWatch(notify: true);
     _resumeAfterSpeed = false;
     if (_loading) {
       if (_starting || !playing) return;
@@ -1425,6 +1532,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _resumeAfterSpeed = false;
     _speedPending = false;
     _autoplay = false;
+    _stopClockWatch();
     _speedNotice = '已取消倍速操作';
     final backend = _backend;
     if (backend != null && backend.value.isPlaying) {
@@ -1433,19 +1541,44 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  Future<void> seek(int seconds) => _run(PlaybackStage.seek, (backend) async {
-    final target = seconds.clamp(0, duration).toInt();
-    if (_backend == backend) {
-      _lastCheckpoint = target;
-      _clockBaseline = Duration(seconds: target);
-      _seekBarrier = _SeekBarrier(
-        target,
-        _elapsed(),
-        _effectiveRate(backend.value),
-      );
-    }
-    await backend.seekTo(Duration(seconds: target));
-  }, save: true);
+  Future<void> seek(int seconds) {
+    final request = ++_seekRequest;
+    return _run(
+      PlaybackStage.seek,
+      (backend) async {
+        final target = seconds.clamp(0, duration).toInt();
+        final token = _generation;
+        bool active() =>
+            _current(token) && _backend == backend && request == _seekRequest;
+        if ((_seekBarrier?.position ?? position) != _lastCheckpoint) {
+          unawaited(_save());
+        }
+        _seekPending = true;
+        _stopClockWatch(notify: true);
+        try {
+          await backend.seekTo(Duration(seconds: target));
+          if (!active()) return;
+          _lastCheckpoint = target;
+          _clockBaseline = Duration(seconds: target);
+          _seekBarrier = _SeekBarrier(
+            target,
+            _elapsed(),
+            _effectiveRate(backend.value),
+          );
+        } catch (_) {
+          // An obsolete seek must not fail a later command on the same decoder.
+          if (active()) rethrow;
+        } finally {
+          if (active()) {
+            _seekPending = false;
+            _watchClock(backend.value, reset: true);
+          }
+        }
+      },
+      save: true,
+      isActive: () => request == _seekRequest,
+    );
+  }
 
   Future<void> next() async {
     final current = episode;
@@ -1475,8 +1608,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _hidden = false;
+      _foreground = true;
+      final backend = _backend;
+      if (backend != null) _watchClock(backend.value, reset: true);
     } else if (state != AppLifecycleState.inactive) {
       _hidden = true;
+      _foreground = false;
+      _stopClockWatch(notify: true);
       if (_loading && !playing) {
         _autoplay = false;
       } else if (!_systemMediaSessionActive || !playing) {

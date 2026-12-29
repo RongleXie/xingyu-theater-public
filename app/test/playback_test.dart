@@ -63,6 +63,7 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   bool broken = false;
   bool failPlay = false;
   bool failSeek = false;
+  Completer<void>? seeking;
   int plays = 0;
   int pauses = 0;
   Completer<void>? pausing;
@@ -110,9 +111,12 @@ class _Player extends ValueNotifier<VideoPlayerValue>
   @override
   Future<void> seekTo(Duration position) async {
     seeks++;
+    if (seeking != null) await seeking!.future;
     if (failSeek) throw StateError('seek https://private.test/?token=secret');
     value = value.copyWith(position: position, isCompleted: false);
   }
+
+  void repeatClock() => notifyListeners();
 
   @override
   Widget get surface => const Text('video');
@@ -272,6 +276,514 @@ void main() {
     await library.flush();
     library.dispose();
     await directory.delete(recursive: true);
+  });
+
+  group('V5 clock recovery', () {
+    late Playback playback;
+    late _MemoryLibrary library;
+
+    void clockTest(String name, Future<void> Function(WidgetTester) body) {
+      testWidgets(name, (tester) async {
+        try {
+          await body(tester);
+        } finally {
+          await playback.close();
+          playback.dispose();
+          library.dispose();
+        }
+      });
+    }
+
+    _MemoryLibrary clocked(WidgetTester tester) {
+      final memory = _MemoryLibrary();
+      library = memory;
+      final start = tester.binding.clock.now();
+      playback = Playback(
+        library,
+        catalog,
+        elapsed: () => tester.binding.clock.now().difference(start),
+        factory: (_) => queue.removeAt(0),
+        systemMediaSession: _FakePlaybackMediaSession(),
+      );
+      return memory;
+    }
+
+    for (final mode in ['silent', 'repeated', 'buffering']) {
+      clockTest('fails a $mode stalled clock without a native error', (
+        t,
+      ) async {
+        final memory = clocked(t);
+        final backend = queue.first;
+        await playback.select(episodes.first);
+        backend.value = backend.value.copyWith(
+          position: const Duration(seconds: 6),
+        );
+        await t.pump();
+        backend.value = backend.value.copyWith(
+          position: const Duration(seconds: 8),
+          isBuffering: mode == 'buffering',
+        );
+        for (var i = 0; i < 25; i++) {
+          await t.pump(const Duration(seconds: 1));
+          if (mode == 'repeated' && !backend.closed) backend.repeatClock();
+          if (i == 3) expect(playback.waitingNotice, isNull);
+          if (i == 4) {
+            expect(playback.waitingNotice, isNotNull);
+            expect(playback.error, isNull);
+            expect(queue.length, 2);
+          }
+        }
+        expect(playback.error, isNotNull);
+        expect(playback.phase, 'failed');
+        expect(playback.waitingNotice, isNull);
+        expect(playback.lastFailureSummary, contains('播放停滞'));
+        expect(memory.positions[episodes.first.id], 8);
+        expect(backend.disposalAttempts, 1);
+        expect(queue.length, 2);
+        final resumed = queue.first;
+        await playback.play();
+        expect(playback.episode?.id, episodes.first.id);
+        expect(playback.position, 8);
+        expect(playback.error, isNull);
+        await t.pump(const Duration(seconds: 1));
+        resumed.value = resumed.value.copyWith(
+          position: const Duration(seconds: 9),
+        );
+        await playback.pause();
+        expect(memory.positions[episodes.first.id], 9);
+      });
+    }
+
+    clockTest('a failed pending seek preserves the prior checkpoint', (
+      t,
+    ) async {
+      final memory = clocked(t);
+      final backend = queue.first;
+      await playback.select(episodes.first);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 6),
+      );
+      await t.pump();
+      backend.seeking = Completer<void>();
+      final seeking = playback.seek(20);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 21),
+      );
+      await t.pump();
+      backend.failSeek = true;
+      backend.seeking!.complete();
+      await seeking;
+      expect(playback.phase, 'failed');
+      expect(memory.positions[episodes.first.id], 6);
+      await playback.play();
+      expect(playback.position, 6);
+    });
+
+    clockTest('closing a pending seek cannot save its unconfirmed target', (
+      t,
+    ) async {
+      final memory = clocked(t);
+      final backend = queue.first;
+      await playback.select(episodes.first);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 6),
+      );
+      await t.pump();
+      backend.seeking = Completer<void>();
+      final seeking = playback.seek(20);
+      await playback.close();
+      expect(memory.positions[episodes.first.id], 6);
+      backend.failSeek = true;
+      backend.seeking!.complete();
+      await seeking;
+      expect(playback.phase, 'idle');
+      await t.pump(const Duration(seconds: 30));
+      expect(playback.error, isNull);
+      expect(playback.waitingNotice, isNull);
+    });
+
+    clockTest('short buffering recovers only after another clock sample', (
+      t,
+    ) async {
+      clocked(t);
+      final backend = queue.first;
+      await playback.select(episodes.first);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 6),
+      );
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 7),
+        isBuffering: true,
+      );
+      await t.pump(const Duration(seconds: 8));
+      expect(playback.waitingNotice, isNotNull);
+      backend.value = backend.value.copyWith(isBuffering: false);
+      expect(playback.waitingNotice, isNotNull);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 8),
+      );
+      expect(playback.waitingNotice, isNull);
+      expect(playback.error, isNull);
+      expect(queue.length, 2);
+      await t.pump(const Duration(seconds: 4));
+      expect(playback.waitingNotice, isNull);
+    });
+
+    clockTest('pause and hidden playback restart the foreground observation', (
+      t,
+    ) async {
+      clocked(t);
+      final backend = queue.first;
+      await playback.select(episodes.first);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 6),
+      );
+      await t.pump(const Duration(seconds: 5));
+      expect(playback.waitingNotice, isNotNull);
+      await playback.pause();
+      expect(playback.waitingNotice, isNull);
+      await t.pump(const Duration(seconds: 40));
+      expect(playback.error, isNull);
+      await playback.play();
+      await t.pump(const Duration(seconds: 4));
+      expect(playback.waitingNotice, isNull);
+      playback.didChangeAppLifecycleState(AppLifecycleState.hidden);
+      expect(playback.playing, isTrue);
+      await t.pump(const Duration(seconds: 40));
+      expect(playback.error, isNull);
+      expect(playback.waitingNotice, isNull);
+      playback.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await t.pump(const Duration(seconds: 4));
+      expect(playback.waitingNotice, isNull);
+      await t.pump(const Duration(seconds: 1));
+      expect(playback.waitingNotice, isNotNull);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 7),
+      );
+      expect(playback.waitingNotice, isNull);
+    });
+
+    for (final state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.detached,
+    ]) {
+      clockTest(
+        'a player created during $state waits for foreground observation',
+        (t) async {
+          final previous =
+              t.binding.lifecycleState ?? AppLifecycleState.resumed;
+          t.binding.handleAppLifecycleStateChanged(state);
+          try {
+            clocked(t);
+            final backend = queue.first;
+            await playback.select(episodes.first);
+            backend.value = backend.value.copyWith(
+              position: const Duration(seconds: 6),
+            );
+            await t.pump(const Duration(seconds: 30));
+            expect(playback.error, isNull);
+            expect(playback.waitingNotice, isNull);
+            t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+            await t.pump(const Duration(seconds: 4));
+            expect(playback.waitingNotice, isNull);
+            await t.pump(const Duration(seconds: 1));
+            expect(playback.waitingNotice, isNotNull);
+          } finally {
+            t.binding.handleAppLifecycleStateChanged(previous);
+          }
+        },
+      );
+    }
+
+    for (final command in [
+      PlaybackCommand.play,
+      PlaybackCommand.next,
+      PlaybackCommand.previous,
+    ]) {
+      clockTest('background system $command keeps foreground observation off', (
+        t,
+      ) async {
+        clocked(t);
+        final backend = queue.first;
+        await playback.select(
+          command == PlaybackCommand.previous ? episodes[1] : episodes.first,
+        );
+        backend.value = backend.value.copyWith(
+          position: const Duration(seconds: 6),
+        );
+        await t.pump();
+        playback.didChangeAppLifecycleState(AppLifecycleState.hidden);
+        if (command == PlaybackCommand.play) {
+          await playback.pause();
+        }
+        await playback.handleSystemCommand(command);
+        expect(playback.playing, isTrue);
+        await t.pump(const Duration(seconds: 30));
+        expect(playback.error, isNull);
+        expect(playback.waitingNotice, isNull);
+        playback.didChangeAppLifecycleState(AppLifecycleState.resumed);
+        await t.pump(const Duration(seconds: 4));
+        expect(playback.waitingNotice, isNull);
+        await t.pump(const Duration(seconds: 1));
+        expect(playback.waitingNotice, isNotNull);
+      });
+    }
+
+    clockTest('seek and a new generation get a fresh clock deadline', (
+      t,
+    ) async {
+      clocked(t);
+      final first = queue.first;
+      await playback.select(episodes.first);
+      first.value = first.value.copyWith(position: const Duration(seconds: 6));
+      await t.pump(const Duration(seconds: 24));
+      await playback.seek(8);
+      expect(playback.waitingNotice, isNull);
+      await t.pump(const Duration(seconds: 4));
+      expect(playback.error, isNull);
+      expect(playback.waitingNotice, isNull);
+      await t.pump(const Duration(seconds: 20));
+      await playback.select(episodes[1]);
+      await t.pump(const Duration(seconds: 4));
+      expect(playback.episode?.id, episodes[1].id);
+      expect(playback.error, isNull);
+      expect(playback.waitingNotice, isNull);
+      expect(first.disposalAttempts, 1);
+      await playback.close();
+      await t.pump(const Duration(seconds: 30));
+      expect(playback.phase, 'idle');
+      expect(playback.lastFailureSummary, isNull);
+    });
+
+    clockTest('initialization and completion are outside the clock deadline', (
+      t,
+    ) async {
+      final memory = clocked(t);
+      final backend = queue.first..waitFor = Completer<void>();
+      final selecting = playback.select(episodes.first);
+      await t.pump();
+      await t.pump(const Duration(seconds: 14));
+      expect(playback.loading, isTrue);
+      expect(playback.waitingNotice, isNull);
+      expect(playback.error, isNull);
+      backend.waitFor!.complete();
+      await selecting;
+      await t.pump(const Duration(seconds: 4));
+      expect(playback.waitingNotice, isNull);
+      backend.value = backend.value.copyWith(
+        position: backend.value.duration,
+        isCompleted: true,
+        isPlaying: false,
+      );
+      await t.pump(const Duration(seconds: 30));
+      expect(playback.error, isNull);
+      expect(playback.waitingNotice, isNull);
+      expect(memory.positions[episodes.first.id], 0);
+    });
+
+    clockTest('a silent native stop cannot bypass the clock deadline', (
+      t,
+    ) async {
+      final memory = clocked(t);
+      final backend = queue.first;
+      await playback.select(episodes.first);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 6),
+      );
+      await t.pump();
+      backend.value = backend.value.copyWith(isPlaying: false);
+      await t.pump(const Duration(seconds: 25));
+      expect(playback.phase, 'failed');
+      expect(memory.positions[episodes.first.id], 6);
+      expect(backend.disposalAttempts, 1);
+    });
+
+    clockTest('offline stall retry reopens only its original file', (t) async {
+      final memory = clocked(t);
+      playback.dispose();
+      final file = File('${directory.path}/offline.mp4')
+        ..writeAsBytesSync([1, 2, 3]);
+      var networkRequests = 0;
+      final resolver = _RouteResolver();
+      final openedFiles = <String>[];
+      final start = t.binding.clock.now();
+      playback = Playback(
+        library,
+        catalog,
+        elapsed: () => t.binding.clock.now().difference(start),
+        resolver: resolver,
+        networkFactory: (_) {
+          networkRequests++;
+          return _Player();
+        },
+        fileFactory: (value) {
+          openedFiles.add(value.path);
+          return queue.removeAt(0);
+        },
+        systemMediaSession: _FakePlaybackMediaSession(),
+      );
+      final episode = Episode.online(
+        id: 'offline-stall',
+        title: 'Downloaded',
+        remoteId: 'test',
+      );
+      final first = queue.first;
+      await t.runAsync(() => playback.select(episode, offlineFile: file));
+      playback.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      first.value = first.value.copyWith(position: const Duration(seconds: 6));
+      await t.pump(const Duration(seconds: 25));
+      expect(playback.phase, 'failed');
+      expect(playback.error, contains('下载文件'));
+      expect(memory.positions[episode.id], 6);
+      await t.runAsync(playback.play);
+      playback.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      expect(playback.isOfflineFile, isTrue);
+      expect(playback.position, 6);
+      expect(openedFiles, [file.path, file.path]);
+      expect(networkRequests, 0);
+      expect(resolver.calls, 0);
+      expect(playback.lastFailureSummary, contains('下载文件 · 播放停滞'));
+    });
+
+    clockTest(
+      'a timed out seek ignores its eventual reply and retires the timer',
+      (t) async {
+        final memory = clocked(t);
+        final backend = queue.first;
+        await playback.select(episodes.first);
+        backend.value = backend.value.copyWith(
+          position: const Duration(seconds: 6),
+        );
+        await t.pump();
+        backend.value = backend.value.copyWith(
+          position: const Duration(seconds: 8),
+        );
+        backend.seeking = Completer<void>();
+        final seeking = playback.seek(20);
+        await t.pump(const Duration(seconds: 16));
+        await seeking;
+        expect(playback.phase, 'failed');
+        expect(playback.lastFailureSummary, contains('跳转位置 · 超时'));
+        expect(memory.positions[episodes.first.id], 8);
+        backend.failSeek = true;
+        backend.seeking!.complete();
+        await t.pump(const Duration(seconds: 30));
+        expect(playback.waitingNotice, isNull);
+        expect(memory.positions[episodes.first.id], 8);
+        await playback.play();
+        expect(playback.position, 8);
+      },
+    );
+
+    clockTest('an obsolete seek timeout leaves the newer seek active', (
+      t,
+    ) async {
+      final memory = clocked(t);
+      final backend = queue.first;
+      await playback.select(episodes.first);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 6),
+      );
+      await t.pump();
+      final gate = Completer<void>();
+      backend.seeking = gate;
+      final older = playback.seek(20);
+      backend.seeking = null;
+      await playback.seek(12);
+      expect(memory.positions[episodes.first.id], 12);
+      await t.pump(const Duration(seconds: 16));
+      await older;
+      expect(playback.phase, 'playing');
+      expect(playback.error, isNull);
+      expect(backend.disposalAttempts, 0);
+      gate.completeError(StateError('obsolete seek'));
+      await t.pump();
+      expect(playback.lastFailureSummary, isNull);
+      expect(memory.positions[episodes.first.id], 12);
+      backend.value = backend.value.copyWith(
+        position: const Duration(seconds: 13),
+      );
+      await playback.pause();
+      expect(memory.positions[episodes.first.id], 13);
+    });
+
+    clockTest('waiting for speed confirmation still has a bounded clock wait', (
+      t,
+    ) async {
+      clocked(t);
+      final backend = queue.first;
+      await playback.select(episodes.first);
+      backend.settingSpeed = Completer<void>();
+      final changing = playback.changeSpeed(1.5);
+      await playback.pause();
+      await playback.play();
+      await t.pump(const Duration(seconds: 16));
+      await changing;
+      expect(playback.error, isNull);
+      await t.pump(const Duration(seconds: 9));
+      expect(playback.phase, 'failed');
+      backend.settingSpeed!.complete();
+      await t.pump();
+      expect(playback.phase, 'failed');
+      expect(backend.disposalAttempts, 1);
+    });
+
+    for (final failure in [
+      null,
+      MediaReadFailure.timeout,
+      MediaReadFailure.interrupted,
+    ]) {
+      clockTest('a stalled decoder uses current relay evidence $failure', (
+        t,
+      ) async {
+        clocked(t);
+        playback.dispose();
+        final route = _Route();
+        final relay = _DelayedRelay()..pending.complete(route);
+        final start = t.binding.clock.now();
+        playback = Playback(
+          library,
+          catalog,
+          mediaProxy: relay,
+          elapsed: () => t.binding.clock.now().difference(start),
+          networkFactory: (_) => queue.removeAt(0),
+          systemMediaSession: _FakePlaybackMediaSession(),
+        );
+        final episode = Episode.online(
+          id: 'test-private-id',
+          title: 'Private title',
+          remoteId: 'test',
+        );
+        final backend = queue.first;
+        await playback.select(
+          episode,
+          plan: MediaPlan(
+            episodeId: episode.id,
+            url: Uri.parse('https://private.test/?token=secret'),
+          ),
+        );
+        backend.value = backend.value.copyWith(
+          position: const Duration(seconds: 6),
+        );
+        route.readFailure = failure;
+        await t.pump(const Duration(seconds: 25));
+        expect(playback.phase, 'failed');
+        final summary = playback.lastFailureSummary!;
+        expect(summary, contains(failure == null ? '播放停滞' : '代理读流'));
+        if (failure == MediaReadFailure.timeout) {
+          expect(summary, contains('超时'));
+        }
+        if (failure == MediaReadFailure.interrupted) {
+          expect(summary, contains('连接异常'));
+        }
+        expect(summary, isNot(contains('private')));
+        expect(summary, isNot(contains('Private')));
+        expect(summary, isNot(contains('secret')));
+        expect(route.closes, 1);
+        expect(backend.disposalAttempts, 1);
+      });
+    }
   });
 
   group('network playback', () {

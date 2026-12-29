@@ -26,6 +26,7 @@ enum PlaybackStage {
   play('开始播放'),
   pause('暂停'),
   seek('跳转位置'),
+  stall('播放停滞'),
   callback('播放器回调');
 
   const PlaybackStage(this.label);
