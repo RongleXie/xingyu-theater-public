@@ -10,6 +10,19 @@ import 'package:xingyu/media_proxy.dart';
 import 'package:xingyu/playback.dart';
 import 'package:xingyu/proxy_settings.dart';
 
+class _ObservedRelay extends MediaProxyServer {
+  _ObservedRelay() : super(const ProxySettings(mode: ProxyMode.direct));
+
+  final routes = <Uri>[];
+
+  @override
+  Future<MediaProxyRoute> open(Uri url, Map<String, String> headers) async {
+    final route = await super.open(url, headers);
+    routes.add(route.uri);
+    return route;
+  }
+}
+
 // Keep the fixture independent of the Flutter event loop, just like a CDN.
 // Split the response so the native reader has to handle short socket reads.
 Future<void> _serveClip(SendPort ready) async {
@@ -65,7 +78,7 @@ Future<void> checkRelayPlayback(WidgetTester tester) async {
   );
   final dir = await Directory.systemTemp.createTemp('xingyu-native-relay-');
   final library = Library(File.fromUri(dir.uri.resolve('library.json')));
-  final relay = MediaProxyServer(const ProxySettings(mode: ProxyMode.direct));
+  final relay = _ObservedRelay();
   final player = Playback(library, catalog, mediaProxy: relay);
   addTearDown(() async {
     await player.close();
@@ -80,9 +93,27 @@ Future<void> checkRelayPlayback(WidgetTester tester) async {
     ListenableBuilder(listenable: player, builder: (_, _) => player.surface),
   );
 
+  Future<void> retired(Uri address) async {
+    final client = HttpClient();
+    try {
+      final request = await client
+          .getUrl(address)
+          .timeout(const Duration(seconds: 3));
+      final response = await request.close().timeout(
+        const Duration(seconds: 3),
+      );
+      expect(response.statusCode, HttpStatus.notFound);
+      await response.drain<void>().timeout(const Duration(seconds: 3));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  final checkpoints = <String, int>{};
   Future<void> watch(String id, int resume) async {
     final episode = Episode.online(id: id, title: id, remoteId: id);
     final timer = Stopwatch()..start();
+    final previousGeneration = player.generation;
     await player.select(
       episode,
       plan: MediaPlan(
@@ -91,6 +122,7 @@ Future<void> checkRelayPlayback(WidgetTester tester) async {
       ),
     );
     expect(player.phase, 'playing', reason: player.error);
+    expect(player.generation, previousGeneration + 1);
     final start = player.positionMilliseconds;
     expect(start, inInclusiveRange(resume * 1000 - 250, resume * 1000 + 1000));
     final generation = player.generation;
@@ -115,10 +147,20 @@ Future<void> checkRelayPlayback(WidgetTester tester) async {
     expect(timer.elapsed, lessThan(const Duration(seconds: 15)));
     await player.pause();
     expect(player.phase, 'paused');
+    expect(player.saveError, isNull);
+    checkpoints[id] = player.position;
+    expect(library.progress[id], checkpoints[id]);
+    expect(player.waitingNotice, isNull);
+    // A released decoder must also retire its loopback route. Exercise the
+    // old address without logging its temporary capability token.
+    if (relay.routes.length > 1) {
+      await retired(relay.routes[relay.routes.length - 2]);
+    }
   }
 
   await watch('relay-first', 0);
   await player.seek(6);
+  checkpoints['relay-first'] = 6;
   expect(library.progress['relay-first'], 6);
   await watch('relay-second', 0);
   await player.close();
@@ -126,5 +168,22 @@ Future<void> checkRelayPlayback(WidgetTester tester) async {
   expect(library.progress['relay-first'], 6);
   expect(library.progress['relay-second'], greaterThan(0));
   await watch('relay-first', 6);
+  final initialGeneration = player.generation;
+  for (var i = 1; i <= 20; i++) {
+    // Distinct IDs keep the short fixture away from completion while still
+    // exercising the same worker, decoder teardown and progress store.
+    await watch('relay-stress-$i', 0);
+    expect(player.generation, initialGeneration + i);
+  }
+  await player.close();
+  await retired(relay.routes.last);
+  await library.load();
+  for (final entry in checkpoints.entries) {
+    expect(library.progress[entry.key], entry.value);
+  }
+  expect(relay.routes.length, 23);
+  debugPrint(
+    'Native playback relay stress: 20 switches and checkpoints passed',
+  );
   await tester.pumpWidget(const SizedBox.shrink());
 }
