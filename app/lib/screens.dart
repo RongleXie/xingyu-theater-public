@@ -387,6 +387,7 @@ extension _Screens on _LoungeState {
     final offlineBack = tab == 2 ? '返回最近观看' : '返回设置';
     final togglePlay = player.playing ? player.pause : player.play;
     final show = controlsVisible || !player.playing;
+    final status = player.loading ? '正在准备播放…' : player.waitingNotice;
     return Listener(
       onPointerDown: (_) => revealControls(),
       onPointerHover: (_) => revealControls(),
@@ -401,8 +402,53 @@ extension _Screens on _LoungeState {
             fit: StackFit.expand,
             children: [
               player.surface,
-              if (player.loading)
-                const Center(child: CircularProgressIndicator()),
+              if (status != null)
+                IgnorePointer(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 320),
+                        child: Semantics(
+                          label: status,
+                          liveRegion: true,
+                          container: true,
+                          explicitChildNodes: true,
+                          child: ExcludeSemantics(
+                            child: Material(
+                              color: const Color(0xdd171717),
+                              borderRadius: BorderRadius.circular(14),
+                              child: Padding(
+                                padding: const EdgeInsets.all(18),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (player.loading) ...[
+                                      const SizedBox(
+                                        width: 28,
+                                        height: 28,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 3,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                    ],
+                                    Text(
+                                      status,
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               if (player.error case final error?)
                 Center(
                   child: Semantics(

@@ -63,6 +63,40 @@ class _TestSession extends UnsupportedPlaybackMediaSession {
   }
 }
 
+class _WidgetDecoder extends TestDecoder {
+  _WidgetDecoder({this.initialization});
+
+  final Completer<void>? initialization;
+  int taps = 0;
+  int plays = 0;
+  int releases = 0;
+
+  @override
+  Widget get surface => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () => taps++,
+    child: const Center(child: Text('test video')),
+  );
+
+  @override
+  Future<void> initialize() async {
+    await initialization?.future;
+    if (releases == 0) await super.initialize();
+  }
+
+  @override
+  Future<void> play() async {
+    plays++;
+    await super.play();
+  }
+
+  @override
+  Future<void> dispose() async {
+    releases++;
+    await super.dispose();
+  }
+}
+
 class _CorruptingLibrary extends _WidgetLibrary {
   @override
   Future<void> setFavorite(String id, bool selected) =>
@@ -112,6 +146,240 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+  }
+
+  Future<void> openFirstEpisode(
+    WidgetTester t,
+    Library library,
+    Playback player,
+  ) async {
+    await t.pumpWidget(
+      Theater(
+        home: Lounge(
+          catalog: catalog,
+          library: library,
+          html: '',
+          player: player,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('tide')));
+    await t.pumpAndSettle();
+    final episode = find.byKey(const ValueKey('tide-1'));
+    await t.ensureVisible(episode);
+    await t.tap(episode);
+    await t.pump();
+  }
+
+  testWidgets('loading is announced once and Escape cancels a late decoder', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(640, 360);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final semantics = t.ensureSemantics();
+    try {
+      final library = _WidgetLibrary();
+      final gate = Completer<void>();
+      final blocked = _WidgetDecoder(initialization: gate);
+      final recovered = _WidgetDecoder();
+      var opens = 0;
+      final player = Playback(
+        library,
+        catalog,
+        factory: (episode) => episode.id != 'tide-1'
+            ? TestDecoder()
+            : opens++ == 0
+            ? blocked
+            : recovered,
+      );
+      await openFirstEpisode(t, library, player);
+      const message = '正在准备播放…';
+      final status = find.bySemanticsLabel(message);
+      expect(player.loading, isTrue);
+      expect(status, findsOneWidget);
+      expect(
+        t.getSemantics(status),
+        matchesSemantics(label: message, isLiveRegion: true),
+      );
+      expect(t.getSize(status).width, lessThanOrEqualTo(320));
+      expect(
+        t
+            .widget<IgnorePointer>(
+              find
+                  .ancestor(of: status, matching: find.byType(IgnorePointer))
+                  .first,
+            )
+            .ignoring,
+        isTrue,
+      );
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      expect(player.episode, isNull);
+      expect(status, findsNothing);
+      expect(find.byKey(const ValueKey('tide-1')), findsOneWidget);
+      gate.complete();
+      await t.pumpAndSettle();
+      expect(blocked.plays, 0);
+      expect(blocked.releases, 1);
+      expect(opens, 1);
+      expect(t.takeException(), isNull);
+
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      expect(opens, 2);
+      expect(player.episode?.id, 'tide-1');
+      expect(player.playing, isTrue);
+      expect(status, findsNothing);
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pump();
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets(
+    'waiting feedback recovers and leaves pointer and keyboard usable',
+    (t) async {
+      final semantics = t.ensureSemantics();
+      try {
+        final origin = t.binding.clock.now();
+        final library = _WidgetLibrary();
+        final decoder = _WidgetDecoder();
+        final player = Playback(
+          library,
+          catalog,
+          factory: (episode) =>
+              episode.id == 'tide-1' ? decoder : TestDecoder(),
+          elapsed: () => t.binding.clock.now().difference(origin),
+        );
+        await openFirstEpisode(t, library, player);
+        await t.pumpAndSettle();
+        decoder.value = decoder.value.copyWith(
+          position: const Duration(seconds: 6),
+        );
+        await t.pump();
+        const message = '播放暂未前进，正在等待恢复';
+        final status = find.bySemanticsLabel(message);
+        expect(status, findsNothing);
+        await t.pump(const Duration(seconds: 5));
+        expect(status, findsOneWidget);
+        expect(
+          t.getSemantics(status),
+          matchesSemantics(label: message, isLiveRegion: true),
+        );
+        expect(find.byKey(const ValueKey('playToggle')), findsNothing);
+        await t.tapAt(t.getCenter(status));
+        await t.pump();
+        expect(decoder.taps, 1);
+        expect(find.byKey(const ValueKey('playToggle')), findsOneWidget);
+
+        decoder.value = decoder.value.copyWith(
+          position: const Duration(seconds: 7),
+        );
+        await t.pump();
+        expect(status, findsNothing);
+        expect(player.error, isNull);
+        await t.pump(const Duration(seconds: 5));
+        expect(status, findsOneWidget);
+        expect(find.byKey(const ValueKey('playToggle')), findsNothing);
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await t.pumpAndSettle();
+        expect(find.byKey(const ValueKey('playToggle')), findsOneWidget);
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.pumpAndSettle();
+        expect(player.playing, isFalse);
+        expect(status, findsNothing);
+        await t.pump(const Duration(seconds: 30));
+        expect(player.error, isNull);
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        await t.pumpAndSettle();
+        expect(player.episode, isNull);
+        expect(status, findsNothing);
+        expect(decoder.releases, 1);
+        await t.pumpWidget(const SizedBox.shrink());
+        await t.pump();
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  for (final keyboard in [false, true]) {
+    testWidgets(
+      'a sustained stall supports ${keyboard ? 'keyboard' : 'pointer'} retry and returns focus',
+      (t) async {
+        final origin = t.binding.clock.now();
+        final library = _WidgetLibrary();
+        final decoders = <_WidgetDecoder>[];
+        final opened = <String>[];
+        final player = Playback(
+          library,
+          catalog,
+          factory: (episode) {
+            if (episode.id != 'tide-1') return TestDecoder();
+            opened.add(episode.id);
+            final decoder = _WidgetDecoder();
+            decoders.add(decoder);
+            return decoder;
+          },
+          elapsed: () => t.binding.clock.now().difference(origin),
+        );
+        await openFirstEpisode(t, library, player);
+        await t.pumpAndSettle();
+        decoders.single.value = decoders.single.value.copyWith(
+          position: const Duration(seconds: 6),
+        );
+        await t.pump();
+        await t.pump(const Duration(seconds: 5));
+        expect(find.text('播放暂未前进，正在等待恢复'), findsOneWidget);
+        await t.pump(const Duration(seconds: 20));
+        await t.pumpAndSettle();
+        expect(player.error, isNotNull);
+        expect(find.text('播放暂未前进，正在等待恢复'), findsNothing);
+        final retry = find.byKey(const ValueKey('retryPlayback'));
+        expect(retry, findsOneWidget);
+        if (keyboard) {
+          await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        } else {
+          await t.tap(retry);
+        }
+        await t.pumpAndSettle();
+        expect(opened, ['tide-1', 'tide-1']);
+        expect(decoders.first.releases, 1);
+        expect(player.error, isNull);
+        expect(player.playing, isTrue);
+        expect(player.position, 6);
+        expect(retry, findsNothing);
+        decoders.last.value = decoders.last.value.copyWith(
+          position: const Duration(seconds: 7),
+        );
+        await t.pump();
+        expect(player.position, 7);
+        decoders.last.value = decoders.last.value.copyWith(
+          errorDescription: 'fixture failure',
+        );
+        await t.pumpAndSettle();
+        if (keyboard) {
+          await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        } else {
+          await t.tap(find.byKey(const ValueKey('returnPlaybackDetail')));
+        }
+        await t.pumpAndSettle();
+        expect(player.episode, isNull);
+        expect(find.byKey(const ValueKey('tide-1')), findsOneWidget);
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.pumpAndSettle();
+        expect(opened, ['tide-1', 'tide-1', 'tide-1']);
+        expect(player.playing, isTrue);
+        await t.pumpWidget(const SizedBox.shrink());
+        await t.pump();
+        expect(decoders.every((decoder) => decoder.releases == 1), isTrue);
+        expect(t.takeException(), isNull);
+      },
+    );
   }
 
   testWidgets('system Stop retires the mounted screen and allows replay', (
