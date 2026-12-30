@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -68,6 +69,130 @@ void main() {
     player.dispose();
     library.dispose();
   });
+
+  test(
+    'default output reaches the integration test print channel intact',
+    () async {
+      await player.select(catalog.items.first.episodes.first);
+      final transported = <String>[];
+      runZoned(
+        () {
+          final defaultRecorder = NativePlaybackRecorder(
+            identity: const BuildIdentity.unknown(),
+            suite: NativeEvidenceSuite.localPlayback,
+            role: NativeEvidenceRole.localUnit,
+            candidateMatched: false,
+          );
+          final attempt = defaultRecorder.beginAttempt(
+            NativeEvidenceScenario.local,
+          );
+          final window = defaultRecorder.window(
+            attempt,
+            NativeEvidenceWindowKind.advance,
+          );
+          window.sample(player);
+          backend.value = backend.value.copyWith(
+            position: const Duration(milliseconds: 785),
+          );
+          window.sample(player);
+          window.markPassed();
+          window.finish();
+          attempt.finish(NativeEvidenceOutcome.passed, player: player);
+          defaultRecorder.complete(
+            outcome: NativeEvidenceOutcome.passed,
+            player: player,
+          );
+        },
+        zoneSpecification: ZoneSpecification(
+          print: (self, parent, zone, line) => transported.add(line),
+        ),
+      );
+      expect(
+        transported,
+        isNotEmpty,
+        reason: 'Integration tests forward the package:test print channel.',
+      );
+      final output = <Map<String, dynamic>>[];
+      for (final line in transported) {
+        expect(line, startsWith(NativePlaybackRecorder.prefix));
+        output.add(
+          jsonDecode(line.substring(NativePlaybackRecorder.prefix.length))
+              as Map<String, dynamic>,
+        );
+      }
+      expect(output.map((record) => record['record']), [
+        'header',
+        'action',
+        'windowStart',
+        'sample',
+        'sample',
+        'windowEnd',
+        'action',
+        'sessionEnd',
+      ]);
+      expect(
+        output
+            .where((record) => record['record'] == 'sample')
+            .map((record) => record['positionMs']),
+        [0, 785],
+      );
+      expect(output.last['complete'], isTrue);
+      expect(output.last['outcome'], 'passed');
+    },
+  );
+
+  test(
+    'default output keeps long failure records synchronous and unwrapped',
+    () async {
+      await player.select(catalog.items.first.episodes.first);
+      for (var index = 1; index <= 8; index++) {
+        backend.value = backend.value.copyWith(
+          position: Duration(milliseconds: index),
+        );
+      }
+      final transported = <String>[];
+      runZoned(
+        () {
+          final defaultRecorder = NativePlaybackRecorder(
+            identity: const BuildIdentity.unknown(),
+            suite: NativeEvidenceSuite.localPlayback,
+            role: NativeEvidenceRole.localUnit,
+            candidateMatched: false,
+          );
+          final attempt = defaultRecorder.beginAttempt(
+            NativeEvidenceScenario.local,
+          );
+          defaultRecorder.observe(attempt, player);
+          attempt.finish(NativeEvidenceOutcome.failed, player: player);
+          defaultRecorder.complete(
+            outcome: NativeEvidenceOutcome.failed,
+            player: player,
+          );
+        },
+        zoneSpecification: ZoneSpecification(
+          print: (self, parent, zone, line) => transported.add(line),
+        ),
+      );
+      expect(transported, hasLength(6));
+      expect(transported.any((line) => line.length > 1024), isTrue);
+      final output = <Map<String, dynamic>>[];
+      for (final line in transported) {
+        expect(line, startsWith(NativePlaybackRecorder.prefix));
+        output.add(
+          jsonDecode(line.substring(NativePlaybackRecorder.prefix.length))
+              as Map<String, dynamic>,
+        );
+      }
+      final failure = output.singleWhere(
+        (record) =>
+            record['record'] == 'action' && record['event'] == 'failure',
+      );
+      expect(failure['evidence']['samples'], isNotEmpty);
+      expect(output.last['record'], 'sessionEnd');
+      expect(output.last['complete'], isTrue);
+      expect(output.last['outcome'], 'failed');
+    },
+  );
 
   test('window buffers initial and every raw poll until finally with real elapsed time', () async {
     await player.select(catalog.items.first.episodes.first);

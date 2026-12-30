@@ -107,6 +107,43 @@ class PlaybackEvidenceExtractorTests(unittest.TestCase):
         self.assertEqual(output[-11]['record'], 'action')
         self.assertTrue(any(value.get('evidence') for value in output))
 
+    def test_expanded_reporter_and_ansi_preserve_long_json_records(self):
+        values = copy.deepcopy(records())
+        values[-3].update(outcome='failed', failure='clockThreshold')
+        values[-2].update(outcome='failed', evidence=product_report())
+        evidence = values[-2]['evidence']
+        evidence['samples'] = [
+            {**evidence['samples'][0], 'seq': index + 1}
+            for index in range(64)
+        ]
+        values[-1]['outcome'] = 'failed'
+        reporter_lines = [
+            '\x1b[36m00:01 +1: \x1b[0m' + PREFIX + json.dumps(value) + '\x1b[0m\r\n'
+            for value in values
+        ]
+        self.assertGreater(max(map(len, reporter_lines)), 1024)
+        output, summary = extract(
+            ['verbose https://private.invalid/password=secret\n', *reporter_lines],
+            commit='a' * 40, run='42', run_attempt='2', expected_identity=IDENTITY,
+        )
+        self.assertEqual(output, values)
+        self.assertTrue(summary['complete'])
+        self.assertFalse(summary['passed'])
+        self.assertEqual(summary['rejectedRecords'], 0)
+        self.assertNotIn('private.invalid', json.dumps(output))
+
+    def test_wrapped_or_truncated_records_remain_rejected(self):
+        valid = lines(records())
+        header = valid[1]
+        middle = header.index('identity')
+        for broken in ([header[:middle] + '\n', header[middle:]], [header[:middle]]):
+            with self.subTest(broken=broken):
+                output, summary = extract([*broken, *valid[2:]])
+                self.assertEqual(summary['rejectedRecords'], 1)
+                self.assertFalse(summary['complete'])
+                self.assertFalse(summary['passed'])
+                self.assertFalse(any(value['record'] == 'header' for value in output))
+
     def test_missing_end_records_and_sample_counts_are_incomplete(self):
         for kind in ('header', 'windowEnd', 'sessionEnd'):
             with self.subTest(kind=kind):
@@ -219,6 +256,16 @@ class PlaybackEvidenceExtractorTests(unittest.TestCase):
                 self.assertEqual(main(), 1)
                 self.assertTrue(output.is_file())
                 self.assertFalse(json.loads(summary.read_text())['complete'])
+                log.write_text('', encoding='utf-8')
+                self.assertEqual(main(), 1)
+                empty_report = json.loads(summary.read_text())
+                self.assertEqual(empty_report['records'], 0)
+                self.assertEqual(empty_report['rejectedRecords'], 0)
+                self.assertTrue(empty_report['expectedIdentityValid'])
+                self.assertTrue(empty_report['binaryPresent'])
+                self.assertFalse(empty_report['complete'])
+                self.assertFalse(empty_report['passed'])
+                self.assertEqual(output.read_bytes(), b'')
                 log.write_text(''.join(lines(records())), encoding='utf-8')
                 self.assertEqual(main(), 0)
             report = json.loads(summary.read_text())

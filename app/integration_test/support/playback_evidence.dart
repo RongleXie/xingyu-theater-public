@@ -57,7 +57,7 @@ final class NativePlaybackRecorder {
     required NativeEvidenceRole role,
     required bool candidateMatched,
     void Function(String)? output,
-  }) : _output = output ?? stdout.writeln {
+  }) : _output = output ?? _printRecord {
     _emit('header', {
       'role': role.name,
       'identity': identity.toJson(),
@@ -81,6 +81,12 @@ final class NativePlaybackRecorder {
   bool _overflow = false;
   bool _hasFailed = false;
   bool _finished = false;
+
+  static void _printRecord(String line) {
+    // Integration tests forward package:test print events. Keep each JSON
+    // record synchronous and unwrapped so the host can validate the full line.
+    debugPrintSynchronously(line, wrapWidth: null);
+  }
 
   static Future<NativePlaybackRecorder> load(NativeEvidenceSuite suite) async {
     final identity = await BuildIdentity.load();
