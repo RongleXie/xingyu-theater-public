@@ -39,3 +39,27 @@ review and acceptance, a subsequent candidate must pass the complete offline
 suite and all three visual suites with `update_goldens=false`. Retain the
 candidate SHA, run, runAttempt, metadata and any expected/actual/diff evidence.
 Local compatibility previews do not establish pinned-renderer acceptance.
+
+## Reviewed V6 generation
+
+The accepted V6 images were generated from public commit
+`589ea662ab5919c38a40cf405d48e5466f103da3` in
+`RongleXie/xingyu-theater-public`, run `52723846299`, attempt `1`.
+The source artifact is `visual-baselines`, ID `18228594447`, with archive
+SHA-256 `1d49f614c52029a5ac166ca50f83810601c5b2692787bf1b1f3b35bc4827f6cd`.
+Its visual metadata SHA-256 is
+`815652d047494cdc52f33b47e1b909ae091d9f2b088081d732a7f180fe653c8e`.
+The renderer used Flutter `3.50.3`, framework revision
+`493b58a7f990b9f69491a0116208c713946ece77`, and the bundled fonts.
+
+All 45 original images were reviewed at the three required sizes. The 21
+base images and three following-empty images retain their previous bytes.
+Twelve following images update the loading, cached-failure, cold-failure and
+badge status text. Nine new images cover download management, completed
+English search and completed no-match. Long titles remain ellipsized, lists
+remain scrollable and the Close action retains visible keyboard focus.
+
+That generation run failed its separate Windows native-evidence extraction.
+Image acceptance preserves that failed run result. A later candidate with
+`update_goldens=false` must establish ordinary full-suite and repeated
+three-suite comparison against these reviewed files.
