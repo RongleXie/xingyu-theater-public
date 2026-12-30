@@ -35,6 +35,7 @@ flutter:
     - assets/fonts/NotoSansSC-OFL.txt
     - assets/fonts/MaShanZheng-OFL.txt
     - assets/catalog.json
+    - assets/build-info.json
     - assets/media/
     - assets/posters/
     - remote_web/index.html

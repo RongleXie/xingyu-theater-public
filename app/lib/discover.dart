@@ -78,6 +78,130 @@ BoxDecoration _glass(double r) => BoxDecoration(
 );
 
 extension _Discover on _LoungeState {
+  void rebuildFollowingOrder({Map<String, HongguoFollowUpdate>? updates}) {
+    final original = personal(library.following);
+    final positions = {
+      for (final (index, card) in original.indexed) card.id: index,
+    };
+    final ordered = original.map((card) => card.id).toList();
+    if (followingUpdatesFirst) {
+      final snapshot = updates ?? feed.followingUpdates;
+      ordered.sort((a, b) {
+        final aCount = snapshot[a]?.newEpisodeCount ?? 0;
+        final bCount = snapshot[b]?.newEpisodeCount ?? 0;
+        if ((aCount > 0) != (bCount > 0)) return aCount > 0 ? -1 : 1;
+        final countOrder = bCount.compareTo(aCount);
+        return countOrder != 0
+            ? countOrder
+            : positions[a]!.compareTo(positions[b]!);
+      });
+    }
+    followingOrderIds
+      ..clear()
+      ..addAll(ordered);
+    followingOrderBatch = feed.followingUpdateBatchCount;
+  }
+
+  List<_BrowseCard> orderedFollowing(Map<String, HongguoFollowUpdate> updates) {
+    // A batch can start and finish between frames. Its completion count also
+    // observes that case without treating read-state changes as a refresh.
+    if (followingOrderBatch != feed.followingUpdateBatchCount &&
+        feed.followingUpdateLoading.isEmpty) {
+      rebuildFollowingOrder(updates: updates);
+    }
+    final current = {
+      for (final card in personal(library.following)) card.id: card,
+    };
+    followingOrderIds.removeWhere((id) => !current.containsKey(id));
+    final known = followingOrderIds.toSet();
+    followingOrderIds.addAll(current.keys.where((id) => !known.contains(id)));
+    return [for (final id in followingOrderIds) current[id]!];
+  }
+
+  Widget followingOrderControl(bool updatesFirst) => Semantics(
+    selected: followingUpdatesFirst == updatesFirst,
+    child: link(
+      updatesFirst ? '更新优先' : '原顺序',
+      () => refresh(() {
+        followingUpdatesFirst = updatesFirst;
+        rebuildFollowingOrder();
+        resetCardLimit();
+      }),
+      selected: followingUpdatesFirst == updatesFirst,
+      key: ValueKey(
+        updatesFirst ? 'followingUpdatesFirst' : 'followingOriginalOrder',
+      ),
+    ),
+  );
+
+  Widget followingCardStatus(
+    _BrowseCard card,
+    double s,
+    HongguoFollowUpdate? update, {
+    required bool loading,
+    required bool failed,
+  }) {
+    final message = loading
+        ? update == null
+              ? '正在核验'
+              : '正在核验 · 保留缓存'
+        : failed
+        ? update == null
+              ? '核验失败 · 暂无成功结果'
+              : '刷新失败 · 使用缓存'
+        : update != null
+        ? '最近成功核验'
+        : '尚未核验';
+    DateTime? checked;
+    if (update != null) {
+      try {
+        checked = DateTime.fromMillisecondsSinceEpoch(update.checkedAt);
+      } on ArgumentError {
+        // An out-of-range optional cache timestamp must not break browsing.
+      }
+    }
+    String two(int value) => value.toString().padLeft(2, '0');
+    final date = checked == null
+        ? null
+        : '${checked.year.toString().padLeft(4, '0')}-${two(checked.month)}-${two(checked.day)} ${two(checked.hour)}:${two(checked.minute)}';
+    final spokenDate = checked == null
+        ? null
+        : '${checked.year}年${checked.month}月${checked.day}日 ${checked.hour}时${two(checked.minute)}分';
+    final semantics = [
+      message,
+      if (spokenDate != null) '上次成功核验，$spokenDate',
+      if (update != null && spokenDate == null) '成功核验时间不可用',
+    ].join('，');
+    return Semantics(
+      key: ValueKey('follow-status-${card.id}'),
+      label: semantics,
+      container: true,
+      child: ExcludeSemantics(
+        child: Padding(
+          padding: EdgeInsets.only(top: 5 * s),
+          child: Column(
+            children: [
+              Text(
+                message,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white70, fontSize: 10 * s),
+              ),
+              if (date != null)
+                Text(
+                  loading || failed ? '上次成功 $date' : date,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Colors.white60, fontSize: 10 * s),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget followingFilter(bool updated) => Semantics(
     selected: followingUpdatesOnly == updated,
     child: link(
@@ -142,6 +266,10 @@ extension _Discover on _LoungeState {
               key: const ValueKey('retryFollowingUpdates'),
               icon: Icons.refresh,
             ),
+          const Text(
+            '更新仅指官网已列分集，站内仍仅提供首集试看',
+            style: TextStyle(color: Colors.white60, fontSize: 12),
+          ),
         ],
       ),
     );
@@ -623,6 +751,8 @@ extension _Discover on _LoungeState {
     double s, {
     String? shelf,
     HongguoFollowUpdate? followUpdate,
+    bool followLoading = false,
+    bool followFailed = false,
   }) {
     final show = d.drama;
     final episodeId = show == null ? '${d.id}-1' : resumeEpisode(show).id;
@@ -737,6 +867,14 @@ extension _Discover on _LoungeState {
                   letterSpacing: 0,
                 ),
               ),
+              if (tab == 1 && usingHongguo && d.hongguo != null)
+                followingCardStatus(
+                  d,
+                  s,
+                  followUpdate,
+                  loading: followLoading,
+                  failed: followFailed,
+                ),
             ],
           ),
         ),
@@ -808,14 +946,22 @@ extension _Discover on _LoungeState {
     final updates = tab == 1 && usingHongguo
         ? feed.followingUpdates
         : const <String, HongguoFollowUpdate>{};
+    final checking = tab == 1 && usingHongguo
+        ? feed.followingUpdateLoading
+        : const <String>{};
+    final failedChecks = tab == 1 && usingHongguo
+        ? feed.followingUpdateFailed
+        : const <String>{};
     final filterUpdates = tab == 1 && usingHongguo && followingUpdatesOnly;
+    final followed = tab == 1
+        ? orderedFollowing(updates)
+        : const <_BrowseCard>[];
     final List<_BrowseCard> entries = switch (tab) {
-      1 when filterUpdates => personal(
-        library.following.where(
-          (id) => (updates[id]?.newEpisodeCount ?? 0) > 0,
-        ),
-      ),
-      1 => personal(library.following),
+      1 when filterUpdates =>
+        followed
+            .where((card) => (updates[card.id]?.newEpisodeCount ?? 0) > 0)
+            .toList(),
+      1 => followed,
       2 => recent,
       3 => (switch (calendarFilter) {
         0 => newest,
@@ -1041,6 +1187,8 @@ extension _Discover on _LoungeState {
                                   children: [
                                     followingFilter(false),
                                     followingFilter(true),
+                                    followingOrderControl(false),
+                                    followingOrderControl(true),
                                   ],
                                 ),
                               if (tab == 1 && usingHongguo)
@@ -1212,6 +1360,10 @@ extension _Discover on _LoungeState {
                                         i,
                                         tileScale,
                                         followUpdate: updates[d.id],
+                                        followLoading: checking.contains(d.id),
+                                        followFailed: failedChecks.contains(
+                                          d.id,
+                                        ),
                                       ),
                                   ],
                                 ),

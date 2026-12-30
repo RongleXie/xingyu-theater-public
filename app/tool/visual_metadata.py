@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 from source_fingerprint import source_tree_sha256, text_digest
+from verify_visual_goldens import SIZES, STATES, SUITES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,10 +51,18 @@ def collect():
         },
         'tools': {'flutter': flutter, 'python': sys.version},
         'viewports': [
-            {'width': 1264, 'height': 681},
-            {'width': 1280, 'height': 720},
-            {'width': 750, 'height': 404},
+            {'width': width, 'height': height} for width, height in SIZES
         ],
+        'goldenMatrix': {
+            'expectedImageCount': len(STATES) * len(SIZES),
+            'suites': [
+                {
+                    'test': test, 'states': list(states),
+                    'expectedImageCount': len(states) * len(SIZES),
+                }
+                for test, states in SUITES.items()
+            ],
+        },
         'devicePixelRatio': 1,
         'textScaleFactor': 1,
         'fontSha256': {name: digest(path) for name, path in fonts.items()},

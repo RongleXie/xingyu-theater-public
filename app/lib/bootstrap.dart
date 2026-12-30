@@ -5,10 +5,12 @@ class _Bootstrap extends StatefulWidget {
     this.libraryFile,
     this.profilesFile, {
     required this.localOnly,
+    this.buildIdentityBundle,
   });
   final File? libraryFile;
   final File? profilesFile;
   final bool localOnly;
+  final AssetBundle? buildIdentityBundle;
   @override
   State<_Bootstrap> createState() => _BootstrapState();
 }
@@ -17,6 +19,7 @@ class _BootstrapState extends State<_Bootstrap> {
   String stage = '读取剧目';
   String? storageNotice;
   ProfileStore? _profiles;
+  BuildIdentity buildIdentity = const BuildIdentity.unknown();
 
   Future<Directory> supportDirectory() async {
     if (Platform.isWindows) {
@@ -32,6 +35,9 @@ class _BootstrapState extends State<_Bootstrap> {
 
   Future<(Catalog, Library, String)> load() async {
     storageNotice = null;
+    buildIdentity = await BuildIdentity.load(
+      bundle: widget.buildIdentityBundle,
+    );
     stage = '读取剧目';
     final catalog = Catalog.parse(
       await rootBundle.loadString('assets/catalog.json'),
@@ -211,6 +217,7 @@ class _BootstrapState extends State<_Bootstrap> {
           hongguo: HongguoSource(proxySettings: l.preferences.proxySettings),
           enableHongguo: true,
           localOnly: widget.localOnly,
+          buildIdentity: buildIdentity,
         );
       }
       return Scaffold(

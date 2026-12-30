@@ -15,10 +15,10 @@ Future<PreviewCheckpoint> verifyPreviews(
 bool previewUnavailable(Object? lookupError, {String? playbackError}) {
   if (lookupError != null) {
     if (hongguoUnavailable(lookupError)) return true;
-    throw StateError('Preview lookup failed: ${lookupError.runtimeType}');
+    throw StateError('Preview lookup failed');
   }
   if (playbackError != null) {
-    throw StateError('Preview playback failed: $playbackError');
+    throw StateError('Preview playback failed');
   }
   return false;
 }
@@ -31,9 +31,7 @@ class PreviewCheckpoint {
 
   void verify(Map<String, int> progress) {
     if (seconds <= 0 || progress[episode] != seconds) {
-      throw StateError(
-        '$episode paused at $seconds s, saved ${progress[episode]} s',
-      );
+      throw StateError('Preview checkpoint mismatch');
     }
   }
 }

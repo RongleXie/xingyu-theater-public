@@ -7,6 +7,8 @@ import re
 import struct
 import zipfile
 
+from build_identity import verify_packaged_identity
+
 
 def verify_files(root, manifest):
     expected = manifest.get('sha256')
@@ -58,7 +60,7 @@ def verify_android_abis(apks):
     return results
 
 
-def read_manifest(root, platform, commit, run):
+def read_manifest(root, platform, commit, run, *, run_attempt=None, allow_historical=False):
     path = root / 'release-manifest.json'
     manifest = json.loads(path.read_text(encoding='utf-8'))
     for key, value in (('platform', platform), ('commit', commit), ('run', str(run))):
@@ -72,12 +74,22 @@ def read_manifest(root, platform, commit, run):
     if not isinstance(lock, str) or not re.fullmatch(r'[0-9a-f]{64}', lock):
         raise ValueError(f'{platform} pubspecLockSha256 is missing or malformed')
     count = verify_files(root, manifest)
+    if not allow_historical or manifest.get('schemaVersion') == 2:
+        verify_packaged_identity(
+            root, platform, manifest, commit=commit, run=str(run), run_attempt=run_attempt,
+        )
+    elif any(key in manifest for key in ('schemaVersion', 'buildIdentity', 'buildInfoSha256', 'runAttempt')):
+        raise ValueError('Partial candidate identity cannot be read as a historical manifest')
     return manifest, count
 
 
-def verify(android_root, windows_root, commit, run, require_release=False):
-    android, android_count = read_manifest(android_root, 'android', commit, run)
-    windows, windows_count = read_manifest(windows_root, 'windows', commit, run)
+def verify(android_root, windows_root, commit, run, require_release=False, *, run_attempt=None, allow_historical=False):
+    android, android_count = read_manifest(
+        android_root, 'android', commit, run, run_attempt=run_attempt, allow_historical=allow_historical,
+    )
+    windows, windows_count = read_manifest(
+        windows_root, 'windows', commit, run, run_attempt=run_attempt, allow_historical=allow_historical,
+    )
     for key in ('sourceTreeSha256', 'pubspecLockSha256'):
         if android[key] != windows[key]:
             raise ValueError(f'Android and Windows {key} differ')
@@ -85,10 +97,20 @@ def verify(android_root, windows_root, commit, run, require_release=False):
         raise ValueError('Android and Windows signingMode differ')
     if require_release and android.get('signingMode') != 'release':
         raise ValueError('release signing was required but manifest is not release')
+    if android.get('schemaVersion') != windows.get('schemaVersion'):
+        raise ValueError('Historical and candidate manifests cannot be paired')
+    if android.get('schemaVersion') == 2:
+        for key in ('runAttempt', 'buildIdentity', 'buildInfoSha256'):
+            if android[key] != windows[key]:
+                raise ValueError(f'Android and Windows {key} differ')
     apks = sorted(android_root.glob('*.apk'))
     report = {
         'commit': commit,
         'run': str(run),
+        'runAttempt': android.get('runAttempt'),
+        'evidenceRole': android.get('evidenceRole', 'historical'),
+        'buildIdentity': android.get('buildIdentity'),
+        'buildInfoSha256': android.get('buildInfoSha256'),
         'sourceTreeSha256': android['sourceTreeSha256'],
         'pubspecLockSha256': android['pubspecLockSha256'],
         'androidFiles': android_count,
@@ -105,14 +127,21 @@ def main():
     parser.add_argument('--windows', required=True, type=Path)
     parser.add_argument('--commit', required=True)
     parser.add_argument('--run', required=True)
+    parser.add_argument('--run-attempt')
+    parser.add_argument('--allow-historical', action='store_true',
+                        help='Read pre-identity archives only. Never use for candidate acceptance.')
     parser.add_argument('--require-release', action='store_true')
     args = parser.parse_args()
+    if not args.allow_historical and not args.run_attempt:
+        parser.error('--run-attempt is required for candidate verification')
     print(json.dumps(verify(
         args.android,
         args.windows,
         args.commit,
         args.run,
         require_release=args.require_release,
+        run_attempt=args.run_attempt,
+        allow_historical=args.allow_historical,
     ), indent=2))
 
 

@@ -1,11 +1,24 @@
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xingyu/catalog.dart';
+import 'package:xingyu/build_identity.dart';
 import 'package:xingyu/main.dart';
 import 'package:xingyu/profile_store.dart';
+
+class _BuildIdentityBundle extends CachingAssetBundle {
+  _BuildIdentityBundle(this.content);
+  final String? content;
+
+  @override
+  Future<ByteData> load(String key) async {
+    if (content == null) throw StateError('missing');
+    return ByteData.sublistView(Uint8List.fromList(utf8.encode(content!)));
+  }
+}
 
 void main() {
   late Directory profile;
@@ -55,6 +68,24 @@ void main() {
       Theater(libraryFile: file, localOnly: true),
     );
     return lounge.library;
+  }
+
+  for (final content in <String?>[null, '{', '{}']) {
+    testWidgets('unknown build identity keeps startup usable ($content)', (
+      tester,
+    ) async {
+      final lounge = await mount(
+        tester,
+        Theater(
+          libraryFile: file,
+          localOnly: true,
+          buildIdentityBundle: _BuildIdentityBundle(content),
+        ),
+      );
+      expect(lounge.buildIdentity.kind, BuildIdentityKind.unknown);
+      expect(lounge.library.favorites, isEmpty);
+      expect(find.textContaining('点击重试'), findsNothing);
+    });
   }
 
   testWidgets('creates the profile directory and loads a fresh library', (

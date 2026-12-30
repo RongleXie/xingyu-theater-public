@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "kind": "local",
+  "appVersion": "1.0.0+1",
+  "commit": null,
+  "run": null,
+  "runAttempt": null,
+  "flutterVersion": null,
+  "frameworkRevision": null,
+  "dartVersion": null,
+  "pubspecLockSha256": null,
+  "sourceTreeSha256": null
+}

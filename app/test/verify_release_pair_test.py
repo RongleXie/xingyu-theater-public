@@ -45,21 +45,21 @@ class ReleasePairTests(unittest.TestCase):
                 (folder / 'release-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
                 manifests.append(folder)
 
-            report = verify(android, windows, 'abc123', 42)
+            report = verify(android, windows, 'abc123', 42, allow_historical=True)
             self.assertEqual(report['androidFiles'], 2)
             self.assertEqual(set(report['androidElf']), {'app-arm64-v8a-release.apk', 'app-armeabi-v7a-release.apk'})
             manifest = json.loads((android / 'release-manifest.json').read_text(encoding='utf-8'))
             manifest['sourceTreeSha256'] = 'c' * 64
             (android / 'release-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'sourceTreeSha256'):
-                verify(android, windows, 'abc123', 42)
+                verify(android, windows, 'abc123', 42, allow_historical=True)
 
             manifest = json.loads((android / 'release-manifest.json').read_text(encoding='utf-8'))
             manifest['sourceTreeSha256'] = 'a' * 64
             manifest['signingMode'] = 'release'
             (android / 'release-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'signingMode'):
-                verify(android, windows, 'abc123', 42, require_release=True)
+                verify(android, windows, 'abc123', 42, require_release=True, allow_historical=True)
 
 
 if __name__ == '__main__':

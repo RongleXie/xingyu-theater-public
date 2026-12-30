@@ -36,6 +36,8 @@ class _FollowingSource extends HongguoSource {
   List<int> episodeNumbers = [1, 2];
   bool unavailable = false;
   bool wrongEpisodeSource = false;
+  bool wrongDramaId = false;
+  final failedDetails = <String>{};
   Completer<void>? detailGate;
   Completer<void>? detailStarted;
   final details = <String>[];
@@ -55,9 +57,11 @@ class _FollowingSource extends HongguoSource {
     try {
       await detailGate?.future;
       await Future<void>.delayed(Duration.zero);
-      if (unavailable) throw const SocketException('offline');
+      if (unavailable || failedDetails.contains(seriesId)) {
+        throw const SocketException('offline');
+      }
       return Drama.online(
-        id: 'hg-$seriesId',
+        id: wrongDramaId ? 'hg-999' : 'hg-$seriesId',
         title: '剧目 $seriesId',
         summary: '官网已列分集',
         genre: '短剧',
@@ -90,6 +94,94 @@ HongguoFeed _feed(Library library, _Source source) {
 }
 
 void main() {
+  test(
+    'following clock records successful checks and batch counts ignore reads',
+    () async {
+      final library = await Library.temporary();
+      addTearDown(library.dispose);
+      await library.setFollowing('hg-123', true);
+      final source = _FollowingSource();
+      var now = DateTime(2026, 12, 30, 9, 7);
+      final feed = HongguoFeed(source, library, persist: false, now: () => now);
+      addTearDown(feed.dispose);
+      expect(feed.followingUpdateBatchCount, 0);
+      await feed.refreshFollowingUpdates();
+      expect(feed.followingUpdateBatchCount, 1);
+      final first = feed.followingUpdates['hg-123']!;
+      expect(first.checkedAt, now.millisecondsSinceEpoch);
+      expect(first.seenThrough, 2);
+
+      now = DateTime(2027, 1, 2, 18, 4);
+      source.unavailable = true;
+      await feed.refreshFollowingUpdates();
+      expect(feed.followingUpdateBatchCount, 2);
+      expect(feed.followingUpdates['hg-123']!.checkedAt, first.checkedAt);
+      source.unavailable = false;
+      source.episodeNumbers = [1, 2, 4];
+      await feed.markFollowingSeen(await source.detail('123'));
+      expect(
+        feed.followingUpdates['hg-123']!.checkedAt,
+        now.millisecondsSinceEpoch,
+      );
+      expect(feed.followingUpdates['hg-123']!.newEpisodeCount, 0);
+      expect(feed.followingUpdateBatchCount, 2);
+      await feed.remember(_direct);
+      await feed.clearFollowingUpdate('hg-123');
+      await feed.retryFailedFollowingUpdates();
+      expect(feed.followingUpdateBatchCount, 2);
+      expect(source.details, ['123', '123', '123']);
+      await library.setFollowing('hg-123', false);
+      await feed.refreshFollowingUpdates();
+      expect(feed.followingUpdateBatchCount, 2);
+      expect(source.details, hasLength(3));
+    },
+  );
+
+  test(
+    'empty and invalid following batches cannot publish a completion',
+    () async {
+      final library = await Library.temporary();
+      addTearDown(library.dispose);
+      final source = _FollowingSource();
+      final feed = HongguoFeed(source, library, persist: false);
+      addTearDown(feed.dispose);
+      await feed.refreshFollowingUpdates();
+      await library.setFollowing('hg-invalid', true);
+      await feed.refreshFollowingUpdates();
+      expect(feed.followingUpdateBatchCount, 0);
+      expect(feed.followingUpdateFailed, {'hg-invalid'});
+      expect(source.details, isEmpty);
+    },
+  );
+
+  for (final disposed in [false, true]) {
+    test(
+      'a ${disposed ? 'disposed' : 'unfollowed'} request cannot publish a batch',
+      () async {
+        final library = await Library.temporary();
+        addTearDown(library.dispose);
+        await library.setFollowing('hg-123', true);
+        final source = _FollowingSource()..detailGate = Completer<void>();
+        final started = source.detailStarted = Completer<void>();
+        final feed = HongguoFeed(source, library, persist: false);
+        if (!disposed) addTearDown(feed.dispose);
+        final refresh = feed.refreshFollowingUpdates();
+        await started.future;
+        if (disposed) {
+          feed.dispose();
+        } else {
+          await library.setFollowing('hg-123', false);
+          await feed.clearFollowingUpdate('hg-123');
+        }
+        source.detailGate!.complete();
+        await refresh;
+        expect(feed.followingUpdateBatchCount, 0);
+        expect(feed.followingUpdates, isEmpty);
+        expect(source.details, ['123']);
+      },
+    );
+  }
+
   test(
     'following updates set a baseline, retain cache and isolate profiles',
     () async {
@@ -169,8 +261,87 @@ void main() {
       ]);
       expect(source.details, ['101', '102', '103', '104']);
       expect(source.peak, lessThanOrEqualTo(3));
+      expect(feed.followingUpdateBatchCount, 1);
     },
   );
+
+  test('unfollowed active titles do not strand the remaining batch', () async {
+    final library = await Library.temporary();
+    addTearDown(library.dispose);
+    for (final id in ['hg-101', 'hg-102', 'hg-103', 'hg-104']) {
+      await library.setFollowing(id, true);
+    }
+    final source = _FollowingSource()..detailGate = Completer<void>();
+    final started = source.detailStarted = Completer<void>();
+    final feed = HongguoFeed(source, library, persist: false);
+    addTearDown(feed.dispose);
+    final refresh = feed.refreshFollowingUpdates();
+    await started.future;
+    expect(source.details, ['101', '102', '103']);
+    expect(source.active, 3);
+    for (final id in ['hg-101', 'hg-102', 'hg-103']) {
+      await library.setFollowing(id, false);
+      await feed.clearFollowingUpdate(id);
+    }
+    expect(feed.followingUpdateLoading, {'hg-104'});
+    source.detailGate!.complete();
+    await refresh;
+    expect(source.details, ['101', '102', '103', '104']);
+    expect(source.peak, 3);
+    expect(source.active, 0);
+    expect(feed.followingUpdateLoading, isEmpty);
+    expect(feed.followingUpdateFailed, isEmpty);
+    expect(feed.followingUpdates.keys, ['hg-104']);
+    expect(feed.followingUpdates['hg-104']!.newEpisodeCount, 0);
+    expect(feed.followingUpdateBatchCount, 1);
+
+    await feed.refreshFollowingUpdates();
+    expect(source.details, ['101', '102', '103', '104', '104']);
+    expect(feed.followingUpdateLoading, isEmpty);
+    expect(feed.followingUpdateBatchCount, 2);
+  });
+
+  test('failed unfollowed titles do not restore retired batch state', () async {
+    final library = await Library.temporary();
+    addTearDown(library.dispose);
+    for (final id in ['hg-101', 'hg-102', 'hg-103', 'hg-104']) {
+      await library.setFollowing(id, true);
+    }
+    final source = _FollowingSource()
+      ..detailGate = Completer<void>()
+      ..failedDetails.addAll(['101', '102', '103']);
+    final started = source.detailStarted = Completer<void>();
+    final feed = HongguoFeed(source, library, persist: false);
+    addTearDown(feed.dispose);
+    final refresh = feed.refreshFollowingUpdates();
+    await started.future;
+    expect(source.details, ['101', '102', '103']);
+    expect(source.active, 3);
+    for (final id in ['hg-101', 'hg-102', 'hg-103']) {
+      await library.setFollowing(id, false);
+      await feed.clearFollowingUpdate(id);
+    }
+    expect(feed.followingUpdateLoading, {'hg-104'});
+    source.detailGate!.complete();
+    await refresh;
+    expect(source.details, ['101', '102', '103', '104']);
+    expect(source.peak, 3);
+    expect(source.active, 0);
+    expect(feed.followingUpdateFailed, isEmpty);
+    expect(feed.followingUpdateLoading, isEmpty);
+    expect(feed.followingUpdates.keys, ['hg-104']);
+    expect(feed.followingUpdates['hg-104']!.newEpisodeCount, 0);
+    expect(feed.followingUpdateBatchCount, 1);
+
+    await feed.retryFailedFollowingUpdates();
+    expect(source.details, ['101', '102', '103', '104']);
+    expect(feed.followingUpdateBatchCount, 1);
+    await feed.refreshFollowingUpdates();
+    expect(source.details, ['101', '102', '103', '104', '104']);
+    expect(feed.followingUpdateLoading, isEmpty);
+    expect(feed.followingUpdateFailed, isEmpty);
+    expect(feed.followingUpdateBatchCount, 2);
+  });
 
   test('following refresh rejects an episode from another source', () async {
     final directory = await Directory.systemTemp.createTemp(
@@ -188,6 +359,19 @@ void main() {
 
     expect(feed.followingUpdateFailed, {'hg-123'});
     expect(feed.followingUpdates, isEmpty);
+  });
+
+  test('following refresh rejects a mismatched drama identity', () async {
+    final library = await Library.temporary();
+    addTearDown(library.dispose);
+    await library.setFollowing('hg-123', true);
+    final source = _FollowingSource()..wrongDramaId = true;
+    final feed = HongguoFeed(source, library, persist: false);
+    addTearDown(feed.dispose);
+    await feed.refreshFollowingUpdates();
+    expect(feed.followingUpdates, isEmpty);
+    expect(feed.followingUpdateFailed, {'hg-123'});
+    expect(feed.followingUpdateBatchCount, 1);
   });
 
   test('a retired mode refresh does not block the next refresh', () async {
@@ -208,6 +392,7 @@ void main() {
     expect(source.details, ['123']);
     await feed.setLocalOnly(true);
     expect(feed.followingUpdateLoading, isEmpty);
+    expect(feed.followingUpdateBatchCount, 0);
     await feed.setLocalOnly(false);
     await feed.start();
     final secondStarted = source.detailStarted = Completer<void>();
@@ -219,6 +404,7 @@ void main() {
     await Future.wait([retired, current]);
     expect(feed.followingUpdates['hg-123']?.episodeNumbers, [1, 2]);
     expect(feed.newFollowingEpisodeCount, 0);
+    expect(feed.followingUpdateBatchCount, 1);
   });
 
   test('cold start distinguishes offline from an empty hot board', () async {

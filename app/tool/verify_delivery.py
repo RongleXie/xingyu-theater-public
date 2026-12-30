@@ -9,13 +9,16 @@ import zipfile
 import subprocess
 
 from source_fingerprint import EXCLUDED_TRACKED_SOURCES, canonical_bytes
+from build_identity import verify_packaged_identity
+from verify_release_pair import verify_files
 
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verify_manifest(folder, platform, expected_commit=None, expected_run=None):
+def verify_manifest(folder, platform, expected_commit=None, expected_run=None,
+                    expected_run_attempt=None, *, allow_historical=False):
     manifest_path = folder / 'release-manifest.json'
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     assert manifest['platform'] == platform, (manifest_path, manifest['platform'])
@@ -23,13 +26,15 @@ def verify_manifest(folder, platform, expected_commit=None, expected_run=None):
         assert manifest['commit'] == expected_commit, (manifest['commit'], expected_commit)
     if expected_run is not None:
         assert str(manifest['run']) == str(expected_run), (manifest['run'], expected_run)
-    failures = []
-    for relative, expected in manifest['sha256'].items():
-        path = folder / Path(relative)
-        actual = sha256(path) if path.is_file() else None
-        if actual != expected:
-            failures.append(relative)
-    assert not failures, f'{platform} file hash mismatch: {failures}'
+    verify_files(folder, manifest)
+    if not allow_historical or manifest.get('schemaVersion') == 2:
+        verify_packaged_identity(
+            folder, platform, manifest, commit=expected_commit,
+            run=str(expected_run) if expected_run is not None else None,
+            run_attempt=expected_run_attempt,
+        )
+    elif any(key in manifest for key in ('schemaVersion', 'buildIdentity', 'buildInfoSha256', 'runAttempt')):
+        raise ValueError('Partial candidate identity cannot be read as a historical manifest')
     return manifest
 
 
@@ -93,18 +98,39 @@ def main():
     parser.add_argument('--windows', type=Path)
     parser.add_argument('--commit')
     parser.add_argument('--run')
+    parser.add_argument('--run-attempt')
+    parser.add_argument('--allow-historical', action='store_true',
+                        help='Read pre-identity archives only. Never use for candidate acceptance.')
     parser.add_argument('--private-root', type=Path)
     parser.add_argument('--public-root', type=Path)
     args = parser.parse_args()
+    if (args.android or args.windows) and not args.allow_historical and not all(
+        (args.commit, args.run, args.run_attempt)
+    ):
+        parser.error('--commit, --run and --run-attempt are required for candidate verification')
     report = {}
     if args.android:
-        manifest = verify_manifest(args.android, 'android', args.commit, args.run)
+        manifest = verify_manifest(
+            args.android, 'android', args.commit, args.run, args.run_attempt,
+            allow_historical=args.allow_historical,
+        )
         apks = [verify_apk(path) for path in sorted(args.android.glob('*.apk'))]
         assert len(apks) == 2 and {item['abi'] for item in apks} == {'armeabi-v7a', 'arm64-v8a'}
-        report['android'] = {'manifest_files': len(manifest['sha256']), 'apks': apks}
+        report['android'] = {
+            'manifest_files': len(manifest['sha256']), 'apks': apks,
+            'buildIdentity': manifest.get('buildIdentity'),
+            'buildInfoSha256': manifest.get('buildInfoSha256'),
+        }
     if args.windows:
-        manifest = verify_manifest(args.windows, 'windows', args.commit, args.run)
-        report['windows'] = {'manifest_files': len(manifest['sha256']), 'pe': verify_pe(args.windows, manifest)}
+        manifest = verify_manifest(
+            args.windows, 'windows', args.commit, args.run, args.run_attempt,
+            allow_historical=args.allow_historical,
+        )
+        report['windows'] = {
+            'manifest_files': len(manifest['sha256']), 'pe': verify_pe(args.windows, manifest),
+            'buildIdentity': manifest.get('buildIdentity'),
+            'buildInfoSha256': manifest.get('buildInfoSha256'),
+        }
     if args.private_root and args.public_root:
         report['mirror'] = compare_file_sets(
             args.private_root, args.public_root,

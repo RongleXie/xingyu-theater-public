@@ -61,9 +61,26 @@ jobs:
         id: deps
         shell: pwsh
         run: |
-          $info = flutter --version --machine | ConvertFrom-Json
+          $machine = flutter --version --machine
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $info = $machine | ConvertFrom-Json
           if ($info.frameworkRevision -ne '493b58a7f990b9f69491a0116208c713946ece77') { throw 'Flutter revision mismatch' }
           flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path build -Force | Out-Null
+          $machine | Set-Content -LiteralPath build/flutter-version.json -Encoding utf8
+      - name: Generate packaged candidate identity before tests and builds
+        id: identity
+        shell: pwsh
+        run: >-
+          python tool/generate_build_identity.py
+          --sdk-metadata build/flutter-version.json
+          --commit "${{ github.sha }}"
+          --run "${{ github.run_id }}"
+          --run-attempt "${{ github.run_attempt }}"
+      - name: Test release identity and delivery tools
+        if: runner.os == 'Linux'
+        run: python3 -B -m unittest discover -s test -p '*_test.py'
       - name: Check Android acceptance contract
         id: android_acceptance
         if: runner.os == 'Linux'
@@ -103,7 +120,10 @@ jobs:
       - name: Generate requested visual baselines
         id: golden_generate
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' && inputs.update_goldens"
-        run: flutter test --no-pub --update-goldens test/visual_golden_test.dart --reporter expanded
+        shell: bash
+        run: |
+          tests=(test/visual_golden_test.dart test/following_visual_golden_test.dart test/download_visual_golden_test.dart)
+          flutter test --no-pub --update-goldens "${tests[@]}" --reporter expanded
       - name: Detect committed visual baselines
         id: golden_baselines
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
@@ -124,7 +144,10 @@ jobs:
       - name: Compare visual baselines again
         id: golden_repeat
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' && (steps.golden_baselines.outputs.present == 'true' || inputs.update_goldens)"
-        run: flutter test --no-pub test/visual_golden_test.dart --reporter expanded
+        shell: bash
+        run: |
+          tests=(test/visual_golden_test.dart test/following_visual_golden_test.dart test/download_visual_golden_test.dart)
+          flutter test --no-pub "${tests[@]}" --reporter expanded
       - name: Record visual test environment
         id: visual_metadata
         if: "!cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success'"
@@ -244,8 +267,20 @@ jobs:
           flutter test -v -d windows integration_test/playback_test.dart *> $log
           $result = $LASTEXITCODE
           if (Test-Path $env:XINGYU_PLAYER_LOG) { Get-Content $env:XINGYU_PLAYER_LOG }
-          Select-String -Path $log -Pattern 'Native player|Native playback|Invalid native|OpenURL|\[video_player_win\]|tests passed' | ForEach-Object { $_.Line }
-          if ($result) { Get-Content $log -Tail 100; exit $result }
+          Write-Host "Native local integration exit code $result"
+          if ($result) { exit $result }
+      - name: Extract local native playback evidence
+        if: always() && runner.os == 'Windows' && steps.player.outcome != 'skipped'
+        run: >-
+          python tool/extract_playback_evidence.py
+          --input "$env:RUNNER_TEMP/playback.log"
+          --output build/native-evidence/playback.jsonl
+          --summary build/native-evidence/playback-summary.json
+          --binary build/windows/x64/runner/Debug/xingyu.exe
+          --identity-asset assets/build-info.json
+          --commit "${{ github.sha }}"
+          --run "${{ github.run_id }}"
+          --run-attempt "${{ github.run_attempt }}"
       - name: Check Blender catalog and MP4 ranges
         if: runner.os == 'Windows' && (inputs.live || contains(github.event.head_commit.message, '[live]'))
         timeout-minutes: 6
@@ -265,7 +300,33 @@ jobs:
         run: |
           $env:XINGYU_TEST_NO_DISPLAY = '1'
           $env:XINGYU_PLAYER_LOG = "$env:RUNNER_TEMP/native-stream.log"
-          flutter test --no-pub -d windows integration_test/stream_test.dart --reporter expanded
+          $log = "$env:RUNNER_TEMP/stream.log"
+          flutter test --no-pub -d windows integration_test/stream_test.dart --reporter expanded *> $log
+          $result = $LASTEXITCODE
+          Write-Host "Native HTTPS integration exit code $result"
+          if ($result) { exit $result }
+      - name: Extract HTTPS native playback evidence
+        if: always() && runner.os == 'Windows' && steps.native_stream.outcome != 'skipped'
+        run: >-
+          python tool/extract_playback_evidence.py
+          --input "$env:RUNNER_TEMP/stream.log"
+          --output build/native-evidence/stream.jsonl
+          --summary build/native-evidence/stream-summary.json
+          --binary build/windows/x64/runner/Debug/xingyu.exe
+          --identity-asset assets/build-info.json
+          --commit "${{ github.sha }}"
+          --run "${{ github.run_id }}"
+          --run-attempt "${{ github.run_attempt }}"
+      - name: Upload bounded native playback evidence
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-playback-evidence
+          retention-days: 30
+          path: |
+            app/build/native-evidence/*.jsonl
+            app/build/native-evidence/*-summary.json
+          if-no-files-found: error
       # The test process is terminated on timeout. Inspect its debug-only
       # stage and HRESULT log in a separate step so the last event survives.
       - name: Show native stream stages
@@ -298,4 +359,5 @@ jobs:
           --windows "${{ runner.temp }}/windows"
           --commit "${{ github.sha }}"
           --run "${{ github.run_id }}"
+          --run-attempt "${{ github.run_attempt }}"
           $REQUIRE_RELEASE

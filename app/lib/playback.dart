@@ -60,7 +60,7 @@ class _VideoBackend implements PlaybackBackend {
       final root = File(Platform.resolvedExecutable).parent.path;
       final file = File('$root/data/flutter_assets/$asset');
       assert(() {
-        debugPrint('Native player input: $asset (${file.lengthSync()} bytes)');
+        debugPrint('Native player input opened (${file.lengthSync()} bytes)');
         return true;
       }());
       return VideoPlayerController.file(file, videoPlayerOptions: _options);
@@ -204,6 +204,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   }) : _factory = factory ?? _VideoBackend.new,
        _fileFactory = fileFactory ?? _VideoBackend.file,
        _elapsed = elapsed ?? _now,
+       _evidenceClock = elapsed == null
+           ? PlaybackEvidenceClock.monotonic
+           : PlaybackEvidenceClock.injected,
        _source = source ?? const BlenderSource(),
        _hongguo = hongguo ?? const HongguoSource(),
        _preloadNetworkDecoder = preloadNetworkDecoder ?? !Platform.isWindows,
@@ -236,6 +239,127 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
   static final _clock = Stopwatch()..start();
   static Duration _now() => _clock.elapsed;
   final Duration Function() _elapsed;
+  final PlaybackEvidenceClock _evidenceClock;
+  static int _nextPlayerSequence = 0;
+  static int _nextBackendSequence = 0;
+  static final _backendSequences = Expando<int>();
+  final int _playerSequence = ++_nextPlayerSequence;
+  int? _backendSequence;
+  VoidCallback? _backendListener;
+  final _evidence = PlaybackEvidenceHistory();
+  int _attempt = 0;
+  int? _parentAttempt;
+  int? _attemptBackend;
+  int _attemptGeneration = 0;
+  PlaybackAttemptAction _attemptAction = PlaybackAttemptAction.start;
+  PlaybackAttemptOutcome _attemptOutcome = PlaybackAttemptOutcome.closed;
+
+  /// Reads the backend reference, its value and the monotonic clock once.
+  /// This does not update history, checkpoints, watchdogs or native state.
+  PlaybackEvidenceSnapshot get evidenceSnapshot {
+    final backend = _backend;
+    VideoPlayerValue? value;
+    try {
+      value = backend?.value;
+    } catch (_) {
+      // Diagnostics must never replace a native command error or prevent
+      // teardown. An unreadable value remains absent, with its backend ID.
+    }
+    return _snapshot(backend, value);
+  }
+
+  PlaybackEvidenceReport get playbackEvidence => _evidence.report;
+  String get playbackEvidenceSummary => playbackEvidence.summary;
+
+  PlaybackEvidenceSnapshot _snapshot(
+    PlaybackBackend? backend,
+    VideoPlayerValue? value,
+  ) => PlaybackEvidenceSnapshot(
+    elapsedUs: _elapsed().inMicroseconds,
+    clock: _evidenceClock,
+    player: _playerSequence,
+    backend: backend == null ? null : _backendSequence,
+    attempt: _attempt,
+    generation: _generation,
+    positionMs: value?.position.inMilliseconds,
+    buffering: value?.isBuffering,
+    playing: value?.isPlaying,
+    initialized: value?.isInitialized,
+    hasError: value?.hasError,
+    loading: _loading,
+    foreground: _foreground,
+    seekPending: _seekPending,
+    phase: _error != null
+        ? PlaybackEvidencePhase.failed
+        : _loading
+        ? PlaybackEvidencePhase.loading
+        : _episode == null
+        ? PlaybackEvidencePhase.idle
+        : value?.isPlaying == true
+        ? PlaybackEvidencePhase.playing
+        : PlaybackEvidencePhase.paused,
+  );
+
+  void _recordEvidence(
+    PlaybackEvidenceTrigger trigger, {
+    PlaybackEvidenceSnapshot? snapshot,
+  }) {
+    if (_disposed || _attempt == 0) return;
+    _evidence.record(snapshot ?? evidenceSnapshot, trigger);
+  }
+
+  void _updateEvidence(
+    PlaybackAttemptOutcome outcome, {
+    PlaybackStage? stage,
+    PlaybackStage? triggerStage,
+    PlaybackFailureKind? kind,
+    PlaybackReadEvidence? readFailure,
+  }) {
+    if (_disposed || _attempt == 0) return;
+    _attemptOutcome = outcome;
+    final ended = switch (outcome) {
+      PlaybackAttemptOutcome.failed ||
+      PlaybackAttemptOutcome.cancelled ||
+      PlaybackAttemptOutcome.closed => _elapsed().inMicroseconds,
+      _ => null,
+    };
+    _evidence.updateAttempt(
+      PlaybackAttemptSummary(
+        attempt: _attempt,
+        parentAttempt: _parentAttempt,
+        player: _playerSequence,
+        backend: _attemptBackend,
+        generation: _attemptGeneration,
+        origin: _origin,
+        action: _attemptAction,
+        startedElapsedUs: _attemptStart.inMicroseconds,
+        endedElapsedUs: ended,
+        resumed: _resumed,
+        clockAdvanced: _clockAdvanced,
+        outcome: outcome,
+        stage: stage,
+        triggerStage: triggerStage,
+        failureKind: kind,
+        readFailure: readFailure,
+      ),
+    );
+  }
+
+  void _endEvidence() {
+    if (_attempt == 0 ||
+        _attemptOutcome == PlaybackAttemptOutcome.failed ||
+        _attemptOutcome == PlaybackAttemptOutcome.cancelled ||
+        _attemptOutcome == PlaybackAttemptOutcome.closed) {
+      return;
+    }
+    _recordEvidence(PlaybackEvidenceTrigger.command);
+    _updateEvidence(
+      _loading
+          ? PlaybackAttemptOutcome.cancelled
+          : PlaybackAttemptOutcome.closed,
+    );
+  }
+
   final PlaybackBackend Function(Uri) _networkFactory;
   final PlaybackBackend Function(Uri, Map<String, String>)
   _networkFactoryWithHeaders;
@@ -366,6 +490,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     if (sample <= _clockBaseline) return;
     _clockBaseline = sample;
     _clockAdvanced = _autoplay && value.isPlaying && !value.isBuffering;
+    if (_clockAdvanced && _attemptOutcome == PlaybackAttemptOutcome.ready) {
+      _updateEvidence(PlaybackAttemptOutcome.observedProgress);
+    }
   }
 
   void _stopClockWatch({bool notify = false}) {
@@ -395,7 +522,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (value.hasError) {
-      _fail(_generation, PlaybackStage.callback);
+      _fail(
+        _generation,
+        PlaybackStage.callback,
+        evidence: _snapshot(backend, value),
+      );
       return;
     }
     final now = _elapsed();
@@ -420,7 +551,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     if (idle >= const Duration(seconds: 25)) {
       // Keep a valid short interval after the last five-second checkpoint.
       unawaited(_save());
-      _fail(_generation, PlaybackStage.stall);
+      _fail(
+        _generation,
+        PlaybackStage.stall,
+        evidence: _snapshot(backend, value),
+      );
       return;
     }
     _waitingForClock = idle >= const Duration(seconds: 5);
@@ -430,8 +565,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _clockTimer = Timer(next, () {
       if (!_current(token) || _backend != backend) return;
       final wasWaiting = _waitingForClock;
-      _sampleClock(backend.value);
-      _watchClock(backend.value);
+      final value = backend.value;
+      _recordEvidence(
+        PlaybackEvidenceTrigger.watchdog,
+        snapshot: _snapshot(backend, value),
+      );
+      _sampleClock(value);
+      _watchClock(value);
       if (_error == null && wasWaiting != _waitingForClock) notifyListeners();
     });
   }
@@ -509,6 +649,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
       _resumeAfterSpeed = false;
       _speedPending = false;
       _speedNotice = notice;
+      _recordEvidence(PlaybackEvidenceTrigger.command);
       notifyListeners();
       unawaited(_updateSystemMediaState(force: true));
       if (resume && active() && _autoplay && !_hidden && !playing) {
@@ -518,6 +659,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
 
     _speedPending = true;
     _speedNotice = null;
+    _recordEvidence(PlaybackEvidenceTrigger.command);
     notifyListeners();
     // A timeout does not cancel the plugin call. Keep its eventual answer
     // tied to this decoder and avoid displaying an unconfirmed rate.
@@ -675,14 +817,17 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
 
   void _onEvent() {
     final token = _generation;
-    final value = _backend?.value;
+    final backend = _backend;
+    final value = backend?.value;
     if (_disposed || value == null) return;
+    final snapshot = _snapshot(backend, value);
+    _recordEvidence(PlaybackEvidenceTrigger.callback, snapshot: snapshot);
     if (value.hasError) {
       assert(() {
         debugPrint('Native playback failure during decoder callback');
         return true;
       }());
-      _fail(token, PlaybackStage.callback);
+      _fail(token, PlaybackStage.callback, evidence: snapshot);
       return;
     }
     if (_systemMediaSessionActive &&
@@ -746,8 +891,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     if (inFlight != null) return inFlight;
     final backend = _backend ?? _releaseFailed;
     if (backend == null) return Future.value(true);
-    if (_backend != null) backend.removeListener(_onEvent);
+    final listener = _backendListener;
+    if (_backend != null && listener != null) backend.removeListener(listener);
+    _backendListener = null;
     _backend = null;
+    _backendSequence = null;
     _releaseFailed = null;
     return _releasing = Future<void>.microtask(backend.dispose)
         .then(
@@ -774,7 +922,21 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         : PlaybackOrigin.online;
   }
 
-  void _recordFailure(PlaybackStage stage, PlaybackFailureKind kind) {
+  void _recordFailure(
+    PlaybackStage stage,
+    PlaybackFailureKind kind, {
+    PlaybackStage? triggerStage,
+    PlaybackReadEvidence? readFailure,
+    PlaybackEvidenceSnapshot? evidence,
+  }) {
+    _recordEvidence(PlaybackEvidenceTrigger.failure, snapshot: evidence);
+    _updateEvidence(
+      PlaybackAttemptOutcome.failed,
+      stage: stage,
+      triggerStage: triggerStage ?? stage,
+      kind: kind,
+      readFailure: readFailure,
+    );
     _lastFailureSummary = playbackFailureSummary(
       origin: _origin,
       stage: stage,
@@ -801,8 +963,11 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     PlaybackStage stage, {
     PlaybackFailureKind kind = PlaybackFailureKind.unknown,
     String? message,
+    PlaybackEvidenceSnapshot? evidence,
   }) {
     if (!_current(token) || _error != null) return;
+    final triggerStage = stage;
+    PlaybackReadEvidence? readFailure;
     // A cancelled request or an optional preload is not a playback failure.
     // Read evidence matters only when this same decoder is failing as well.
     final backend = _backend;
@@ -814,13 +979,22 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
             stage == PlaybackStage.stall)) {
       final failure = backend._route.readFailure;
       if (failure != null) {
+        readFailure = failure == MediaReadFailure.timeout
+            ? PlaybackReadEvidence.timeout
+            : PlaybackReadEvidence.interrupted;
         stage = PlaybackStage.read;
         kind = failure == MediaReadFailure.timeout
             ? PlaybackFailureKind.timeout
             : PlaybackFailureKind.connection;
       }
     }
-    _recordFailure(stage, kind);
+    _recordFailure(
+      stage,
+      kind,
+      triggerStage: triggerStage,
+      readFailure: readFailure,
+      evidence: evidence,
+    );
     _error = message ?? _failureMessage(stage, kind);
     _loading = false;
     _autoplay = false;
@@ -974,6 +1148,9 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     File? offlineFile,
   }) async {
     if (_disposed) return;
+    final retry = _error != null && _episode?.id == e.id;
+    final parentAttempt = retry ? _attempt : null;
+    _endEvidence();
     if (_episode?.id != e.id || isOfflineFile != (offlineFile != null)) {
       _selectedLineId = 'default';
       _selectedQuality = null;
@@ -1002,6 +1179,17 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _pendingStartOver = startOver;
     _attemptStart = _elapsed();
     _resumed = !startOver && resumeSeconds(e.id) > 0;
+    _attempt++;
+    _parentAttempt = parentAttempt;
+    _attemptBackend = null;
+    _attemptGeneration = token;
+    _attemptAction = retry
+        ? PlaybackAttemptAction.retry
+        : startOver
+        ? PlaybackAttemptAction.restart
+        : _resumed
+        ? PlaybackAttemptAction.resume
+        : PlaybackAttemptAction.start;
     _clockAdvanced = false;
     _clockBaseline = Duration.zero;
     _sessionRevision = null;
@@ -1017,6 +1205,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     _lastCheckpoint = 0;
     _seekBarrier = null;
     _wasComplete = false;
+    _updateEvidence(PlaybackAttemptOutcome.loading);
+    _recordEvidence(PlaybackEvidenceTrigger.command);
     notifyListeners();
     await saved;
     final ready = await released.timeout(_deadline, onTimeout: () => false);
@@ -1106,7 +1296,13 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       _backend = backend;
-      backend.addListener(_onEvent);
+      _backendSequence = _backendSequences[backend] ??= ++_nextBackendSequence;
+      _attemptBackend = _backendSequence;
+      _backendListener = () {
+        if (_current(token) && identical(_backend, backend)) _onEvent();
+      };
+      backend.addListener(_backendListener!);
+      _recordEvidence(PlaybackEvidenceTrigger.command);
       stage = PlaybackStage.initialize;
       if (prepared == null) await backend.initialize().timeout(_deadline);
       if (!_current(token) || _backend != backend) return;
@@ -1190,6 +1386,8 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         _startupPause = null;
       }
       _loading = false;
+      _updateEvidence(PlaybackAttemptOutcome.ready);
+      _recordEvidence(PlaybackEvidenceTrigger.command);
       _watchClock(backend.value, reset: true);
       if (startupPause != null && !_autoplay) {
         await _save();
@@ -1460,6 +1658,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     final backend = _backend;
     if (_disposed || (_loading && !duringStartup) || backend == null) return;
     final token = _generation;
+    _recordEvidence(PlaybackEvidenceTrigger.command);
     try {
       await operation(backend).timeout(_deadline);
     } catch (error) {
@@ -1478,6 +1677,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     if (!_current(token) || _backend != backend || isActive?.call() == false) {
       return;
     }
+    _recordEvidence(PlaybackEvidenceTrigger.command);
     _watchClock(backend.value);
     final saved = save ? _save() : null;
     notifyListeners();
@@ -1554,6 +1754,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
           unawaited(_save());
         }
         _seekPending = true;
+        _recordEvidence(PlaybackEvidenceTrigger.command);
         _stopClockWatch(notify: true);
         try {
           await backend.seekTo(Duration(seconds: target));
@@ -1621,10 +1822,12 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
         unawaited(pause());
       }
     }
+    _recordEvidence(PlaybackEvidenceTrigger.command);
   }
 
   Future<void> close() async {
     if (_disposed) return;
+    _endEvidence();
     final token = ++_generation;
     _cancelPreparation();
     final saved = _save();
@@ -1650,6 +1853,7 @@ class Playback extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _disposed = true;
     _lastFailureSummary = null;
+    _evidence.clear();
     _generation++;
     _cancelPreparation();
     unawaited(_save());

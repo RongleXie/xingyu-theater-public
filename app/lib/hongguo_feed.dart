@@ -11,12 +11,18 @@ import 'hongguo.dart';
 /// Shared by discovery, rankings and search. Cached cards are immediately
 /// usable, but only a successful response counts as loaded in this session.
 class HongguoFeed extends ChangeNotifier {
-  HongguoFeed(this._source, this._library, {this.persist = true})
-    : _localOnly = _library.preferences.localOnly;
+  HongguoFeed(
+    this._source,
+    this._library, {
+    this.persist = true,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now,
+       _localOnly = _library.preferences.localOnly;
 
   final HongguoSource _source;
   final Library _library;
   final bool persist;
+  final DateTime Function() _now;
   final _cache = _FeedCache();
   late final Future<void> _restored = _restore();
   Future<void> _writing = Future<void>.value();
@@ -29,6 +35,7 @@ class HongguoFeed extends ChangeNotifier {
   final _followingFailed = <String>{};
   Future<void>? _followingRefresh;
   int _followingGeneration = 0;
+  int _followingUpdateBatchCount = 0;
   var _active = 0;
   var _disposed = false;
   bool _localOnly;
@@ -43,6 +50,10 @@ class HongguoFeed extends ChangeNotifier {
       Map.unmodifiable(_cache.followingUpdates);
   Set<String> get followingUpdateLoading => Set.unmodifiable(_followingLoading);
   Set<String> get followingUpdateFailed => Set.unmodifiable(_followingFailed);
+
+  /// Completed current batches that issued a detail request for a title that
+  /// is still followed. Read-state and cache changes leave this count unchanged.
+  int get followingUpdateBatchCount => _followingUpdateBatchCount;
   int get newFollowingEpisodeCount => _library.following.fold(0, (total, id) {
     final update = _cache.followingUpdates[id];
     return total + (update?.newEpisodeCount ?? 0);
@@ -153,14 +164,17 @@ class HongguoFeed extends ChangeNotifier {
     _followingFailed.clear();
     notifyListeners();
     var next = 0;
+    final requested = <String>{};
     Future<void> worker() async {
       while (current() && next < ids.length) {
         final id = ids[next++];
         final seriesId = parseHongguoId(id.substring(3));
         try {
           if (seriesId == null) throw const FormatException('无效的红果剧目');
+          requested.add(id);
           final drama = await _source.detail(seriesId);
-          if (!current() || !_library.following.contains(id)) return;
+          if (!current()) return;
+          if (!_library.following.contains(id)) continue;
           final numbers = _episodeNumbers(drama, seriesId);
           final previous = _cache.followingUpdates[id];
           final update = HongguoFollowUpdate(
@@ -168,14 +182,16 @@ class HongguoFeed extends ChangeNotifier {
             // Existing follow records have no historical snapshot. The first
             // successful check establishes a baseline without false alerts.
             seenThrough: previous?.seenThrough ?? numbers.last,
-            checkedAt: DateTime.now().millisecondsSinceEpoch,
+            checkedAt: _now().millisecondsSinceEpoch,
           );
           _cache.followingUpdates[id] = update;
           _followingFailed.remove(id);
           _writing = _save((cache) => cache.followingUpdates[id] = update);
           await _writing;
         } on Exception {
-          if (current()) _followingFailed.add(id);
+          if (current() && _library.following.contains(id)) {
+            _followingFailed.add(id);
+          }
         } finally {
           if (current()) {
             _followingLoading.remove(id);
@@ -193,7 +209,12 @@ class HongguoFeed extends ChangeNotifier {
       )
         worker(),
     ]);
-    if (current()) notifyListeners();
+    if (current()) {
+      if (requested.any(_library.following.contains)) {
+        _followingUpdateBatchCount++;
+      }
+      notifyListeners();
+    }
   }
 
   /// Mark the explicitly listed episodes as seen after a verified detail is
@@ -210,7 +231,7 @@ class HongguoFeed extends ChangeNotifier {
     final update = HongguoFollowUpdate(
       episodeNumbers: numbers,
       seenThrough: numbers.last,
-      checkedAt: DateTime.now().millisecondsSinceEpoch,
+      checkedAt: _now().millisecondsSinceEpoch,
     );
     _cache.followingUpdates[id] = update;
     _writing = _save((cache) => cache.followingUpdates[id] = update);

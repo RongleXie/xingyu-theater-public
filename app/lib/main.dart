@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'catalog.dart';
+import 'build_identity.dart';
 import 'crash_evidence.dart';
 import 'app_capabilities.dart';
 import 'download_store.dart';
@@ -54,11 +55,13 @@ class Theater extends StatelessWidget {
     this.libraryFile,
     this.profilesFile,
     this.localOnly = false,
+    this.buildIdentityBundle,
   });
   final File? libraryFile;
   final File? profilesFile;
   final Widget? home;
   final bool localOnly;
+  final AssetBundle? buildIdentityBundle;
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: '星屿剧场',
@@ -95,7 +98,14 @@ class Theater extends StatelessWidget {
             ),
           ),
         ),
-    home: home ?? _Bootstrap(libraryFile, profilesFile, localOnly: localOnly),
+    home:
+        home ??
+        _Bootstrap(
+          libraryFile,
+          profilesFile,
+          localOnly: localOnly,
+          buildIdentityBundle: buildIdentityBundle,
+        ),
   );
 }
 
@@ -114,6 +124,7 @@ class Lounge extends StatefulWidget {
     this.hongguo = const HongguoSource(),
     this.enableHongguo = false,
     this.localOnly = false,
+    this.buildIdentity = const BuildIdentity.unknown(),
   });
   final Catalog catalog;
   final Library library;
@@ -127,6 +138,7 @@ class Lounge extends StatefulWidget {
   final HongguoSource hongguo;
   final bool enableHongguo;
   final bool localOnly;
+  final BuildIdentity buildIdentity;
   @override
   State<Lounge> createState() => _LoungeState();
 }
@@ -192,6 +204,9 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
   int outroSkipSeconds = 0;
   int calendarFilter = 0;
   bool followingUpdatesOnly = false;
+  bool followingUpdatesFirst = false;
+  final followingOrderIds = <String>[];
+  int followingOrderBatch = -1;
   Timer? hideTimer;
   CrashEvidenceStore? crashEvidence;
   FlutterExceptionHandler? _previousFlutterError;
@@ -736,7 +751,14 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
         onlineSearch.clear();
       }
       tab = i;
-      if (i != 1) followingUpdatesOnly = false;
+      if (i == 1) {
+        rebuildFollowingOrder();
+      } else {
+        followingUpdatesOnly = false;
+        followingUpdatesFirst = false;
+        followingOrderIds.clear();
+        followingOrderBatch = -1;
+      }
       resetCardLimit();
       detail = null;
       hongguoDetail = null;
@@ -1026,11 +1048,11 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
           );
     final text = redactDiagnostics(
       [
-        '版本 1.0.0',
+        widget.buildIdentity.diagnosticSummary,
         '片库 ${library.preferences.localOnly ? '本地' : '红果'}',
         '追剧 ${library.following.length} · 收藏 ${library.favorites.length}',
         '已记录进度 ${statistics.totalLabel} · ${statistics.episodes} 集',
-        if (player.lastFailureSummary case final summary?) '上次播放失败 · $summary',
+        player.playbackEvidenceSummary,
         for (final capability in AppCapability.values)
           unsupportedCapabilityMessage(capability),
         if (evidence.isNotEmpty) '已记录崩溃证据 ${evidence.length} 条',
@@ -1039,8 +1061,13 @@ class _LoungeState extends State<Lounge> with WidgetsBindingObserver {
     if (!mounted) return;
     await showDialog<void>(
       context: context,
-      builder: (context) =>
-          AlertDialog(title: const Text('诊断信息'), content: SelectableText(text)),
+      builder: (context) => AlertDialog(
+        title: const Text('诊断信息'),
+        content: SizedBox(
+          width: 720,
+          child: SingleChildScrollView(child: SelectableText(text)),
+        ),
+      ),
     );
   }
 

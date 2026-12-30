@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart' show Slider;
 import 'package:video_player/video_player.dart';
 
 import 'package:xingyu/catalog.dart';
+import 'package:xingyu/diagnostics.dart';
 import 'package:xingyu/hongguo.dart';
 import 'package:xingyu/media.dart';
 import 'package:xingyu/media_proxy.dart';
@@ -151,6 +153,42 @@ class _OneShotController extends VideoPlayerController {
   Future<void> dispose() async {
     await super.dispose();
     if (++disposalAttempts == 1) throw StateError('native teardown failed');
+  }
+}
+
+class _EvidencePlayer extends _Player {
+  int reads = 0;
+  bool unreadable = false;
+  bool pauseFailsUnreadably = false;
+  VideoPlayerValue? silentValue;
+  final retiredListeners = <VoidCallback>[];
+
+  @override
+  VideoPlayerValue get value {
+    reads++;
+    if (unreadable) throw StateError('private native value failure');
+    return silentValue ?? super.value;
+  }
+
+  @override
+  set value(VideoPlayerValue next) {
+    silentValue = null;
+    super.value = next;
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    retiredListeners.add(listener);
+    super.removeListener(listener);
+  }
+
+  @override
+  Future<void> pause() async {
+    if (pauseFailsUnreadably) {
+      unreadable = true;
+      throw StateError('private native pause failure');
+    }
+    await super.pause();
   }
 }
 
@@ -337,6 +375,20 @@ void main() {
         expect(playback.phase, 'failed');
         expect(playback.waitingNotice, isNull);
         expect(playback.lastFailureSummary, contains('播放停滞'));
+        final evidence = playback.playbackEvidence.firstFailure!;
+        expect(evidence.attempt.outcome, PlaybackAttemptOutcome.failed);
+        expect(evidence.attempt.stage, PlaybackStage.stall);
+        expect(
+          evidence.samples.any(
+            (sample) => sample.trigger == PlaybackEvidenceTrigger.watchdog,
+          ),
+          isTrue,
+        );
+        expect(evidence.samples.last.snapshot.positionMs, 8000);
+        expect(
+          evidence.samples.last.snapshot.clock,
+          PlaybackEvidenceClock.injected,
+        );
         expect(memory.positions[episodes.first.id], 8);
         expect(backend.disposalAttempts, 1);
         expect(queue.length, 2);
@@ -2857,4 +2909,289 @@ void main() {
       expect(playback.error, isNull);
     },
   );
+
+  group('V6 bounded playback evidence', () {
+    test(
+      'unreadable diagnostic values preserve command failure and release',
+      () async {
+        playback.dispose();
+        final backend = _EvidencePlayer();
+        playback = Playback(library, catalog, factory: (_) => backend);
+        await playback.select(episodes.first);
+        backend.unreadable = true;
+        final snapshot = playback.evidenceSnapshot;
+        expect(snapshot.backend, isNotNull);
+        expect(snapshot.positionMs, isNull);
+        expect(snapshot.playing, isNull);
+        expect(snapshot.buffering, isNull);
+        backend.unreadable = false;
+        backend.pauseFailsUnreadably = true;
+        await playback.pause();
+        expect(playback.error, isNotNull);
+        await backend.startedDisposal.future;
+        final failure = playback.playbackEvidence.firstFailure!;
+        expect(failure.attempt.stage, PlaybackStage.pause);
+        expect(failure.samples.last.snapshot.backend, snapshot.backend);
+        expect(failure.samples.last.snapshot.positionMs, isNull);
+        expect(backend.disposalAttempts, 1);
+        expect(jsonEncode(failure.toJson()), isNot(contains('private')));
+      },
+    );
+    test(
+      'snapshot reads one raw value and leaves diagnostic history unchanged',
+      () async {
+        playback.dispose();
+        var now = const Duration(microseconds: 125);
+        final backend = _EvidencePlayer();
+        playback = Playback(
+          library,
+          catalog,
+          factory: (_) => backend,
+          elapsed: () => now,
+        );
+        final empty = playback.evidenceSnapshot;
+        expect(empty.backend, isNull);
+        expect(empty.positionMs, isNull);
+        expect(empty.playing, isNull);
+        await library.saveProgress(episodes.first.id, 6);
+        await playback.select(episodes.first);
+        backend.value = backend.value.copyWith(
+          position: const Duration(milliseconds: 5999),
+          isBuffering: true,
+        );
+        final history = jsonEncode(playback.playbackEvidence.toJson());
+        backend.reads = 0;
+        now = const Duration(microseconds: 500);
+        final snapshot = playback.evidenceSnapshot;
+        expect(backend.reads, 1);
+        expect(snapshot.positionMs, 5999);
+        expect(snapshot.buffering, isTrue);
+        expect(snapshot.playing, isTrue);
+        expect(snapshot.initialized, isTrue);
+        expect(snapshot.hasError, isFalse);
+        expect(snapshot.elapsedUs, 500);
+        expect(snapshot.clock, PlaybackEvidenceClock.injected);
+        expect(playback.resumeSeconds(episodes.first.id), 6);
+        expect(jsonEncode(playback.playbackEvidence.toJson()), history);
+        backend.silentValue = backend.value.copyWith(
+          position: const Duration(milliseconds: 6105),
+        );
+        expect(playback.evidenceSnapshot.positionMs, 6105);
+        expect(jsonEncode(playback.playbackEvidence.toJson()), history);
+        expect(snapshot.positionMs, 5999);
+      },
+    );
+
+    test(
+      'pending and completed seeks never replace raw evidence with targets',
+      () async {
+        final backend = queue.first;
+        await playback.select(episodes.first);
+        backend.value = backend.value.copyWith(
+          position: const Duration(seconds: 6),
+        );
+        backend.seeking = Completer<void>();
+        final seeking = playback.seek(20);
+        final pending = playback.evidenceSnapshot;
+        expect(pending.seekPending, isTrue);
+        expect(pending.positionMs, 6000);
+        backend.seeking!.complete();
+        await seeking;
+        backend.value = backend.value.copyWith(
+          position: const Duration(milliseconds: 5900),
+        );
+        final completed = playback.evidenceSnapshot;
+        expect(completed.seekPending, isFalse);
+        expect(completed.positionMs, 5900);
+        expect(playback.resumeSeconds(episodes.first.id), 20);
+        await playback.pause();
+        expect(library.progress[episodes.first.id], 20);
+      },
+    );
+
+    test(
+      'two failures and successful retry keep the first failure until disposal',
+      () async {
+        final first = queue.first;
+        final second = queue[1];
+        final third = queue[2];
+        await playback.select(episodes.first);
+        first.value = first.value.copyWith(
+          position: const Duration(seconds: 2),
+        );
+        first.value = VideoPlayerValue.erroneous('private first error');
+        final failure = playback.playbackEvidence.firstFailure!;
+        final frozen = jsonEncode(failure.toJson());
+        expect(failure.samples.last.snapshot.hasError, isTrue);
+        expect(failure.attempt.attempt, 1);
+        await playback.play();
+        second.value = VideoPlayerValue.erroneous('private second error');
+        await playback.play();
+        third.value = third.value.copyWith(
+          position: const Duration(seconds: 4),
+        );
+        final report = playback.playbackEvidence;
+        expect(report.firstFailure, same(failure));
+        expect(jsonEncode(failure.toJson()), frozen);
+        expect(report.attempts.map((attempt) => attempt.outcome), [
+          PlaybackAttemptOutcome.failed,
+          PlaybackAttemptOutcome.failed,
+          PlaybackAttemptOutcome.observedProgress,
+        ]);
+        expect(report.attempts.map((attempt) => attempt.parentAttempt), [
+          null,
+          1,
+          2,
+        ]);
+        expect(
+          report.attempts.map((attempt) => attempt.backend).toSet(),
+          hasLength(3),
+        );
+        await playback.close();
+        expect(playback.playbackEvidence.firstFailure, same(failure));
+        expect(
+          playback.playbackEvidence.attempts.last.outcome,
+          PlaybackAttemptOutcome.closed,
+        );
+        playback.dispose();
+        expect(playback.playbackEvidence.samples, isEmpty);
+        expect(playback.playbackEvidence.attempts, isEmpty);
+        expect(playback.playbackEvidence.firstFailure, isNull);
+        playback = Playback(library, catalog);
+        expect(playback.playbackEvidence.firstFailure, isNull);
+      },
+    );
+
+    test(
+      'history capacities and truncation leave first failure immutable',
+      () async {
+        playback.dispose();
+        final opened = <_Player>[];
+        playback = Playback(
+          library,
+          catalog,
+          factory: (_) {
+            final backend = _Player();
+            opened.add(backend);
+            return backend;
+          },
+        );
+        await playback.select(episodes.first);
+        for (var i = 0; i < 90; i++) {
+          opened.last.value = opened.last.value.copyWith(isBuffering: i.isEven);
+        }
+        opened.last.value = VideoPlayerValue.erroneous('private');
+        final failure = playback.playbackEvidence.firstFailure!;
+        final frozen = jsonEncode(failure.toJson());
+        expect(
+          failure.samples,
+          hasLength(PlaybackEvidenceHistory.sampleCapacity),
+        );
+        expect(failure.samplesTruncated, greaterThan(0));
+        for (var i = 0; i < 20; i++) {
+          await playback.select(episodes.first);
+        }
+        final report = playback.playbackEvidence;
+        expect(report.samples, hasLength(64));
+        expect(report.attempts, hasLength(16));
+        expect(report.attemptsTruncated, 5);
+        expect(report.samplesTruncated, greaterThan(failure.samplesTruncated));
+        expect(jsonEncode(report.firstFailure!.toJson()), frozen);
+        for (var i = 1; i < report.samples.length; i++) {
+          expect(report.samples[i].seq, report.samples[i - 1].seq + 1);
+          expect(
+            report.samples[i].snapshot.elapsedUs,
+            greaterThanOrEqualTo(report.samples[i - 1].snapshot.elapsedUs),
+          );
+        }
+        expect(() => report.samples.clear(), throwsUnsupportedError);
+        expect(() => report.attempts.clear(), throwsUnsupportedError);
+        expect(() => failure.samples.clear(), throwsUnsupportedError);
+      },
+    );
+
+    test(
+      'retired callbacks and initialization cannot change a newer attempt',
+      () async {
+        playback.dispose();
+        final first = _EvidencePlayer()..waitFor = Completer<void>();
+        final second = _EvidencePlayer();
+        final pending = <_Player>[first, second];
+        playback = Playback(
+          library,
+          catalog,
+          factory: (_) => pending.removeAt(0),
+        );
+        final starting = playback.select(episodes.first);
+        await first.started.future;
+        await playback.select(episodes[1]);
+        final current = playback.evidenceSnapshot;
+        final history = jsonEncode(playback.playbackEvidence.toJson());
+        for (final callback in first.retiredListeners) {
+          callback();
+        }
+        first.waitFor!.complete();
+        await starting;
+        expect(jsonEncode(playback.playbackEvidence.toJson()), history);
+        expect(playback.evidenceSnapshot.backend, current.backend);
+        expect(playback.playbackEvidence.firstFailure, isNull);
+        expect(
+          playback.playbackEvidence.attempts.first.outcome,
+          PlaybackAttemptOutcome.cancelled,
+        );
+        final replacement = Playback(
+          library,
+          catalog,
+          factory: (_) => _Player(),
+        );
+        await replacement.select(episodes[1]);
+        expect(replacement.generation, 1);
+        expect(replacement.evidenceSnapshot.player, isNot(current.player));
+        expect(replacement.evidenceSnapshot.backend, isNot(current.backend));
+        await replacement.close();
+        replacement.dispose();
+      },
+    );
+
+    test(
+      'whitelist excludes source metadata and native exception contents',
+      () async {
+        playback.dispose();
+        const secrets = [
+          'https://private.example.test/episode?token=credential',
+          'private.example.test',
+          r'C:\private\library.json',
+          '私有标题',
+          'private-series-987654',
+          'Authorization',
+          'credential',
+        ];
+        final backend = _Player();
+        playback = Playback(
+          library,
+          catalog,
+          source: _Source((_) async => Uri.parse(secrets.first)),
+          networkFactory: (_) => backend,
+        );
+        await playback.select(
+          Episode.online(
+            id: secrets[4],
+            title: secrets[3],
+            remoteId: secrets[4],
+          ),
+        );
+        backend.value = VideoPlayerValue.erroneous(secrets.join(' '));
+        final encoded = jsonEncode(playback.playbackEvidence.toJson());
+        final summary = playback.playbackEvidenceSummary;
+        for (final secret in secrets) {
+          expect(encoded, isNot(contains(secret)));
+          expect(summary, isNot(contains(secret)));
+        }
+        expect(
+          playback.playbackEvidence.firstFailure!.attempt.failureKind,
+          PlaybackFailureKind.unknown,
+        );
+      },
+    );
+  });
 }

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xingyu/catalog.dart';
 import 'package:xingyu/hongguo.dart';
+import 'package:xingyu/hongguo_feed.dart';
 import 'package:xingyu/main.dart';
 import 'package:xingyu/playback.dart';
 import 'package:xingyu/remote.dart';
@@ -22,6 +23,7 @@ class _Source extends HongguoSource {
   List<int> episodeNumbers = [1];
   final episodesBySeries = <String, List<int>>{};
   final failedDetails = <String>{};
+  final detailGates = <String, Completer<void>>{};
   Future<List<HongguoCard>> Function(String)? respond;
 
   @override
@@ -34,6 +36,7 @@ class _Source extends HongguoSource {
   @override
   Future<Drama> detail(String seriesId) async {
     details.add(seriesId);
+    if (detailGates[seriesId] case final gate?) await gate.future;
     if (failedDetails.contains(seriesId)) {
       throw const SocketException('offline');
     }
@@ -77,6 +80,7 @@ void main() {
     _Source source, {
     Library? profile,
     bool localOnly = false,
+    HongguoFeed? feed,
     PlaybackBackend Function(Uri)? networkFactory,
   }) async {
     final library = profile ?? await Library.temporary();
@@ -97,6 +101,7 @@ void main() {
           enableHongguo: true,
           localOnly: localOnly,
           player: player,
+          feed: feed,
           hongguo: source,
         ),
       ),
@@ -115,6 +120,23 @@ void main() {
   Future<void> back(WidgetTester t) async {
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pumpAndSettle();
+  }
+
+  void expectFollowingOrder(
+    WidgetTester t,
+    List<String> expected, {
+    int? visible,
+  }) {
+    final dynamic state = t.state(find.byType(Lounge));
+    expect(state.results, expected);
+    final cards = t
+        .widgetList<TextButton>(find.byType(TextButton))
+        .map((button) => button.key)
+        .whereType<ValueKey<String>>()
+        .map((key) => key.value)
+        .where(expected.contains)
+        .toList();
+    expect(cards, expected.take(visible ?? expected.length).toList());
   }
 
   testWidgets('the home hero loads only hot dramas and opens details first', (
@@ -171,7 +193,9 @@ void main() {
       final report = t
           .widget<SelectableText>(find.byType(SelectableText))
           .data!;
-      expect(report, contains('上次播放失败 · 红果首集 · 打开片源'));
+      expect(report, contains('本会话首次失败'));
+      expect(report, contains('红果首集 · failed · 打开片源'));
+      expect(report, contains('最近尝试'));
       for (final secret in [
         'hg-100',
         '剧目 100',
@@ -661,6 +685,330 @@ void main() {
       },
     );
   }
+
+  for (final size in const [Size(750, 404), Size(1264, 681), Size(1280, 720)]) {
+    testWidgets(
+      'following cards expose five check states and local dates at $size',
+      (t) async {
+        t.view.devicePixelRatio = 1;
+        t.view.physicalSize = size;
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        final semantics = t.ensureSemantics();
+        try {
+          final library = await Library.temporary();
+          for (final id in ['hg-100', 'hg-200']) {
+            await library.setFollowing(id, true);
+          }
+          final source = _Source()..failedDetails.add('200');
+          var now = DateTime(2026, 12, 30, 9, 7);
+          final feed = HongguoFeed(
+            source,
+            library,
+            persist: false,
+            now: () => now,
+          );
+          await boot(t, source, profile: library, feed: feed);
+          await tap(t, find.text('追剧'));
+          Finder status(String id, String text) => find.descendant(
+            of: byKey('follow-status-$id'),
+            matching: find.text(text),
+          );
+          String label(String id) =>
+              t.widget<Semantics>(byKey('follow-status-$id')).properties.label!;
+          expect(status('hg-100', '最近成功核验'), findsOneWidget);
+          expect(status('hg-100', '2026-12-30 09:07'), findsOneWidget);
+          expect(label('hg-100'), contains('2026年12月30日 9时07分'));
+          expect(
+            find.bySemanticsLabel(RegExp('2026年12月30日 9时07分')),
+            findsOneWidget,
+          );
+          expect(status('hg-200', '核验失败 · 暂无成功结果'), findsOneWidget);
+          expect(label('hg-200'), isNot(contains('上次成功')));
+          expect(label('hg-200'), isNot(contains('没有更新')));
+          expect(feed.followingUpdateBatchCount, 1);
+          expect(source.details, hasLength(2));
+
+          for (final id in ['100', '200']) {
+            source.detailGates[id] = Completer<void>();
+          }
+          addTearDown(() {
+            for (final gate in source.detailGates.values) {
+              if (!gate.isCompleted) gate.complete();
+            }
+          });
+          now = DateTime(2027, 1, 2, 18, 4);
+          final refreshing = feed.refreshFollowingUpdates();
+          // The restored future publishes loading after an asynchronous boundary.
+          // Flush that notification before drawing its newly scheduled frame.
+          await t.pump();
+          expect(feed.followingUpdateLoading, {'hg-100', 'hg-200'});
+          expect(
+            feed.followingUpdates['hg-100']!.checkedAt,
+            DateTime(2026, 12, 30, 9, 7).millisecondsSinceEpoch,
+          );
+          expect(source.details, hasLength(4));
+          await t.pump();
+          expect(status('hg-100', '正在核验 · 保留缓存'), findsOneWidget);
+          expect(status('hg-100', '上次成功 2026-12-30 09:07'), findsOneWidget);
+          expect(status('hg-200', '正在核验'), findsOneWidget);
+          expect(label('hg-200'), isNot(contains('上次成功')));
+          expect(feed.followingUpdateBatchCount, 1);
+          source.failedDetails.add('100');
+          for (final gate in source.detailGates.values) {
+            gate.complete();
+          }
+          await refreshing;
+          await t.pumpAndSettle();
+          expect(status('hg-100', '刷新失败 · 使用缓存'), findsOneWidget);
+          expect(status('hg-100', '上次成功 2026-12-30 09:07'), findsOneWidget);
+          expect(find.text('2027-01-02 18:04'), findsNothing);
+          expect(status('hg-200', '核验失败 · 暂无成功结果'), findsOneWidget);
+          expect(feed.followingUpdateBatchCount, 2);
+
+          await library.setFollowing('hg-300', true);
+          final dynamic state = t.state(find.byType(Lounge));
+          state.refresh(() {});
+          await t.pumpAndSettle();
+          expect(status('hg-300', '尚未核验'), findsOneWidget);
+          expect(label('hg-300'), '尚未核验');
+          t.widget<TextButton>(byKey('hg-300')).focusNode!.requestFocus();
+          await t.pump();
+          expect(
+            t.widget<TextButton>(byKey('hg-300')).focusNode!.hasFocus,
+            isTrue,
+          );
+          expect(source.details, hasLength(4));
+          expect(source.requests, ['hot-drama']);
+          expect(source.resolved, isEmpty);
+          expect(feed.followingUpdateBatchCount, 2);
+          expect(t.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'following sort waits for a whole batch and keeps read focus at $size',
+      (t) async {
+        t.view.devicePixelRatio = 1;
+        t.view.physicalSize = size;
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        final library = await Library.temporary();
+        final local = catalog.items.first.id;
+        final original = ['hg-300', 'hg-100', local, 'hg-200', 'hg-400'];
+        for (final id in original) {
+          await library.setFollowing(id, true);
+        }
+        final source = _Source();
+        final feed = HongguoFeed(
+          source,
+          library,
+          persist: false,
+          now: () => DateTime(2026, 12, 30, 9, 7),
+        );
+        await feed.refreshFollowingUpdates();
+        await boot(t, source, profile: library, feed: feed);
+        await tap(t, find.text('追剧'));
+        expectFollowingOrder(t, original);
+        expect(source.details, hasLength(8));
+        await tap(t, byKey('followingUpdatesFirst'));
+        expectFollowingOrder(t, original);
+        expect(source.details, hasLength(8));
+        source.episodesBySeries.addAll({
+          '100': [1, 2, 3],
+          '200': [1, 3, 4],
+          '300': [1, 2],
+        });
+        // No frame observes this batch's loading state. Its completion must
+        // still update the one shared order on the next frame.
+        await feed.refreshFollowingUpdates();
+        expectFollowingOrder(t, original);
+        await t.pumpAndSettle();
+        final firstOrder = ['hg-100', 'hg-200', 'hg-300', local, 'hg-400'];
+        expectFollowingOrder(t, firstOrder);
+        expect(feed.followingUpdateBatchCount, 3);
+        final beforeControls = Map<String, int>.fromEntries(
+          feed.followingUpdates.entries.map(
+            (entry) => MapEntry(entry.key, entry.value.seenThrough),
+          ),
+        );
+        await tap(t, byKey('followingOriginalOrder'));
+        expectFollowingOrder(t, original);
+        await tap(t, byKey('followingUpdatesFirst'));
+        expectFollowingOrder(t, firstOrder);
+        expect(source.details, hasLength(12));
+        expect(
+          feed.followingUpdates.map(
+            (id, update) => MapEntry(id, update.seenThrough),
+          ),
+          beforeControls,
+        );
+
+        for (final id in ['100', '200', '300', '400']) {
+          source.detailGates[id] = Completer<void>();
+        }
+        addTearDown(() {
+          for (final gate in source.detailGates.values) {
+            if (!gate.isCompleted) gate.complete();
+          }
+        });
+        source.episodesBySeries.addAll({
+          '100': [1, 2],
+          '300': [1, 2, 3, 4, 5, 6],
+        });
+        final refreshing = feed.refreshFollowingUpdates();
+        await t.pump();
+        expectFollowingOrder(t, firstOrder);
+        source.detailGates['300']!.complete();
+        await t.pump();
+        expect(feed.followingUpdates['hg-300']!.newEpisodeCount, 5);
+        expect(feed.followingUpdateLoading, isNotEmpty);
+        expect(feed.followingUpdateBatchCount, 3);
+        expectFollowingOrder(t, firstOrder);
+        await tap(t, byKey('followingUpdated'));
+        expectFollowingOrder(t, ['hg-100', 'hg-200', 'hg-300']);
+        expect(source.details, hasLength(16));
+        for (final id in ['100', '200', '400']) {
+          source.detailGates[id]!.complete();
+        }
+        await refreshing;
+        await t.pumpAndSettle();
+        expectFollowingOrder(t, ['hg-300', 'hg-200', 'hg-100']);
+        expect(feed.followingUpdateBatchCount, 4);
+        await tap(t, byKey('followingAll'));
+        final completedOrder = ['hg-300', 'hg-200', 'hg-100', local, 'hg-400'];
+        expectFollowingOrder(t, completedOrder);
+        await tap(t, byKey('hg-300'));
+        await back(t);
+        expectFollowingOrder(t, completedOrder);
+        expect(feed.followingUpdates['hg-300']!.newEpisodeCount, 0);
+        expect(
+          t.widget<TextButton>(byKey('hg-300')).focusNode!.hasFocus,
+          isTrue,
+        );
+        expect(feed.followingUpdateBatchCount, 4);
+        expect(source.details, hasLength(17));
+        await tap(t, byKey('followingUpdated'));
+        expectFollowingOrder(t, ['hg-200', 'hg-100']);
+        await tap(t, byKey('hg-200'));
+        await back(t);
+        expectFollowingOrder(t, ['hg-100']);
+        expect(
+          t.widget<TextButton>(byKey('hg-100')).focusNode!.hasFocus,
+          isTrue,
+        );
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.pumpAndSettle();
+        await back(t);
+        expectFollowingOrder(t, []);
+        expect(
+          t.widget<TextButton>(byKey('followingAll')).focusNode!.hasFocus,
+          isTrue,
+        );
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.pumpAndSettle();
+        expectFollowingOrder(t, completedOrder);
+        expect(feed.followingUpdateBatchCount, 4);
+        expect(source.details, hasLength(19));
+        expect(source.resolved, ['hg-300-1', 'hg-200-1', 'hg-100-1']);
+        expect(source.requests, ['hot-drama']);
+
+        await library.setFollowing('hg-400', false);
+        await library.setFollowing('hg-500', true);
+        await feed.clearFollowingUpdate('hg-400');
+        await t.pumpAndSettle();
+        expectFollowingOrder(t, [
+          'hg-300',
+          'hg-200',
+          'hg-100',
+          local,
+          'hg-500',
+        ]);
+        expect(source.details, hasLength(19));
+        await back(t);
+        await tap(t, find.text('追剧'));
+        expectFollowingOrder(t, [
+          'hg-300',
+          'hg-100',
+          local,
+          'hg-200',
+          'hg-500',
+        ]);
+        final dynamic state = t.state(find.byType(Lounge));
+        expect(state.followingUpdatesFirst, isFalse);
+        expect(source.details, hasLength(23));
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'retired profile checks cannot change the next profile cards or order',
+    (t) async {
+      final firstLibrary = await Library.temporary();
+      await firstLibrary.setFollowing('hg-100', true);
+      final source = _Source()..detailGates['100'] = Completer<void>();
+      final feed = HongguoFeed(source, firstLibrary, persist: false);
+      await boot(t, source, profile: firstLibrary, feed: feed);
+      await tap(t, find.text('追剧'));
+      final retired = feed.refreshFollowingUpdates();
+      expect(source.details, ['100']);
+      await t.pumpWidget(const SizedBox.shrink());
+      final nextLibrary = await Library.temporary();
+      await nextLibrary.setFollowing('hg-200', true);
+      final nextSource = _Source();
+      final nextFeed = HongguoFeed(nextSource, nextLibrary, persist: false);
+      await boot(t, nextSource, profile: nextLibrary, feed: nextFeed);
+      await tap(t, find.text('追剧'));
+      source.detailGates['100']!.complete();
+      await retired;
+      await t.pumpAndSettle();
+      expect(feed.followingUpdates, isEmpty);
+      expect(feed.followingUpdateBatchCount, 0);
+      expect(nextFeed.followingUpdates.keys, ['hg-200']);
+      expect(nextFeed.followingUpdateBatchCount, 1);
+      expectFollowingOrder(t, ['hg-200']);
+      expect(byKey('follow-status-hg-100'), findsNothing);
+      expect(nextSource.details, ['200']);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'following visible cards and full navigation share the sorted page order',
+    (t) async {
+      final library = await Library.temporary();
+      final ids = [for (var index = 100; index < 126; index++) 'hg-$index'];
+      for (final id in ids) {
+        await library.setFollowing(id, true);
+      }
+      final source = _Source();
+      final feed = HongguoFeed(source, library, persist: false);
+      await feed.refreshFollowingUpdates();
+      await boot(t, source, profile: library, feed: feed);
+      await tap(t, find.text('追剧'));
+      expectFollowingOrder(t, ids, visible: 24);
+      source.episodesBySeries['125'] = [1, 2, 3];
+      await feed.refreshFollowingUpdates();
+      await t.pumpAndSettle();
+      await tap(t, byKey('followingUpdatesFirst'));
+      final sorted = ['hg-125', ...ids.take(25)];
+      expectFollowingOrder(t, sorted, visible: 24);
+      final before = source.details.length;
+      await tap(t, find.text('加载更多'));
+      expectFollowingOrder(t, sorted);
+      await tap(t, byKey('hg-124'));
+      await back(t);
+      expectFollowingOrder(t, sorted);
+      expect(t.widget<TextButton>(byKey('hg-124')).focusNode!.hasFocus, isTrue);
+      expect(source.details, hasLength(before + 1));
+      expect(source.requests, ['hot-drama']);
+      expect(t.takeException(), isNull);
+    },
+  );
 
   testWidgets('following updates refresh, show a badge and clear on detail', (
     t,

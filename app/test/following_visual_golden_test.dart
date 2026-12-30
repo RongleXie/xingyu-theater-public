@@ -15,6 +15,7 @@ import 'support/visual_test_support.dart';
 
 const _sizes = [Size(1264, 681), Size(1280, 720), Size(750, 404)];
 const _posterUrl = 'https://p3-novel.byteimg.com/novel-pic/visual-follow.jpg';
+final _checkedAt = DateTime(2026, 12, 30, 9, 7);
 const _cacheCard = <String, Object>{
   'id': '100',
   'title': '追剧测试',
@@ -92,7 +93,8 @@ Future<Library> _libraryFor(
   if (screen != _FollowingScreen.empty) {
     await library.setFollowing('hg-100', true);
   }
-  if (screen == _FollowingScreen.cachedFailure ||
+  if (screen == _FollowingScreen.loading ||
+      screen == _FollowingScreen.cachedFailure ||
       screen == _FollowingScreen.badge) {
     final cache = library.hongguoCacheFile!;
     await cache.parent.create(recursive: true);
@@ -106,7 +108,7 @@ Future<Library> _libraryFor(
             'id': 'hg-100',
             'episodeNumbers': [1, 2, 3],
             'seenThrough': 1,
-            'checkedAt': 1700000000000,
+            'checkedAt': _checkedAt.millisecondsSinceEpoch,
           },
         ],
       }),
@@ -148,7 +150,12 @@ void main() {
           expect(storage.following, contains('hg-100'));
         }
         final source = _FollowingSource(screen);
-        final feed = HongguoFeed(source, storage, persist: false);
+        final feed = HongguoFeed(
+          source,
+          storage,
+          persist: false,
+          now: () => _checkedAt,
+        );
         await tester.runAsync(feed.start);
         if (screen != _FollowingScreen.empty) {
           await tester.runAsync(() async {
@@ -231,6 +238,8 @@ void main() {
               find.byKey(const ValueKey('refreshFollowingUpdates')),
               findsOneWidget,
             );
+            expect(find.text('正在核验 · 保留缓存'), findsOneWidget);
+            expect(find.text('上次成功 2026-12-30 09:07'), findsOneWidget);
           case _FollowingScreen.cachedFailure:
             expect(find.text('1 部剧暂时无法刷新，已保留上次结果'), findsOneWidget);
             expect(
@@ -238,6 +247,8 @@ void main() {
               findsOneWidget,
             );
             expect(find.text('更新 2 集'), findsOneWidget);
+            expect(find.text('刷新失败 · 使用缓存'), findsOneWidget);
+            expect(find.text('上次成功 2026-12-30 09:07'), findsOneWidget);
             await _focus(
               tester,
               find.byKey(const ValueKey('retryFollowingUpdates')),
@@ -248,6 +259,8 @@ void main() {
               find.byKey(const ValueKey('retryFollowingUpdates')),
               findsOneWidget,
             );
+            expect(find.text('核验失败 · 暂无成功结果'), findsOneWidget);
+            expect(find.text('2026-12-30 09:07'), findsNothing);
             await _focus(
               tester,
               find.byKey(const ValueKey('retryFollowingUpdates')),
@@ -255,6 +268,8 @@ void main() {
           case _FollowingScreen.badge:
             expect(find.text('发现 2 集已公开的新分集'), findsOneWidget);
             expect(find.text('更新 2 集'), findsOneWidget);
+            expect(find.text('最近成功核验'), findsOneWidget);
+            expect(find.text('2026-12-30 09:07'), findsOneWidget);
             await _focus(
               tester,
               find.byKey(const ValueKey('refreshFollowingUpdates')),
@@ -263,6 +278,7 @@ void main() {
         await expectDecodedVisualImages(
           tester,
           requireImage:
+              screen == _FollowingScreen.loading ||
               screen == _FollowingScreen.badge ||
               screen == _FollowingScreen.cachedFailure,
         );
