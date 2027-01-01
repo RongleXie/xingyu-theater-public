@@ -11,22 +11,68 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 50
     steps:
+      - name: Preserve candidate Git blob bytes on checkout
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git config --global core.eol lf
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Select the phase from the real push and checked out commit
+        id: phase
+        env:
+          FOREGROUND_RUNNER: ${{ runner.environment }}
+        run: python -B qa/layout/verify_diagnostic_layout.py select
       - name: Verify the observation tools offline
         run: python -B -m unittest discover -s qa/foreground -v
+      - name: Verify the layout tools offline
+        run: python -B -m unittest discover -s qa/layout -v
+      - name: Extract the original pinned Windows Flutter SDK
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/flutter.zip"
+          if (Test-Path -LiteralPath $zip) { throw 'SDK archive path already exists' }
+          if (Test-Path -LiteralPath "$env:RUNNER_TEMP/flutter") { throw 'SDK directory already exists' }
+          curl.exe -fsSL --retry 3 -o $zip 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.3-stable.zip'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '83e0f5179acbef95a2f01db609753820296834fb7b4e15907a425726fb9963b3') { throw 'Flutter archive checksum mismatch' }
+          7z x $zip "-o$env:RUNNER_TEMP" -bso0 -bsp0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git config --global --add safe.directory "$env:RUNNER_TEMP/flutter"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Replay the diagnostic input path with the pinned SDK
+        id: layout
+        env:
+          FOREGROUND_RUNNER: ${{ runner.environment }}
+        run: >-
+          python -B qa/layout/verify_diagnostic_layout.py run
+          --sdk "${{ runner.temp }}/flutter"
+          --sdk-archive "${{ runner.temp }}/flutter.zip"
+      - name: Retain the bounded layout summary separately
+        if: always() && steps.phase.outcome != 'skipped' && (steps.layout.outcome != 'skipped' || steps.phase.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostic-layout-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: ${{ runner.temp }}/diagnostic-layout-evidence/layout.json
       - name: Fetch the original Windows release by artifact ID
+        if: success() && steps.layout.outcome == 'success' && steps.phase.outputs.observation_enabled == 'true'
         env:
           FOREGROUND_RUNNER: ${{ runner.environment }}
           GH_TOKEN: ${{ github.token }}
         run: python -B qa/foreground/hosted.py download
       - name: Observe one foreground release process for 30 minutes
+        if: success() && steps.layout.outcome == 'success' && steps.phase.outputs.observation_enabled == 'true'
         env:
           FOREGROUND_RUNNER: ${{ runner.environment }}
         run: python -B qa/foreground/hosted.py run
       - name: Retain only the numeric observations and sanitized outcome
-        if: always()
+        if: always() && steps.phase.outputs.observation_enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: foreground-${{ github.run_id }}-${{ github.run_attempt }}

@@ -1,0 +1,1123 @@
+{
+  "candidate": {
+    "commit": "bd348b8c93d49ccfc9d29208efe439d2a2d5dfbe",
+    "run": "52732801688",
+    "runAttempt": "1",
+    "windowsArchiveSha256": "d892928483984f1e259c7820a2fed1ee551123d89da94cd06a1932ad39143afd",
+    "windowsArtifact": "18231999534"
+  },
+  "checkoutPolicy": "exactGitBlobBytesLF",
+  "fonts": [
+    "app/assets/fonts/NotoSansSC.ttf",
+    "app/assets/fonts/MaShanZheng.ttf"
+  ],
+  "identity": {
+    "appVersion": "1.0.0+1",
+    "commit": "bd348b8c93d49ccfc9d29208efe439d2a2d5dfbe",
+    "dartVersion": "3.14.3",
+    "flutterVersion": "3.50.3",
+    "frameworkRevision": "493b58a7f990b9f69491a0116208c713946ece77",
+    "kind": "ci",
+    "pubspecLockSha256": "92c9737003a94a4fd59288c731de5aa980938172c7a034eca8570b6a292291c5",
+    "run": "52732801688",
+    "runAttempt": "1",
+    "schemaVersion": 1,
+    "sourceTreeSha256": "289d505f7b80e67da8c1190515bb488aa9a3781c3602a13791bc73bddb326902"
+  },
+  "inputs": {
+    ".github/workflows/build.yml": {
+      "bytes": 16806,
+      "sha256": "6aeb555e82430d3f72c8b15c669ff8f58f855198f3d564e1a1ff278c3ac23819"
+    },
+    "app/.gitignore": {
+      "bytes": 746,
+      "sha256": "441eaa1de5b3db9fae056e7503567e9f8dd94173e1389c60f76956abf729015a"
+    },
+    "app/.metadata": {
+      "bytes": 1118,
+      "sha256": "06102d6d2db5ea0b3a77ad14e0a99b025dc2fdb00506fb5ae258165a64e80889"
+    },
+    "app/ANDROID_ACCEPTANCE.md": {
+      "bytes": 1383,
+      "sha256": "96a98f4a842d5ffc4f1286c254d579cad1cda988594c58494d556c040e9e01fb"
+    },
+    "app/PHOTOS.md": {
+      "bytes": 1262,
+      "sha256": "312f66aae1bab16977d18126241285d5307a6ee41ffc2ace139017b098e00501"
+    },
+    "app/README.md": {
+      "bytes": 1021,
+      "sha256": "7c6b567e5d38b53c8bd48dbb305600c8c8e23857ebf4708e69bd57ff74050f25"
+    },
+    "app/analysis_options.yaml": {
+      "bytes": 1491,
+      "sha256": "9932af44285f42f569a54f5e35791a927b6a387c513107ccdc26fb0e3c29e0a5"
+    },
+    "app/android/.gitignore": {
+      "bytes": 212,
+      "sha256": "4b5a480e56e119de4d695821df2db34bf9a2da19ce0aef34aed6fabc91718606"
+    },
+    "app/android/app/build.gradle.kts": {
+      "bytes": 2851,
+      "sha256": "0d94b8a7e94d0a8da198dc1f4b2f616307b7e656e6fa18d1bea448f039362356"
+    },
+    "app/android/app/src/debug/AndroidManifest.xml": {
+      "bytes": 378,
+      "sha256": "30b0832ed8b92dfbd6ae2abfa939ccf26333d37600056b1572bd4a397a18a74b"
+    },
+    "app/android/app/src/main/AndroidManifest.xml": {
+      "bytes": 3346,
+      "sha256": "04e173bbd133de350cdca6ca442196c2fea2aa65ae94aa6411601e51450b76c1"
+    },
+    "app/android/app/src/main/kotlin/studio/xingyu/xingyu/MainActivity.kt": {
+      "bytes": 122,
+      "sha256": "5410f6c366f6b22bb34847e0459829c1f2db7af8c4234b3255540b0be06bc88b"
+    },
+    "app/android/app/src/main/res/drawable-v21/launch_background.xml": {
+      "bytes": 438,
+      "sha256": "7ca6d5cec2169c5a98661a119db23a6f3399c8fef2256ff04f3a642831282478"
+    },
+    "app/android/app/src/main/res/drawable/launch_background.xml": {
+      "bytes": 434,
+      "sha256": "94433756fe10005ddd6fc55cc5c0b1e9f3c10b66a08ceac795ece6713d34e28a"
+    },
+    "app/android/app/src/main/res/mipmap-hdpi/ic_launcher.png": {
+      "bytes": 544,
+      "sha256": "6a7c8f0d703e3682108f9662f813302236240d3f8f638bb391e32bfb96055fef"
+    },
+    "app/android/app/src/main/res/mipmap-mdpi/ic_launcher.png": {
+      "bytes": 442,
+      "sha256": "c7c0c0189145e4e32a401c61c9bdc615754b0264e7afae24e834bb81049eaf81"
+    },
+    "app/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png": {
+      "bytes": 721,
+      "sha256": "e14aa40904929bf313fded22cf7e7ffcbf1d1aac4263b5ef1be8bfce650397aa"
+    },
+    "app/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png": {
+      "bytes": 1031,
+      "sha256": "4d470bf22d5c17d84edc5f82516d1ba8a1c09559cd761cefb792f86d9f52b540"
+    },
+    "app/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": {
+      "bytes": 1443,
+      "sha256": "3c34e1f298d0c9ea3455d46db6b7759c8211a49e9ec6e44b635fc5c87dfb4180"
+    },
+    "app/android/app/src/main/res/values-night/styles.xml": {
+      "bytes": 995,
+      "sha256": "8c5bad5152f217e837519f9c15211d19f39bd45f5f67faf6dd81cb4b299e518f"
+    },
+    "app/android/app/src/main/res/values/styles.xml": {
+      "bytes": 996,
+      "sha256": "937d7c82f539c72eb94fd3a3773f29b3d3fef1997213c92cb632298cedf4bda9"
+    },
+    "app/android/app/src/main/res/xml/network_security_config.xml": {
+      "bytes": 281,
+      "sha256": "355040bde7e74f93c4ab0adbf8208ac331ae84f6448beb494a977217672f8a13"
+    },
+    "app/android/app/src/profile/AndroidManifest.xml": {
+      "bytes": 378,
+      "sha256": "30b0832ed8b92dfbd6ae2abfa939ccf26333d37600056b1572bd4a397a18a74b"
+    },
+    "app/android/build.gradle.kts": {
+      "bytes": 537,
+      "sha256": "6a26dba2cb8dfba1e74f540b0d17a89d96c1301d3c3bfda14348bed257fddcba"
+    },
+    "app/android/gradle.properties": {
+      "bytes": 300,
+      "sha256": "0f82b18017fba6bb5ce3aa4b2d1a00c9382fc8aae7b1d9326e44b18abd66d80b"
+    },
+    "app/android/gradle/wrapper/gradle-wrapper.jar": {
+      "bytes": 53636,
+      "sha256": "16caeaf66d57a0d1d2087fef6a97efa62de8da69afa5b908f40db35afc4342da"
+    },
+    "app/android/gradle/wrapper/gradle-wrapper.properties": {
+      "bytes": 202,
+      "sha256": "b6af85f4d33860b32baaa0b95368061157e4374b190b81cb658f8757b2db88df"
+    },
+    "app/android/gradlew": {
+      "bytes": 4971,
+      "sha256": "ec56c02543666d92d9ac5ae7fcc48f88ce4de0deb8b7f9b39928ca46f68c1b2b"
+    },
+    "app/android/gradlew.bat": {
+      "bytes": 2314,
+      "sha256": "f4f428c5626b3d90cef3bd4e7fd3ad3ea5760442db8c09d586b5bfe031dbe5e3"
+    },
+    "app/android/settings.gradle.kts": {
+      "bytes": 771,
+      "sha256": "fd28aa10f4f4f4d8adb544e83b8c7c80b27fb4425044f951f6a5434d01d0b8bb"
+    },
+    "app/assets/build-info.json": {
+      "bytes": 261,
+      "sha256": "408787d06636c6554905cca1dfeedac44a7128395fd9cff91bfc7efe551d9a3d"
+    },
+    "app/assets/catalog.json": {
+      "bytes": 6090,
+      "sha256": "aec5bd7b6a1ed7a9fe037cfb9261efdcf1f630d066f0425b7603669c97dd3ee9"
+    },
+    "app/assets/fonts/MaShanZheng-OFL.txt": {
+      "bytes": 4397,
+      "sha256": "d7bdb1cee215b689e23c2f95672a6084c790542170648267a55114103d756a08"
+    },
+    "app/assets/fonts/MaShanZheng.ttf": {
+      "bytes": 5857936,
+      "sha256": "6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb"
+    },
+    "app/assets/fonts/NotoSansSC-OFL.txt": {
+      "bytes": 4388,
+      "sha256": "1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9"
+    },
+    "app/assets/fonts/NotoSansSC.ttf": {
+      "bytes": 17772300,
+      "sha256": "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da"
+    },
+    "app/assets/media/dawn.mp4": {
+      "bytes": 1063448,
+      "sha256": "f61b921f3f48c02088be5d626c2c3eaaca6ab867a4868a480d1dc5d719db6492"
+    },
+    "app/assets/media/dusk.mp4": {
+      "bytes": 1283905,
+      "sha256": "fb5f59cc682409aa24bde7b6fe3edefc02707865387633cb226d9bf7321e0311"
+    },
+    "app/assets/media/stars.mp4": {
+      "bytes": 2545412,
+      "sha256": "a487f01319f37f6e76fbb064b942c6d26407e18cd1763ce21a5c1ed0889699c9"
+    },
+    "app/assets/posters/bakery.jpg": {
+      "bytes": 204649,
+      "sha256": "64b951d5885dca907b2dd59749a087c92d3e8fc8d96c311d33b36febe3069952"
+    },
+    "app/assets/posters/ballad.jpg": {
+      "bytes": 95390,
+      "sha256": "daa185aeacd2185b25a97b0949a06c86034c72e4b66c31e1afa30a25f26b65d3"
+    },
+    "app/assets/posters/lantern.jpg": {
+      "bytes": 327218,
+      "sha256": "ae5be59ebfb6ed430080e3c4cf64c2eb3677c3261823df6de06b2b602dca8c13"
+    },
+    "app/assets/posters/radio.jpg": {
+      "bytes": 302966,
+      "sha256": "911f4fb86b37253877d58a3596ee5ec1ecaa9d138fb897955b2c6f091fbda6c9"
+    },
+    "app/assets/posters/roof.jpg": {
+      "bytes": 613229,
+      "sha256": "ca95fcda502830c307dab52af6f5411e5425a898f943fa89fda948e2b464acbd"
+    },
+    "app/assets/posters/tide.jpg": {
+      "bytes": 626905,
+      "sha256": "e5d102195f97e74eaae0b513c2f9de803ddb1a4d69871946012c92a356935180"
+    },
+    "app/assets/posters/train.jpg": {
+      "bytes": 314278,
+      "sha256": "ed3ae61d3efd8003dbd3aa080bc39d6397dc6017a46406eae8e38e334078f3f4"
+    },
+    "app/assets/posters/valley.jpg": {
+      "bytes": 312839,
+      "sha256": "368be0e271638fc75574c3abdace408fbbd0837a37012da89574dda9b4981ac2"
+    },
+    "app/integration_test/playback_test.dart": {
+      "bytes": 10569,
+      "sha256": "2ad7f463d35e2e8213fcb34d3d7e393e2df4fcc943f1f74cf6dc9f3d3756de87"
+    },
+    "app/integration_test/preview_probe.dart": {
+      "bytes": 1073,
+      "sha256": "e33463441df959e6b8d0d078081b04d6fd9c3b438b2f57472e1411e379928ba3"
+    },
+    "app/integration_test/relay_playback.dart": {
+      "bytes": 9117,
+      "sha256": "09153a78b26816fbea578ac4f3c175a8056deed356b2a9116ec1337de675afc0"
+    },
+    "app/integration_test/stream_test.dart": {
+      "bytes": 22202,
+      "sha256": "0d9c00c27bd64c7252d3c5e82cb7b609dd7e90499086b2347347521aead02ee3"
+    },
+    "app/integration_test/support/playback_evidence.dart": {
+      "bytes": 10411,
+      "sha256": "cf4830d9e02b827785ffb45dd6490c7423b8e113469d4a0ddcebc6387b22f54a"
+    },
+    "app/lib/app_capabilities.dart": {
+      "bytes": 942,
+      "sha256": "ae0a85dd01f2df0cce5dade9e9ac276e910fa908d3c22635dd29d858109bb762"
+    },
+    "app/lib/bootstrap.dart": {
+      "bytes": 8606,
+      "sha256": "111434bab25e5e8874f3b5a499ce22348c6f2b63a2cf86ef632a445d91aded8e"
+    },
+    "app/lib/build_identity.dart": {
+      "bytes": 5883,
+      "sha256": "df17b478f9a935be7b70bf6b9b6c9d55232eea3fc56fde6a9a32d4dc59f5186c"
+    },
+    "app/lib/catalog.dart": {
+      "bytes": 33425,
+      "sha256": "898b75948fdd170b17a73f4adbcea096ef7e26825260ab0642604a9681cfba84"
+    },
+    "app/lib/cover.dart": {
+      "bytes": 7057,
+      "sha256": "5aeaf5a367269567072e119f863ca3423a31f382b938d8e3c26ff2c84bfff43d"
+    },
+    "app/lib/crash_evidence.dart": {
+      "bytes": 2897,
+      "sha256": "17673baa1c45fd4da5f33feaef88c28a270ae09f843e18eb49ef09946722221c"
+    },
+    "app/lib/danmaku.dart": {
+      "bytes": 967,
+      "sha256": "51ea8606237832ff8557fc2f1006f04f95bbc22fe006a64a3a3513e18c49f269"
+    },
+    "app/lib/diagnostics.dart": {
+      "bytes": 11233,
+      "sha256": "e6186642f384fbce04c3187553fbe763cf3ae3d2fe6724daebac41d090dd5ed6"
+    },
+    "app/lib/discover.dart": {
+      "bytes": 59073,
+      "sha256": "2b75666ceb282c972da2c0e4a56f9b74205aeaeac066c97bf1d86c4e710bf1d2"
+    },
+    "app/lib/download_store.dart": {
+      "bytes": 25425,
+      "sha256": "1c90f4de368c8b28da07c90370a1c796620d2985283e8e3fea88b008713e7783"
+    },
+    "app/lib/episode_grid.dart": {
+      "bytes": 4801,
+      "sha256": "5af6c0a3ffb1d0706a0adf14bcbe340729247d3b474a52a13bb19ec6027fb44b"
+    },
+    "app/lib/hongguo.dart": {
+      "bytes": 16026,
+      "sha256": "2403249eba6759697c07a51719a35b40a9d5930660981c22c736ccc4b3c47dc1"
+    },
+    "app/lib/hongguo_feed.dart": {
+      "bytes": 17580,
+      "sha256": "e3fd68d5f2aa6a43870f1871f6474b63e70f5b89cc5c74dca1812137c32e99a8"
+    },
+    "app/lib/hongguo_home.dart": {
+      "bytes": 8210,
+      "sha256": "86a6809952fd6b054be43ee7e50239c5b42a8a406e00bd827959a120d5ec4553"
+    },
+    "app/lib/hongguo_panel.dart": {
+      "bytes": 33468,
+      "sha256": "3f493a07977726ce6b8f02b9a008234bf496f1affa539ed2533d8bc6a35cd0f7"
+    },
+    "app/lib/lounge_downloads.dart": {
+      "bytes": 24636,
+      "sha256": "681443d62b0b05f7981b5ae55a6ebf5bf0438865b5fcf72ca6e3a06442537727"
+    },
+    "app/lib/lounge_remote.dart": {
+      "bytes": 5589,
+      "sha256": "b8089918be616940393370565cfe60e9bfe06ad22b061f0c645487aa53c4e2b6"
+    },
+    "app/lib/main.dart": {
+      "bytes": 52518,
+      "sha256": "02b8a49924f6025fb83f62c46070d55600628e255957c105da96865058620905"
+    },
+    "app/lib/media.dart": {
+      "bytes": 6071,
+      "sha256": "f04c0239dd26943503b87ac04470333327fa92e1d67805e8f957d04f73a7cc89"
+    },
+    "app/lib/media_proxy.dart": {
+      "bytes": 13942,
+      "sha256": "586a4dab17b9dd1ebd1a2fed52239cc0f7e23a00ee8582ada5463dc94f91a204"
+    },
+    "app/lib/notifications.dart": {
+      "bytes": 561,
+      "sha256": "b62b41b1f31902d3eedc3ef0e14dfb8d1a01e34e7cf44ed73ce588e1fb429097"
+    },
+    "app/lib/online.dart": {
+      "bytes": 7346,
+      "sha256": "2a5fa8c868f045a7c959602b07ed8f93c1d31cf34fc105aa9f7e1694266aad51"
+    },
+    "app/lib/online_panel.dart": {
+      "bytes": 10491,
+      "sha256": "d3f1b5d569021bc82ead54834d2404f79a2fecd47ce865ba264cb23822048e83"
+    },
+    "app/lib/playback.dart": {
+      "bytes": 61256,
+      "sha256": "7be97db11592f0991e38d3cb5c2b1c2b798bf7f887f9e785f762001f1c3760bb"
+    },
+    "app/lib/playback_features.dart": {
+      "bytes": 1172,
+      "sha256": "5c93a3a887f37fae812513c22b50268e3ca57556f64c14b1186bcaf1205ba9c0"
+    },
+    "app/lib/profile_store.dart": {
+      "bytes": 8605,
+      "sha256": "6b510d7e956fd594e2ec3186ade9ae2228a89237e728a5526e015374211704ec"
+    },
+    "app/lib/proxy_image.dart": {
+      "bytes": 4504,
+      "sha256": "aabb94655fc2f2e567792b5fbc21874da192af8d404314a750d028fdffaab269"
+    },
+    "app/lib/proxy_settings.dart": {
+      "bytes": 3060,
+      "sha256": "9032732ebf3d8dc8514dd654ef5664b01a11a171730668d8e70a2a6dd9c6093b"
+    },
+    "app/lib/remote.dart": {
+      "bytes": 10372,
+      "sha256": "81037ce9bb1dde57eefa78fc49fdce528c0bae18f0d6390b3d3ede89039067ce"
+    },
+    "app/lib/remote_switch.dart": {
+      "bytes": 1926,
+      "sha256": "671965de74eadbe38cd599d6ddadb95c88b136fd416758c31f1bb755bc12c0d4"
+    },
+    "app/lib/screens.dart": {
+      "bytes": 27308,
+      "sha256": "83c31f054f56025de4019b345116a5b336a0083d959c59c21158cdc70ce9f726"
+    },
+    "app/lib/search_panel.dart": {
+      "bytes": 4269,
+      "sha256": "42923079dbdac3b5f4aa6c4e1ef43b0f5f50204db1a4b48fca12893fb05207cf"
+    },
+    "app/lib/source_adapter.dart": {
+      "bytes": 2649,
+      "sha256": "320c0956d2d15a27fa747aa0df3f1447f7719a4ac2d24d3afbeec9e644048714"
+    },
+    "app/lib/system_media_session.dart": {
+      "bytes": 3674,
+      "sha256": "24e5da818d0d5441a8ffbaf80a92966a7c7ec396bab43692e040f556deb6c23f"
+    },
+    "app/lib/update_manifest.dart": {
+      "bytes": 1904,
+      "sha256": "560988f381eba2b013f5974f97cc72176e8c57375d66c3ec7722336013fc5a58"
+    },
+    "app/lib/update_store.dart": {
+      "bytes": 6030,
+      "sha256": "6d63329e912f2c51378aa87b0781a3e730a9a3e807baed260d493cfa0e59f1f7"
+    },
+    "app/ohos/.gitignore": {
+      "bytes": 348,
+      "sha256": "ec851cb2bb0de33a1dab67de6eb58550f3bec377aee1895730033f8356f409e0"
+    },
+    "app/ohos/AppScope/app.json5": {
+      "bytes": 199,
+      "sha256": "962df00c6d445c9e88bfecec8b2e2852746080687b5a2eb941061ae907d55806"
+    },
+    "app/ohos/AppScope/resources/base/element/string.json": {
+      "bytes": 96,
+      "sha256": "fff7d0b18b07578339d446c8132f794d3adaa59c1fa83b308ce7eef9efa6b198"
+    },
+    "app/ohos/AppScope/resources/base/media/app_icon.png": {
+      "bytes": 1031,
+      "sha256": "4d470bf22d5c17d84edc5f82516d1ba8a1c09559cd761cefb792f86d9f52b540"
+    },
+    "app/ohos/README.md": {
+      "bytes": 762,
+      "sha256": "d3b797ab85f4474f0165d938f3faf77f62202397c86189328043ff7cc07af757"
+    },
+    "app/ohos/build-profile.json5": {
+      "bytes": 641,
+      "sha256": "707f7061241e3b330c5e3e216d59c90cbdf1b00909fd910fe5ec3512bd83d57a"
+    },
+    "app/ohos/entry/.gitignore": {
+      "bytes": 85,
+      "sha256": "427effcaa20588f1ca4325712da09449d93666666f22236ff8d287443adc9a07"
+    },
+    "app/ohos/entry/build-profile.json5": {
+      "bytes": 180,
+      "sha256": "66805c8996a83c4cc55fab0393b7e3dc7ec511f8bcbea10a03cd19a3072bfe9b"
+    },
+    "app/ohos/entry/hvigorfile.ts": {
+      "bytes": 341,
+      "sha256": "be536875fc4385f3c6f4ebf1551d546bf0c383401cf5075803201cf9baa31bef"
+    },
+    "app/ohos/entry/oh-package.json5": {
+      "bytes": 175,
+      "sha256": "d17439937e4b49f3d70bd2a90d9e0e7c5fff4ff4f1c38f7c0618fa33b957400a"
+    },
+    "app/ohos/entry/src/main/ets/entryability/EntryAbility.ets": {
+      "bytes": 380,
+      "sha256": "f9dc30784d7474a494341f4c0c439d291ceae0f674262b5d55b649f98bed8196"
+    },
+    "app/ohos/entry/src/main/ets/pages/Index.ets": {
+      "bytes": 518,
+      "sha256": "f21788ce800ac292099b37caa2fde380cfa67ff634670484490da9ffb7947798"
+    },
+    "app/ohos/entry/src/main/module.json5": {
+      "bytes": 995,
+      "sha256": "2d679aca3cce83b34fb47d22fa1f18a8d79914f11da1cba884982227dbdfc4a2"
+    },
+    "app/ohos/entry/src/main/resources/base/element/color.json": {
+      "bytes": 98,
+      "sha256": "4e028f6e8a847f8a98cfee6d37309def0e7e2e7290041d89e22ba3ac38a802b8"
+    },
+    "app/ohos/entry/src/main/resources/base/element/string.json": {
+      "bytes": 260,
+      "sha256": "7d9803e298105ca275214693c98f02dafff266f6aa292118a1a1da43d7392802"
+    },
+    "app/ohos/entry/src/main/resources/base/media/icon.png": {
+      "bytes": 1031,
+      "sha256": "4d470bf22d5c17d84edc5f82516d1ba8a1c09559cd761cefb792f86d9f52b540"
+    },
+    "app/ohos/entry/src/main/resources/base/profile/buildinfo.json5": {
+      "bytes": 88,
+      "sha256": "cff8f0dc449bb91b94a544bf2e367d3fcb0f3349d8327da1e548dbe4149c1841"
+    },
+    "app/ohos/entry/src/main/resources/base/profile/main_pages.json": {
+      "bytes": 37,
+      "sha256": "f21984fb1d5096f0db41314da0bb94c573e7ad018e5afae3044f8d5ff71b0bfc"
+    },
+    "app/ohos/entry/src/main/resources/en_US/element/string.json": {
+      "bytes": 260,
+      "sha256": "7d9803e298105ca275214693c98f02dafff266f6aa292118a1a1da43d7392802"
+    },
+    "app/ohos/entry/src/main/resources/zh_CN/element/string.json": {
+      "bytes": 254,
+      "sha256": "1661fe7768d175eb3b435940a48fbdaddf5a7f33ff2af4824f43ce0906de6460"
+    },
+    "app/ohos/entry/src/ohosTest/ets/test/Ability.test.ets": {
+      "bytes": 1712,
+      "sha256": "1f131bc2d583eb0f4b69f172eb400f512203530000e8dfeee54f77278a3df70e"
+    },
+    "app/ohos/entry/src/ohosTest/ets/test/List.test.ets": {
+      "bytes": 98,
+      "sha256": "e7e1128b8a057cc7a68927e7577fa676528fb50566b81287099bfce40979ad5e"
+    },
+    "app/ohos/entry/src/ohosTest/ets/testability/TestAbility.ets": {
+      "bytes": 2088,
+      "sha256": "e5cc59efae0bdbd9bef66bc2236b5af45248062f413f3f8b956181e7b3cb8de0"
+    },
+    "app/ohos/entry/src/ohosTest/ets/testability/pages/Index.ets": {
+      "bytes": 837,
+      "sha256": "202ce3b15acbe04358dd9d0a376ee5beb42a502c2087f4f9425ba27750dbc094"
+    },
+    "app/ohos/entry/src/ohosTest/ets/testrunner/OpenHarmonyTestRunner.ts": {
+      "bytes": 2120,
+      "sha256": "2acb891278c3bc91181ca9677ff56bef79add5367943a97127f277ad43661fcb"
+    },
+    "app/ohos/entry/src/ohosTest/module.json5": {
+      "bytes": 921,
+      "sha256": "0d3dac27ae26ee113e47a7e23e977704c9a6a2b6a4c4b9cac2213224f6e23a21"
+    },
+    "app/ohos/entry/src/ohosTest/resources/base/element/color.json": {
+      "bytes": 98,
+      "sha256": "4e028f6e8a847f8a98cfee6d37309def0e7e2e7290041d89e22ba3ac38a802b8"
+    },
+    "app/ohos/entry/src/ohosTest/resources/base/element/string.json": {
+      "bytes": 266,
+      "sha256": "c07887e906a8d59a1993864838cde736aa24ea43ed83733a48a2afb94c840a58"
+    },
+    "app/ohos/entry/src/ohosTest/resources/base/media/icon.png": {
+      "bytes": 1031,
+      "sha256": "4d470bf22d5c17d84edc5f82516d1ba8a1c09559cd761cefb792f86d9f52b540"
+    },
+    "app/ohos/entry/src/ohosTest/resources/base/profile/test_pages.json": {
+      "bytes": 49,
+      "sha256": "6970ad4ff561e90f9a1ca9a86176284c6037add2641b7a09782176080c949500"
+    },
+    "app/ohos/hvigor/hvigor-config.json5": {
+      "bytes": 55,
+      "sha256": "17580932075c994635cdb2e9c6ad65bb3d80dc798a96cbeabd16f549a49ed819"
+    },
+    "app/ohos/hvigorconfig.ts": {
+      "bytes": 141,
+      "sha256": "dfcc47dd4e7fc54c3ba7c896d0cdcdd7ddb9371278ed3ff6af75ee53d3ccb2bc"
+    },
+    "app/ohos/hvigorfile.ts": {
+      "bytes": 362,
+      "sha256": "1431fbf5711b3d4dc0348c18741240671e015a0e5869317b88034d34e01acca7"
+    },
+    "app/ohos/manifest.example.json": {
+      "bytes": 231,
+      "sha256": "069c93335c30c0b3f104badde6395d31601ad7383ae21bd471d2326cdaf4c835"
+    },
+    "app/ohos/oh-package.json5": {
+      "bytes": 257,
+      "sha256": "19a14dd428db65466bd54cc7badc26433c2c522d6d7e018dbd832967dc82e6df"
+    },
+    "app/pubspec.lock": {
+      "bytes": 18480,
+      "sha256": "92c9737003a94a4fd59288c731de5aa980938172c7a034eca8570b6a292291c5"
+    },
+    "app/pubspec.yaml": {
+      "bytes": 945,
+      "sha256": "6f78ab25080de57734c7657e57707f57380c061ac153769d5f788fec0f8797ba"
+    },
+    "app/remote_web/index.html": {
+      "bytes": 19072,
+      "sha256": "da290cbb38837d9546788fd0e5029961e063126ea2f75a225ab14b5ad828104b"
+    },
+    "app/test/android_acceptance_test.py": {
+      "bytes": 743,
+      "sha256": "e79cba8ddb79e434cc987df7ce790bcf8aa8c77d4655d543786ce288c8595198"
+    },
+    "app/test/bootstrap_test.dart": {
+      "bytes": 11520,
+      "sha256": "b683ca0a7dfcb6d149dc57b8408155f746f44ec67c7047c7aed94515135d8f4e"
+    },
+    "app/test/build_diagnostics_widget_test.dart": {
+      "bytes": 3976,
+      "sha256": "60e8b2a0f0c201f2c8930f8ed337dd1b57f94f05b48e7fb8c5752c0c3c35fa49"
+    },
+    "app/test/build_identity_test.dart": {
+      "bytes": 4172,
+      "sha256": "57f43cb78c9ac8af9348beb9d1485f7faa48dec1bccc734e1699a71165d3a20c"
+    },
+    "app/test/build_identity_test.py": {
+      "bytes": 14869,
+      "sha256": "aeea2ea57007d9ddf6d170bcc2c7e3a9ec38b9945921f32aac02587af9eacd49"
+    },
+    "app/test/catalog_test.dart": {
+      "bytes": 33881,
+      "sha256": "a2700248143e1134f2a97227a7707005cff5107553905bae2f4a80517268d4c9"
+    },
+    "app/test/download_dialog_test.dart": {
+      "bytes": 21624,
+      "sha256": "57d68db97b76c5356223792115c70c6dad73eeafadff5dc689dc19c3279edc16"
+    },
+    "app/test/download_store_test.dart": {
+      "bytes": 26231,
+      "sha256": "b1a3f879cd92ed83e6b26e2dab2b1adee81647cfe5c46fca665081d6bfcdee98"
+    },
+    "app/test/download_visual_golden_test.dart": {
+      "bytes": 5579,
+      "sha256": "9776e86be39fb0e1362108ab8da0f1dba23513e4951c452339d173d74c23b446"
+    },
+    "app/test/episode_grid_test.dart": {
+      "bytes": 2380,
+      "sha256": "718340af65a94a4a0551b77bcbc05728bae35ad8cdbe136249ef0d33315774ae"
+    },
+    "app/test/fixtures/hongguo/README.md": {
+      "bytes": 2043,
+      "sha256": "b0bc361cc6b494c4ad9ae3917386f61eeec62eaafdf13e13995c315177e0e7cf"
+    },
+    "app/test/fixtures/hongguo/challenge.html": {
+      "bytes": 130,
+      "sha256": "41f167a5312d005c0a88dbdf7aec9d6715b6e51dfb280f540de9f064338c52d2"
+    },
+    "app/test/fixtures/hongguo/detail-7714345386122431512.json": {
+      "bytes": 789,
+      "sha256": "45d85e931f6059d35a0558eadee52d008820358fce563f2c8b41aac7bd1da7f3"
+    },
+    "app/test/fixtures/hongguo/detail-7717682679008742424.json": {
+      "bytes": 814,
+      "sha256": "df9ac6974d811b12611786546040798f0c6eba2cafcbd88a31b0feb2d5bf3a04"
+    },
+    "app/test/fixtures/hongguo/preview-7714345386122431512.json": {
+      "bytes": 415,
+      "sha256": "ff633a0e9a7abb847c268ab7c7f3eceb670acdde607cf6aa2c1a943b6220a59f"
+    },
+    "app/test/fixtures/hongguo/preview-7717682679008742424.json": {
+      "bytes": 421,
+      "sha256": "9d5224a16764a550a2a30bfc1ec6fd67fc7d1f256b1a1b9e17baeec17461ceca"
+    },
+    "app/test/following_visual_golden_test.dart": {
+      "bytes": 10693,
+      "sha256": "272033390a6832e9fd1c1f22489dbba693a18cd5cd99f40729d8f8ee8e000fbe"
+    },
+    "app/test/goldens/README.md": {
+      "bytes": 3512,
+      "sha256": "23702cedcc285f80c0294876f1b75dcb195c3d3a68009722e32d3187da2defc4"
+    },
+    "app/test/goldens/downloadCompletedNoMatch_1264x681.png": {
+      "bytes": 179624,
+      "sha256": "86c8f8ebad0efe47d88204502f8af4a0c7075d2bb66bfbd49a23d66b79c9501e"
+    },
+    "app/test/goldens/downloadCompletedNoMatch_1280x720.png": {
+      "bytes": 190922,
+      "sha256": "1d51a4b6d28b461ff6e6f3b5818ee3eca59d32edbc15131a65d011562e0e5370"
+    },
+    "app/test/goldens/downloadCompletedNoMatch_750x404.png": {
+      "bytes": 48864,
+      "sha256": "9ca30dfa378851bd77693df6bb8b352cdec9b6dc07cb94bf1900b78ccaf1dbdf"
+    },
+    "app/test/goldens/downloadCompletedSearch_1264x681.png": {
+      "bytes": 189109,
+      "sha256": "b20e1310fe81f71803c9ca4e1e8792876dad4b1f9f4716bb6f1229501eb17e5b"
+    },
+    "app/test/goldens/downloadCompletedSearch_1280x720.png": {
+      "bytes": 199796,
+      "sha256": "51f5b7c4efeddcce1263f8867d4490932a3cc967e2ff4c0428670da75c3b6e61"
+    },
+    "app/test/goldens/downloadCompletedSearch_750x404.png": {
+      "bytes": 57300,
+      "sha256": "8296bd73f02e5bb29e9a69e4648610f4a2fe99bde4165d37b904b20beb21fd96"
+    },
+    "app/test/goldens/downloadManagement_1264x681.png": {
+      "bytes": 234275,
+      "sha256": "dc23555d42b61de9bbf1102941868d347015272e5a9f23a51c47baa1b19c27db"
+    },
+    "app/test/goldens/downloadManagement_1280x720.png": {
+      "bytes": 251501,
+      "sha256": "870a0fc2f945d2dda00a1d7aa76062945fceceb214c9a05ab6fdbde5f203e93c"
+    },
+    "app/test/goldens/downloadManagement_750x404.png": {
+      "bytes": 63401,
+      "sha256": "8d28d500e547318521f07358d68a2d5d05b4123e5978d72fcf60d0d322c070f5"
+    },
+    "app/test/goldens/followingbadge_1264x681.png": {
+      "bytes": 336460,
+      "sha256": "bfddcce1baf9749e333d91164f68efb67c43787ea9ea0fa81ed7fe70764dfbaa"
+    },
+    "app/test/goldens/followingbadge_1280x720.png": {
+      "bytes": 353985,
+      "sha256": "f40b4c1d8a1a742db9182edbacc90ec540686555f88b8f24ba93852411bc7f9a"
+    },
+    "app/test/goldens/followingbadge_750x404.png": {
+      "bytes": 146717,
+      "sha256": "25af94b4acfe469a275dc1d277c9fb6bcf70219b31d8fa46c69a52832866442b"
+    },
+    "app/test/goldens/followingcachedFailure_1264x681.png": {
+      "bytes": 341654,
+      "sha256": "f85bfa9e54cb4932d5e4ec617e1c5f32b8e601053441e2529763a34c7c6cf11a"
+    },
+    "app/test/goldens/followingcachedFailure_1280x720.png": {
+      "bytes": 359617,
+      "sha256": "fa5a6166c111081a02756de4a631ff3506e926eca2bfee86b81cc5694cb802ed"
+    },
+    "app/test/goldens/followingcachedFailure_750x404.png": {
+      "bytes": 152073,
+      "sha256": "da64bdcb47cee49ebd7c4cece47da17dfc78fd0808adfc21862098d27c2913fa"
+    },
+    "app/test/goldens/followingcoldFailure_1264x681.png": {
+      "bytes": 339336,
+      "sha256": "d5db7f2d725c0c7988e5ea6f43a76033f22bb046b550e03c35351c3bd4fbfaf7"
+    },
+    "app/test/goldens/followingcoldFailure_1280x720.png": {
+      "bytes": 357788,
+      "sha256": "934d99a21014fada9b3193dd377bcdbc1c3b7bc95569ec151dae05ba084a452c"
+    },
+    "app/test/goldens/followingcoldFailure_750x404.png": {
+      "bytes": 150921,
+      "sha256": "72e38a23aeb98961b084ec945898275be40da9256ef882cea6d2ed19fa428f6b"
+    },
+    "app/test/goldens/followingempty_1264x681.png": {
+      "bytes": 259477,
+      "sha256": "6c11d3286459a249337fd55ad5f91268979f2682c04b3b832920e603c02e416e"
+    },
+    "app/test/goldens/followingempty_1280x720.png": {
+      "bytes": 274080,
+      "sha256": "da0c60fb4b3e26be2054103ce60c1cbbbfb5de17cae68fb63552a4f151f214af"
+    },
+    "app/test/goldens/followingempty_750x404.png": {
+      "bytes": 112921,
+      "sha256": "6fad5e16dda5c3d6ca37dea66fa64c29696d329d7382a77078cf7135fff5b0de"
+    },
+    "app/test/goldens/followingloading_1264x681.png": {
+      "bytes": 335658,
+      "sha256": "a32a58752b95111f937647574463ad976d49cd3e64967d6586e82bb5683d7e15"
+    },
+    "app/test/goldens/followingloading_1280x720.png": {
+      "bytes": 353255,
+      "sha256": "e2f3f92f466d30478213ed8cf40479f9d5240c2d7ec1239b5168c6932e777d15"
+    },
+    "app/test/goldens/followingloading_750x404.png": {
+      "bytes": 144648,
+      "sha256": "ec367b54bf7469c983bdb7a23dc7369e7010366543543490e5ce7b85ec5a65c3"
+    },
+    "app/test/goldens/hongguoDetails_1264x681.png": {
+      "bytes": 143643,
+      "sha256": "5a05a71df447e3dfc13f13000ac9a58755e5adf7a6bcb61b8c522da4a7d32000"
+    },
+    "app/test/goldens/hongguoDetails_1280x720.png": {
+      "bytes": 143624,
+      "sha256": "888b4d439f07a7acf83c96f1a324ee540d8058029d669ddb37836d5c460e97ad"
+    },
+    "app/test/goldens/hongguoDetails_750x404.png": {
+      "bytes": 91028,
+      "sha256": "5bd99ada1a77094756dc220640716ec506554f5ad5d6200fc0fd749457a3dc31"
+    },
+    "app/test/goldens/hongguoFailure_1264x681.png": {
+      "bytes": 899567,
+      "sha256": "238003ad49215fc2d995896ce3e6f2afd53dd855f25da719cebdfcb45d797ed7"
+    },
+    "app/test/goldens/hongguoFailure_1280x720.png": {
+      "bytes": 977482,
+      "sha256": "5086c1834f02efd433b5be4db87335c0a469f6a9db600de586ebea84c7d5bc36"
+    },
+    "app/test/goldens/hongguoFailure_750x404.png": {
+      "bytes": 338638,
+      "sha256": "c13c27f63b99a27830a724ba7055ece83b2380c0a24a07f5ed30e491a1fb34c4"
+    },
+    "app/test/goldens/hongguoHome_1264x681.png": {
+      "bytes": 839009,
+      "sha256": "0e821fcc54e37e57f528a66e2261ff1ff1330504e3f46a96ba32a6de1e49e03d"
+    },
+    "app/test/goldens/hongguoHome_1280x720.png": {
+      "bytes": 857887,
+      "sha256": "5f1d5f8bfb8f9c575d37918b0227a66b72c42cd888d4fd0cb27dfc9c78f0c3f4"
+    },
+    "app/test/goldens/hongguoHome_750x404.png": {
+      "bytes": 337261,
+      "sha256": "454ebccb52aa6b0bf763f1ff1a760e774b6a9d49cd544d04b1b1eac459b483f2"
+    },
+    "app/test/goldens/hongguoLoading_1264x681.png": {
+      "bytes": 377650,
+      "sha256": "485cbbecbdf072f05abd9993d521eb314420945ebe76a1ce6838877a3aa0da7e"
+    },
+    "app/test/goldens/hongguoLoading_1280x720.png": {
+      "bytes": 396704,
+      "sha256": "8fac8e8c3e85f4befc592202c78bd776b72048a86465fd3cba7bce6ac6b98032"
+    },
+    "app/test/goldens/hongguoLoading_750x404.png": {
+      "bytes": 158614,
+      "sha256": "8b86888ed4c5874c5e9c15a26d8b40bd4e9734ba270ee944ee0acfe8492de6e2"
+    },
+    "app/test/goldens/hongguoNoPreview_1264x681.png": {
+      "bytes": 141528,
+      "sha256": "b973b31e01526c37c1ca0f4c23cc1c1d96d846272d96e7cc707fcc061c22aeed"
+    },
+    "app/test/goldens/hongguoNoPreview_1280x720.png": {
+      "bytes": 141730,
+      "sha256": "21096cde8c79241d84e76316d363fd9525b789d268fd4bf2953298f077cc72a1"
+    },
+    "app/test/goldens/hongguoNoPreview_750x404.png": {
+      "bytes": 89018,
+      "sha256": "37fcaf5437c772f2621d73ee0395f1f480e300d1cc6e990c41b21d1cc5fd8654"
+    },
+    "app/test/goldens/localDetails_1264x681.png": {
+      "bytes": 419362,
+      "sha256": "1ffa4bd7711dcf81ac7c840d7134b144553be20e696ca4f9456675ab3d347ca4"
+    },
+    "app/test/goldens/localDetails_1280x720.png": {
+      "bytes": 437382,
+      "sha256": "a03641560e9b848ba39a05293a475ecf1aacaa560cb6bb451f9573cd69fd7960"
+    },
+    "app/test/goldens/localDetails_750x404.png": {
+      "bytes": 187132,
+      "sha256": "c3d7f08d9988764b7523659d868c4bfc2dab3f30d6905db7f3029e581b00a2cc"
+    },
+    "app/test/goldens/localHome_1264x681.png": {
+      "bytes": 938189,
+      "sha256": "e8cdd6ec339bf258e935b3861eff47060bc4c5136a0ac0cfe83bd115acb22f24"
+    },
+    "app/test/goldens/localHome_1280x720.png": {
+      "bytes": 964557,
+      "sha256": "a2f6881a44221880062f615951cd6f11ae07cff0f8ae3718248707784e4dad1e"
+    },
+    "app/test/goldens/localHome_750x404.png": {
+      "bytes": 384988,
+      "sha256": "171c95eb2c24e867c1f375d22226f895c6c7c0974a674c5eae30702f9b4970ba"
+    },
+    "app/test/home_layout_test.dart": {
+      "bytes": 3479,
+      "sha256": "9eaf4118861d035f8be7f6cdab6326a17b03dccbcd081c90261ed968142959b3"
+    },
+    "app/test/hongguo_captured_test.dart": {
+      "bytes": 7808,
+      "sha256": "964950349bd4f86c0447a4972f441d1dcb12d57a67736b527ae469b27212de32"
+    },
+    "app/test/hongguo_feed_test.dart": {
+      "bytes": 27727,
+      "sha256": "7436e1fb0aa9ae2f62ed9840c5d2c1837c370c2129c35fd63152507068693762"
+    },
+    "app/test/hongguo_home_test.dart": {
+      "bytes": 38612,
+      "sha256": "1fd3701bf11f946b8abe76d0fe4a6ecd1186fecbf67cf57c66d9957e36d3485c"
+    },
+    "app/test/hongguo_test.dart": {
+      "bytes": 14981,
+      "sha256": "38808649fbab3493b07e9a10817643d31118075c034b9bb40f874fcc41dc79b8"
+    },
+    "app/test/hongguo_widget_test.dart": {
+      "bytes": 23523,
+      "sha256": "61f8f4605d4095c2c6920557a1c15b5d24cf7159ee87f6dc936d50a9e73ac20a"
+    },
+    "app/test/media_plan_test.dart": {
+      "bytes": 922,
+      "sha256": "c00a3287b45116f9bca8f4aafde0c6cc59b515347b39fa9b25f702226ef92248"
+    },
+    "app/test/media_proxy_test.dart": {
+      "bytes": 14972,
+      "sha256": "1c091b660782062dbdb9a1501ffb76314bd576a41ddebadcd185a6fc6f04238e"
+    },
+    "app/test/native_playback_evidence_test.dart": {
+      "bytes": 13703,
+      "sha256": "1a39128741fec22fda1523afae089148d5facea41c3f76f3e25e9c52e0be64c8"
+    },
+    "app/test/offline_download_widget_test.dart": {
+      "bytes": 13361,
+      "sha256": "ed1b7aba051ec9618d5a81fecb91726490b93b46de3e71d29376ca7877a0332d"
+    },
+    "app/test/ohos_readiness_test.py": {
+      "bytes": 1340,
+      "sha256": "d34d501f3c44c9dd741a4196af4dd23587c1bf081f302d1fbaf717ac382552cf"
+    },
+    "app/test/online_test.dart": {
+      "bytes": 6286,
+      "sha256": "ac63cd613313b4ede1732c28fd67fff2f5aa33a49a4f6a8beab1a1e0ff25cda3"
+    },
+    "app/test/online_widget_test.dart": {
+      "bytes": 8277,
+      "sha256": "245789dfdd6b03e17ab8802383e980a1945e9d5689b7a4df8e7a60eee00b9d52"
+    },
+    "app/test/p2_services_test.dart": {
+      "bytes": 3250,
+      "sha256": "417c2592395cbb105e538bff843847f80f3e8e93e59652ec7b45267d6107c919"
+    },
+    "app/test/playback_evidence_extractor_test.py": {
+      "bytes": 13872,
+      "sha256": "acae1d900befb830de55cda9e398ae5c54c73a7829328fe8bed21b40642e7775"
+    },
+    "app/test/playback_features_test.dart": {
+      "bytes": 666,
+      "sha256": "b863d32a46a9fea0cf7a0b974be3652bd82d25e270fade3d6ee5d9cf6bb39615"
+    },
+    "app/test/playback_test.dart": {
+      "bytes": 110941,
+      "sha256": "27766200f9159f19ad1d386f2324c14600012f8e162e55574be1fe8ba53f8fec"
+    },
+    "app/test/preview_probe_test.dart": {
+      "bytes": 2507,
+      "sha256": "c527263f5c2147098a8cdd0ad26a85562e887ccca8e7b07090790fa71cf1cbd8"
+    },
+    "app/test/profile_diagnostics_test.dart": {
+      "bytes": 2199,
+      "sha256": "34fb349dd85f9f1f97f3bea7817f8e51cdae7ef4391b17fe3f37a20a8f3e82cf"
+    },
+    "app/test/profile_store_test.dart": {
+      "bytes": 8442,
+      "sha256": "25a6acbb21ccac488995e24e2a9422d38422e93a8cee237c038d32186a4bfe2c"
+    },
+    "app/test/proxy_image_test.dart": {
+      "bytes": 3359,
+      "sha256": "55f6e899c78da68e73cbdfd5bb74382901b3adc3510e585e4667ab9bdb3b5404"
+    },
+    "app/test/release_manifest_test.py": {
+      "bytes": 1714,
+      "sha256": "914cea7a73318e7a9cb6e0cea78482e07722407b43dac9c3a613cf398ff5c67b"
+    },
+    "app/test/remote_test.dart": {
+      "bytes": 11385,
+      "sha256": "3379f6ca5b4fa14f00735c17c3636105e643689f8179bc4a77228d213f68a65b"
+    },
+    "app/test/source_adapter_test.dart": {
+      "bytes": 1374,
+      "sha256": "fce343fc9f311bff5ad9e7153a0c260c9b1fa200d350a4800d9946d491e410af"
+    },
+    "app/test/support/download_dialog_test_support.dart": {
+      "bytes": 13437,
+      "sha256": "3fe941119b105dd8f93058b3a4f829bb83116ef1401d0af75819eb7b86dd15e1"
+    },
+    "app/test/support/fixture_source_adapter.dart": {
+      "bytes": 2847,
+      "sha256": "ec9148c318150e2766b5d40b4b134b25b3ab0bf303f22ba471a731c61c2bacaa"
+    },
+    "app/test/support/test_decoder.dart": {
+      "bytes": 917,
+      "sha256": "3cd3fa2aaf7f7237e23d1f7b3ffcaf62fe5e1e6864c85e919a5c4138301aac57"
+    },
+    "app/test/support/visual_test_support.dart": {
+      "bytes": 5260,
+      "sha256": "70bb6fde71492247586ca6d67bbcef71dee199386420b7c5869a30ba103ac382"
+    },
+    "app/test/system_media_session_test.dart": {
+      "bytes": 1080,
+      "sha256": "0976bc741176e63ce16da82fb085d72d71ec79acdeb2c34dffe489729f505d66"
+    },
+    "app/test/update_manifest_test.dart": {
+      "bytes": 658,
+      "sha256": "28275deb70b63ab2f1e59134c7765f36f61b469bb433486029f875c73cf7407a"
+    },
+    "app/test/update_store_test.dart": {
+      "bytes": 2521,
+      "sha256": "5a42c44cdfa3114c6829f44c83af126e51e21065473e14e6e4a62dc9e902c7ea"
+    },
+    "app/test/verify_platform_manifest_test.py": {
+      "bytes": 1141,
+      "sha256": "91aa15a0d817d5a217e5b7faaf4b5620d892622deb068a2d25d6b5c40a9eb7a7"
+    },
+    "app/test/verify_release_pair_test.py": {
+      "bytes": 3038,
+      "sha256": "a84b59e7ce79efcdf65ac968bbde663853c259f43fff58830efaa21d24a0400d"
+    },
+    "app/test/viewing_path_test.dart": {
+      "bytes": 5782,
+      "sha256": "c9e12be2d1460e1bdbf6a848d0deff4b9cf65b7826cf5c2f979f38e1d1f2f088"
+    },
+    "app/test/visual_golden_test.dart": {
+      "bytes": 10559,
+      "sha256": "c50c6888158ec09dce9a32ea6ac0cab9ea84589049b7c791f2b9dd4fac2b00ad"
+    },
+    "app/test/widget_test.dart": {
+      "bytes": 23792,
+      "sha256": "8e83e359897a245a9e2335342e9b0a6000cf1472e5106b7c59f5ed49de23ea4f"
+    },
+    "app/tool/VISUAL_TESTING.md": {
+      "bytes": 3890,
+      "sha256": "ae7a4bd5eb17a73edfa1085f4e15fac44224938171b50c94bac264b1a3c51616"
+    },
+    "app/tool/android_acceptance.py": {
+      "bytes": 3570,
+      "sha256": "6f947f9707d64bb3b3d41d54b923174a3bdd325d3db094316213e891e4d4988c"
+    },
+    "app/tool/build_identity.py": {
+      "bytes": 7376,
+      "sha256": "a5e0cd0c36dfa10cde8bb7245243810f8aca5e99079c6a1d731e7c660f1e4084"
+    },
+    "app/tool/check_apks.sh": {
+      "bytes": 2072,
+      "sha256": "ec60f1a5fdd129700bf875ace6a3bd76f8e2bd4224a528bbc7232c3926606fa2"
+    },
+    "app/tool/check_public_snapshot.py": {
+      "bytes": 1844,
+      "sha256": "2cf39da327690d2584d41068cedbc712e0810e87b769d11b597a6cd5ca1e249d"
+    },
+    "app/tool/check_release.py": {
+      "bytes": 7195,
+      "sha256": "073c0745d95eff481a573dfca44574ca03ec1f7dab5fd0ac68ffe27c9a495a93"
+    },
+    "app/tool/check_remote_search.mjs": {
+      "bytes": 2484,
+      "sha256": "9a36b1fb9027058fa3faebcc2f973499a64365342ca67411e90f29500650a2c6"
+    },
+    "app/tool/check_windows.ps1": {
+      "bytes": 1135,
+      "sha256": "f2412d10a785be0636d2343631e115db3f231383817759ace34e1298053c8f4e"
+    },
+    "app/tool/extract_playback_evidence.py": {
+      "bytes": 17222,
+      "sha256": "509db0150f94a909a325e85bac4baa7b73075c7d725d01b34a9077fed6f811dc"
+    },
+    "app/tool/generate_build_identity.py": {
+      "bytes": 1644,
+      "sha256": "c7a9667cbcdf0303ffe6477df74d17b011b74da895d9470d40876ed0b2aabe46"
+    },
+    "app/tool/generate_media.py": {
+      "bytes": 8554,
+      "sha256": "734927bbb867ffbbf3610d12203393cfdcd141cc6d07019d798655d0eb8c0db1"
+    },
+    "app/tool/live_hongguo_test.dart": {
+      "bytes": 3087,
+      "sha256": "eaacffd1c1354f22f4e385cb45ec1a818da390342f8bd197ffeed50cdcaf006c"
+    },
+    "app/tool/live_source_test.dart": {
+      "bytes": 1751,
+      "sha256": "db17a5ea3b5ed72716bf2a6285830c23038299d37f59ef8fa743ea03a3e20416"
+    },
+    "app/tool/ohos_readiness.py": {
+      "bytes": 4433,
+      "sha256": "4ed9c68c419229ba8928bffa0a7829f95bcd2a6252ff9a27ce96310ce099208d"
+    },
+    "app/tool/release_manifest.py": {
+      "bytes": 3922,
+      "sha256": "53b83541be6991cda55b42ce528ee32aef8a305cad612d13e0a0622b715d3348"
+    },
+    "app/tool/render_local_test.dart": {
+      "bytes": 2480,
+      "sha256": "afdf881792454eadbc466aa2599e5bb992de918e900446ce46bc4344ed4578be"
+    },
+    "app/tool/source_fingerprint.py": {
+      "bytes": 2532,
+      "sha256": "418b26d02b369b15918017d96e2ce26c06ebea1454138c09ab6843f3601be9f4"
+    },
+    "app/tool/verify_delivery.py": {
+      "bytes": 6365,
+      "sha256": "8bc722b16776cc60cd730e14d3b4a872a90b602f686caf9fba191d7dfb5533cc"
+    },
+    "app/tool/verify_platform_manifest.py": {
+      "bytes": 1502,
+      "sha256": "8719231cc4b1c03dd09d1a3b60c8394d8b3438055cb7c618727f4b33ec4f4ca6"
+    },
+    "app/tool/verify_release_pair.py": {
+      "bytes": 6668,
+      "sha256": "b3815cfa99f45a6d8de6515939021f281c82586f5bbe097a7455618376a785b8"
+    },
+    "app/tool/verify_visual_goldens.py": {
+      "bytes": 2423,
+      "sha256": "dfb56d3330d5c0a43d8e86d948674c5f2de797d4137dd07ea626b04b07ad2bdc"
+    },
+    "app/tool/visual_metadata.py": {
+      "bytes": 3507,
+      "sha256": "2d108c7d721628c669e9ffcc2461c4e7ee921c9d220b4a615efd21b039fbb6a9"
+    },
+    "app/windows/.gitignore": {
+      "bytes": 291,
+      "sha256": "96345475f1a3c66bd32d28178fba151ab1506b35b1f7857b8f7651863093ea11"
+    },
+    "app/windows/CMakeLists.txt": {
+      "bytes": 4180,
+      "sha256": "dddad000cd7137cf246cbafa1ca404594bb3ca8fc6a47b3000ff60477a1de4aa"
+    },
+    "app/windows/flutter/CMakeLists.txt": {
+      "bytes": 3742,
+      "sha256": "1fe418971b6f41bb35ceb3d64113a835f3f6f171ecaa707bf232492b57a588d6"
+    },
+    "app/windows/flutter/generated_plugin_registrant.cc": {
+      "bytes": 501,
+      "sha256": "937fc5c6053ea62ceeacda84e249a3de411db149b56a765c619610b55d5a4ea6"
+    },
+    "app/windows/flutter/generated_plugin_registrant.h": {
+      "bytes": 302,
+      "sha256": "dbc11635d7b1ba1887adf40df5b83d634e9c3ab0bee34510c71528bb4d73602a"
+    },
+    "app/windows/flutter/generated_plugins.cmake": {
+      "bytes": 791,
+      "sha256": "edd3315afc2692e411f62d86d46b07010f9b066ab14d98ee97c9667617ffd9fe"
+    },
+    "app/windows/player_compat.cmake": {
+      "bytes": 3961,
+      "sha256": "7ecbeb474ac9f5c7a201acc9839084e3a4d962d39c2e431eadb1745d010eba6f"
+    },
+    "app/windows/player_diagnostics.h": {
+      "bytes": 718,
+      "sha256": "2e30bef00d419fd1ca3d0388d63a52d3bc409ae05003c6c68d17f1559eb121e5"
+    },
+    "app/windows/player_http_stream.cpp": {
+      "bytes": 12952,
+      "sha256": "0eecbb104d2e0323c9cca9757a46169c58d099551b2d96799e4dde601d9880bf"
+    },
+    "app/windows/player_http_stream.h": {
+      "bytes": 264,
+      "sha256": "3273e7ec04ac4b484b7ff0c2f9256503efb0fbb5f6c50016d3ed16406bdf44cc"
+    },
+    "app/windows/runner/CMakeLists.txt": {
+      "bytes": 1796,
+      "sha256": "34119ec122e36940235ef4bc245fcfb43b6960ed443e28af1a8d833a81209b9e"
+    },
+    "app/windows/runner/Runner.rc": {
+      "bytes": 3037,
+      "sha256": "7c64dc7989934e8779c3dbb558f27db7b45d7abf2195131f69fa2349e2046d93"
+    },
+    "app/windows/runner/flutter_window.cpp": {
+      "bytes": 3143,
+      "sha256": "07bec6268fc0852dc6059dc7a4abc836a322e4195906f90f06c481d5edc86f4e"
+    },
+    "app/windows/runner/flutter_window.h": {
+      "bytes": 956,
+      "sha256": "de939e22adead121188485e3ce2da205c0665851e8940272df1c0d11b8d1348d"
+    },
+    "app/windows/runner/main.cpp": {
+      "bytes": 1277,
+      "sha256": "1ed277070e900b0814bc3cd565adabbf9c25e9e2eda4ee3223140c1525377bf5"
+    },
+    "app/windows/runner/resource.h": {
+      "bytes": 432,
+      "sha256": "1fa98588b04561590ba1cf0521ab86a9db4a878312f21c9d5861d965ddd8d1ae"
+    },
+    "app/windows/runner/resources/app_icon.ico": {
+      "bytes": 33772,
+      "sha256": "c098d3fc85cacff98b8e69811b48e9f0d852fcee278132d794411d978869cbf8"
+    },
+    "app/windows/runner/runner.exe.manifest": {
+      "bytes": 602,
+      "sha256": "825d243e9fa1542619909c1b72d09b3ed7c1f3b225bb8367c125835e5dc3f8aa"
+    },
+    "app/windows/runner/utils.cpp": {
+      "bytes": 2168,
+      "sha256": "6c2c87106b4b29d534c7edcafb3b7f7b9079caa3cdafa7e56671ad2adf5a2543"
+    },
+    "app/windows/runner/utils.h": {
+      "bytes": 672,
+      "sha256": "95a7f7dddb832997cefa937a96f89472332277e75734a5de553610760b744b03"
+    },
+    "app/windows/runner/win32_window.cpp": {
+      "bytes": 8534,
+      "sha256": "9065f31ccf746cf8b390121f958f9e959033af864aed779597066625ed56bc36"
+    },
+    "app/windows/runner/win32_window.h": {
+      "bytes": 3522,
+      "sha256": "7dd03746b19dcf3542829b2f6e8ed40a2714ce5f2cb3b0e23f0118a2fcf62d62"
+    }
+  },
+  "pubspecLockSha256": "92c9737003a94a4fd59288c731de5aa980938172c7a034eca8570b6a292291c5",
+  "requiredCases": [
+    "primaryShort",
+    "longDiagnostic",
+    "storageNotice",
+    "textScale112",
+    "smallReachability",
+    "largeReachability",
+    "noticeRemoved"
+  ],
+  "schemaVersion": 1,
+  "sdk": {
+    "archiveSha256": "83e0f5179acbef95a2f01db609753820296834fb7b4e15907a425726fb9963b3",
+    "dartSdkVersion": "3.14.3",
+    "frameworkRevision": "493b58a7f990b9f69491a0116208c713946ece77",
+    "frameworkVersion": "3.50.3"
+  },
+  "sourceTreeSha256": "289d505f7b80e67da8c1190515bb488aa9a3781c3602a13791bc73bddb326902"
+}
