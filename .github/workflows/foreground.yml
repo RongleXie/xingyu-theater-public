@@ -1,0 +1,37 @@
+name: Verify Windows candidate foreground playback
+on:
+  push:
+    branches: [qa/v6-foreground-12-31]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  foreground:
+    if: github.repository == 'RongleXie/xingyu-theater-public' && github.ref == 'refs/heads/qa/v6-foreground-12-31' && !github.event.deleted
+    runs-on: windows-2022
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the observation tools offline
+        run: python -B -m unittest discover -s qa/foreground -v
+      - name: Fetch the original Windows release by artifact ID
+        env:
+          FOREGROUND_RUNNER: ${{ runner.environment }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -B qa/foreground/hosted.py download
+      - name: Observe one foreground release process for 30 minutes
+        env:
+          FOREGROUND_RUNNER: ${{ runner.environment }}
+        run: python -B qa/foreground/hosted.py run
+      - name: Retain only the numeric observations and sanitized outcome
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: foreground-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/foreground-evidence/observation.jsonl
+            ${{ runner.temp }}/foreground-evidence/result.json
