@@ -380,5 +380,242 @@ class HostedTests(unittest.TestCase):
         fake.user.ChangeDisplaySettingsExW.assert_not_called()
 
 
+    def progress_case(self, payload=None, *, locate_error=None, byte_error=None):
+        path = self.root / 'checkpoint'
+        if payload is not None:
+            path.write_bytes(payload)
+        events = []
+        qa = SimpleNamespace(library_file=Mock(return_value=path, side_effect=locate_error))
+        progress = h.Progress(qa, self.root, pid=42,
+                              record=lambda kind, **fields: events.append(dict(kind=kind, **fields)))
+        error = None
+        value = None
+        try:
+            if byte_error is None:
+                value = progress.read()
+            else:
+                with patch.object(Path, 'read_bytes', side_effect=byte_error):
+                    value = progress.read()
+        except Exception as caught:
+            error = caught
+        if error is not None:
+            assert isinstance(error, h.ProgressReadError)
+        return value, error, events, progress
+
+    def test_diagnostic_subversion_binds_first_and_result(self):
+        result, rows = self.simulate()
+        self.assertEqual(rows[0]['diagnosticEvidenceVersion'], 1)
+        self.assertEqual(result['diagnosticEvidenceVersion'], 1)
+        self.assertIs(type(rows[0]['diagnosticEvidenceVersion']), int)
+        self.assertIs(type(result['diagnosticEvidenceVersion']), int)
+        checkpoint, = [row for row in rows if row['kind'] == 'checkpointRead']
+        final, = [row for row in rows if row['kind'] == 'exit']
+        self.assertLess(checkpoint['seq'], final['seq'])
+        self.assertEqual(checkpoint['owner'], final['finalOwner'])
+        self.assertEqual(checkpoint['persistedProgressSeconds'], final['finalPersistedProgressSeconds'])
+        self.assertEqual(checkpoint['librarySha256'], final['finalLibrarySha256'])
+        self.assertTrue(checkpoint['attempted'])
+        self.assertEqual((checkpoint['phase'], checkpoint['outcome']), ('progress', 'accepted'))
+        self.assertNotIn('progressRead', [row['kind'] for row in rows])
+
+    def test_profile_location_json_failure_has_its_own_stage(self):
+        _, error, events, progress = self.progress_case(locate_error=json.JSONDecodeError('private', 'secret', 0))
+        self.assertIsInstance(error, h.ProgressReadError)
+        assert isinstance(error, h.ProgressReadError)
+        self.assertEqual((error.phase, error.outcome), ('locate', 'invalidJson'))
+        self.assertEqual(str(error), 'invalidProfileSelectionJson')
+        self.assertEqual(events, [dict(kind='progressRead', pid=42, phase='locate', outcome='invalidJson')])
+        self.assertNotIn('secret', json.dumps(events))
+        self.assertEqual(progress.last_read, dict(attempted=True, phase='locate', outcome='invalidJson'))
+
+    def test_missing_file_is_path_failure_without_creating_data(self):
+        _, error, events, _ = self.progress_case()
+        assert isinstance(error, h.ProgressReadError)
+        self.assertEqual((error.phase, error.outcome), ('path', 'notFound'))
+        self.assertEqual(str(error), 'libraryNotFound')
+        self.assertFalse((self.root / 'checkpoint').exists())
+        self.assertEqual(events[0]['outcome'], 'notFound')
+
+    def test_permission_and_other_io_failures_remain_distinct(self):
+        for failure, outcome in ((PermissionError('private-path'), 'permissionDenied'),
+                                 (OSError('private-path'), 'ioFailed')):
+            _, error, events, _ = self.progress_case(b'{}', byte_error=failure)
+            assert isinstance(error, h.ProgressReadError)
+            with self.subTest(outcome=outcome):
+                self.assertEqual((error.phase, error.outcome), ('bytes', outcome))
+                self.assertEqual(events[0]['outcome'], outcome)
+                self.assertNotIn('private', json.dumps(events))
+
+    def test_encoding_json_structure_and_version_failures_are_classified(self):
+        cases = [(b'\xff', 'decode', 'invalidEncoding'), (b'{', 'decode', 'invalidJson'),
+                 (b'[]', 'structure', 'invalidStructure'), (b'{}', 'structure', 'invalidStructure'),
+                 (b'{"version":1}', 'version', 'invalidVersion'),
+                 (b'{"version":2.0}', 'version', 'invalidVersion'),
+                 (b'{"version":2,"progress":[]}', 'structure', 'invalidStructure')]
+        for payload, phase, outcome in cases:
+            _, error, events, _ = self.progress_case(payload)
+            assert isinstance(error, h.ProgressReadError)
+            with self.subTest(phase=phase, outcome=outcome):
+                self.assertEqual((error.phase, error.outcome), (phase, outcome))
+                self.assertEqual(events, [dict(kind='progressRead', pid=42, phase=phase, outcome=outcome)])
+
+    def test_missing_and_mistyped_owner_progress_are_rejected(self):
+        for owner, seconds, missing in ((1, 2, True), (True, 2, False), (1, '2', False), (None, 2, False)):
+            saved: dict[str, Any] = dict(version=2, progressSessionOwners={'lantern-1': owner}, progress={'lantern-1': seconds})
+            if missing:
+                saved['progress'].clear()
+            _, error, events, _ = self.progress_case(json.dumps(saved).encode())
+            assert isinstance(error, h.ProgressReadError)
+            with self.subTest(owner=owner, seconds=seconds, missing=missing):
+                self.assertEqual(error.phase, 'progress')
+                self.assertEqual(error.outcome, 'progressMissing' if missing else 'progressTypeInvalid')
+                self.assertEqual(str(error), 'missingSavedProgress')
+                self.assertEqual(events[0]['outcome'], error.outcome)
+
+    def test_successful_read_does_not_emit_per_sample_evidence(self):
+        raw = json.dumps(dict(version=2, progressSessionOwners={'lantern-1': 9}, progress={'lantern-1': 11})).encode()
+        value, error, events, progress = self.progress_case(raw)
+        self.assertIsNone(error)
+        self.assertEqual(value, (9, 11))
+        self.assertEqual(events, [])
+        self.assertEqual(progress.read(), (9, 11))
+        self.assertEqual(events, [])
+        self.assertEqual(progress.sha256, hashlib.sha256(raw).hexdigest())
+
+    def cleanup_case(self, *, close_error=None, exit_code=0, read_payload=None, write_failure=False):
+        path = self.root / 'checkpoint'
+        if read_payload is not None:
+            path.write_bytes(read_payload)
+        proc = Mock(pid=42)
+        proc.poll.return_value = None
+        def wait(timeout):
+            proc.poll.return_value = exit_code
+        proc.wait.side_effect = wait
+        win = Mock()
+        win.verify_diagnostic.side_effect = h.Refused('diagnosticCopyUnavailable')
+        win.close.side_effect = close_error
+        qa = SimpleNamespace(library_file=lambda _: path)
+        evidence = h.Evidence(self.root / 'cleanup-evidence', WORKFLOW)
+        self.addCleanup(evidence.log.close)
+        evidence.result['package'] = dict(executableSha256='1' * 64, buildIdentity={})
+        original = evidence.record
+        if write_failure:
+            def record(kind, **fields):
+                if kind in ('progressRead', 'checkpointRead'):
+                    raise OSError('private-record')
+                return original(kind, **fields)
+            evidence.record = record
+        with contextlib.redirect_stdout(io.StringIO()):
+            h.exercise(qa, lambda *args, **kwargs: win, proc, self.root / 'unused', self.root, evidence)
+            status = evidence.finish()
+        rows = [json.loads(line) for line in (evidence.folder / 'observation.jsonl').read_text().splitlines()]
+        self.assertEqual(status, 1)
+        self.assertEqual(evidence.result['failure'], dict(stage='diagnostic', code='diagnosticCopyUnavailable'))
+        self.assertEqual((evidence.result['observedSeconds'], evidence.result['sampleCount']), (0, 0))
+        self.assertNotIn('initialInput', [row['kind'] for row in rows])
+        self.assertNotIn('begin', [row['kind'] for row in rows])
+        proc.terminate.assert_not_called()
+        proc.kill.assert_not_called()
+        win.close.assert_called_once()
+        self.assertNotIn('private', json.dumps(rows) + json.dumps(evidence.result))
+        return evidence.result, rows, proc
+
+    def test_diagnostic_primary_survives_normal_exit_with_missing_library(self):
+        result, rows, proc = self.cleanup_case()
+        self.assertEqual([f['code'] for f in result['failures']], ['diagnosticCopyUnavailable', 'libraryNotFound'])
+        checkpoint, = [row for row in rows if row['kind'] == 'checkpointRead']
+        self.assertTrue(checkpoint['attempted'])
+        self.assertEqual((checkpoint['phase'], checkpoint['outcome']), ('path', 'notFound'))
+        self.assertIsNone(checkpoint['owner'])
+        self.assertIsNone(checkpoint['librarySha256'])
+        self.assertEqual(rows[-2]['kind'], 'exit')
+        self.assertEqual(result['exitCode'], 0)
+        proc.wait.assert_called_once_with(timeout=15)
+
+    def test_not_exited_checkpoint_is_explicit_and_does_not_read(self):
+        result, rows, proc = self.cleanup_case(close_error=RuntimeError('private-close'))
+        checkpoint, = [row for row in rows if row['kind'] == 'checkpointRead']
+        self.assertIs(checkpoint['attempted'], False)
+        self.assertEqual((checkpoint['phase'], checkpoint['outcome']), ('notAttempted', 'notExited'))
+        self.assertEqual([f['stage'] for f in result['failures']], ['diagnostic', 'close', 'exitRead'])
+        self.assertNotIn('progressRead', [row['kind'] for row in rows])
+        proc.wait.assert_not_called()
+
+    def test_cleanup_record_failure_keeps_primary_and_exit_attempt(self):
+        result, rows, _ = self.cleanup_case(write_failure=True)
+        self.assertEqual(result['failures'][0]['code'], 'diagnosticCopyUnavailable')
+        self.assertIn(dict(stage='exitRead', code='libraryNotFound'), result['failures'])
+        self.assertIn(dict(stage='checkpointEvidence', code='checkpointRecordFailed'), result['failures'])
+        self.assertIn('exit', [row['kind'] for row in rows])
+
+    def test_progress_recorder_failure_preserves_read_error(self):
+        progress = h.Progress(SimpleNamespace(library_file=lambda _: self.root / 'missing'), self.root,
+                              pid=42, record=Mock(side_effect=OSError('private-write')))
+        with self.assertRaisesRegex(h.ProgressReadError, '^libraryNotFound$'):
+            progress.read()
+        self.assertEqual(progress.last_read['outcome'], 'notFound')
+
+    def test_evidence_write_failure_cannot_replace_earlier_read_failure(self):
+        evidence = h.Evidence(self.root / 'write-evidence', WORKFLOW)
+        self.addCleanup(evidence.log.close)
+        original = evidence.log
+        evidence.log = Mock(wraps=original)
+        evidence.log.write.side_effect = OSError('private-write')
+        progress = h.Progress(SimpleNamespace(library_file=lambda _: self.root / 'missing'), self.root,
+                              pid=42, record=evidence.record)
+        with self.assertRaises(h.ProgressReadError) as caught:
+            progress.read()
+        evidence.fail('exitRead', caught.exception)
+        self.assertEqual(evidence.result['failures'][0], dict(stage='exitRead', code='libraryNotFound'))
+        self.assertIn(dict(stage='evidence', code='recordWriteFailed'), evidence.result['failures'])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(evidence.finish(), 1)
+        self.assertEqual(evidence.result['failure'], dict(stage='exitRead', code='libraryNotFound'))
+        self.assertFalse(evidence.result['passed'])
+        original.close()
+
+    def test_process_poll_failure_still_retains_checkpoint_and_exit_attempt(self):
+        evidence = h.Evidence(self.root / 'poll-evidence', WORKFLOW)
+        self.addCleanup(evidence.log.close)
+        proc = Mock(pid=42)
+        proc.poll.side_effect = OSError('private-poll')
+        progress = Mock()
+        with contextlib.redirect_stdout(io.StringIO()):
+            h.close_and_read(Mock(), proc, Mock(), progress, evidence)
+        evidence.log.flush()
+        rows = [json.loads(line) for line in (evidence.folder / 'observation.jsonl').read_text().splitlines()]
+        self.assertEqual([row['kind'] for row in rows][-2:], ['checkpointRead', 'exit'])
+        checkpoint = rows[-2]
+        self.assertFalse(checkpoint['attempted'])
+        self.assertEqual(checkpoint['outcome'], 'notExited')
+        progress.read.assert_not_called()
+
+    def test_launch_record_failure_still_closes_child_without_initial_input(self):
+        evidence = h.Evidence(self.root / 'launch-write-evidence', WORKFLOW)
+        self.addCleanup(evidence.log.close)
+        evidence.result['package'] = dict(executableSha256='1' * 64, buildIdentity={})
+        original = evidence.record
+        def record(kind, **fields):
+            if kind == 'launched':
+                raise OSError('private-write')
+            original(kind, **fields)
+        evidence.record = record
+        proc = Mock(pid=42)
+        proc.poll.return_value = None
+        def wait(timeout):
+            proc.poll.return_value = 0
+        proc.wait.side_effect = wait
+        qa = SimpleNamespace(windows=Mock(return_value=[10]), post=Mock(),
+                             library_file=lambda _: self.root / 'missing')
+        make_window = Mock()
+        with contextlib.redirect_stdout(io.StringIO()):
+            h.exercise(qa, make_window, proc, self.root / 'unused', self.root, evidence)
+        make_window.assert_not_called()
+        qa.post.assert_called_once_with(10, proc, 0x10)
+        self.assertEqual(evidence.result['failures'][0], dict(stage='launchEvidence', code='operationFailed'))
+        self.assertEqual(evidence.result['sampleCount'], 0)
+        self.assertTrue(evidence.result['normalCloseRequested'])
+
+
 if __name__ == '__main__':
     unittest.main()

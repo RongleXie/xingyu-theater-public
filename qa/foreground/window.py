@@ -270,40 +270,118 @@ class Window:
         self._wait(.35)
 
     def _copy_digest(self, identity):
-        self._shortcut(65)
-        before = self.user.GetClipboardSequenceNumber()
-        self._shortcut(67)
-        for _ in range(30):
-            self.require_foreground()
-            sequence = self.user.GetClipboardSequenceNumber()
-            if sequence and sequence != before:
-                # Flutter writes through a message-only window of this PID.
-                owner = self.user.GetClipboardOwner()
-                require(owner and self.qa.owns(owner, self.process), 'clipboardOwnerMismatch')
-                if self.user.OpenClipboard(None):
-                    break
-            self._wait(.1)
-        else:
-            raise WindowError('diagnosticCopyUnavailable')
+        values: dict[str, Any] = dict(pid=self.process.pid, phase='selectAllInput', outcome='operationFailed',
+                      selectAllSent=False, copySent=False, baselineSequenceAvailable=None,
+                      sequenceAvailable=None, sequenceChanged=None, polls=0, ownerChecks=0,
+                      ownerMatched=None, openAttempts=0, opened=None, sequenceStable=None,
+                      ownerStable=None, identityMatched=None, closeSucceeded=None)
+        primary = None
+        digest = None
+        locked = False
+        opened = False
+        block = None
         try:
+            self._shortcut(65)
+            values.update(selectAllSent=True, phase='baselineSequence')
+            before = self.user.GetClipboardSequenceNumber()
+            values.update(baselineSequenceAvailable=bool(before), phase='copyInput')
+            self._shortcut(67)
+            values['copySent'] = True
+            for _ in range(30):
+                values['phase'] = 'pollSequence'
+                self.require_foreground()
+                values['polls'] += 1
+                sequence = self.user.GetClipboardSequenceNumber()
+                values.update(sequenceAvailable=bool(sequence), sequenceChanged=bool(sequence and sequence != before))
+                if sequence and sequence != before:
+                    # Flutter writes through a message-only window of this PID.
+                    values['phase'] = 'pollOwner'
+                    values['ownerChecks'] += 1
+                    owner = self.user.GetClipboardOwner()
+                    values['ownerMatched'] = bool(owner and self.qa.owns(owner, self.process))
+                    require(values['ownerMatched'], 'clipboardOwnerMismatch')
+                    values['phase'] = 'open'
+                    values['openAttempts'] += 1
+                    opened = bool(self.user.OpenClipboard(None))
+                    values['opened'] = opened
+                    if opened:
+                        break
+                self._wait(.1)
+            else:
+                raise WindowError('diagnosticCopyUnavailable')
+            values['phase'] = 'verifySequence'
             self.require_foreground()
-            require(self.user.GetClipboardSequenceNumber() == sequence
-                    and self.user.GetClipboardOwner() == owner
-                    and self.qa.owns(owner, self.process), 'clipboardChanged')
+            values['sequenceStable'] = self.user.GetClipboardSequenceNumber() == sequence
+            require(values['sequenceStable'], 'clipboardChanged')
+            values['phase'] = 'verifyOwner'
+            values['ownerStable'] = bool(self.user.GetClipboardOwner() == owner and self.qa.owns(owner, self.process))
+            require(values['ownerStable'], 'clipboardChanged')
+            values['phase'] = 'readData'
             block = self.user.GetClipboardData(13)  # CF_UNICODETEXT
+            values['phase'] = 'size'
             size = self.kernel.GlobalSize(block) if block else 0
             require(2 <= size <= 32768 and size % 2 == 0, 'invalidDiagnosticSize')
+            values['phase'] = 'lock'
             pointer = self.kernel.GlobalLock(block)
             require(pointer, 'diagnosticLockFailed')
+            locked = True
+            values['phase'] = 'text'
+            raw = c.string_at(pointer, size).decode('utf-16-le', 'surrogatepass')
+            text, terminator, _ = raw.partition('\0')
+            require(terminator, 'invalidDiagnosticText')
+            values['phase'] = 'identity'
             try:
-                raw = c.string_at(pointer, size).decode('utf-16-le', 'surrogatepass')
-                text, terminator, _ = raw.partition('\0')
-                require(terminator, 'invalidDiagnosticText')
-                return _diagnostic_digest(text, identity)
-            finally:
-                self.kernel.GlobalUnlock(block)
+                digest = _diagnostic_digest(text, identity)
+                values['identityMatched'] = True
+            except WindowError:
+                values['identityMatched'] = False
+                raise
+        except Exception as error:
+            primary = error
         finally:
-            require(self.user.CloseClipboard(), 'clipboardCloseFailed')
+            if locked:
+                try:
+                    if primary is None:
+                        values['phase'] = 'unlock'
+                    self.kernel.GlobalUnlock(block)
+                except Exception as error:
+                    if primary is None:
+                        primary = error
+            if opened:
+                try:
+                    if primary is None:
+                        values['phase'] = 'close'
+                    values['closeSucceeded'] = bool(self.user.CloseClipboard())
+                    require(values['closeSucceeded'], 'clipboardCloseFailed')
+                except Exception as error:
+                    values['closeSucceeded'] = False
+                    if primary is None:
+                        primary = error
+            if primary is None:
+                values.update(phase='complete', outcome='accepted')
+            elif isinstance(primary, WindowError):
+                outcomes = dict(diagnosticCopyUnavailable='openUnavailable' if values['openAttempts'] else 'noSequenceChange',
+                                clipboardOwnerMismatch='ownerMismatch', clipboardChanged='clipboardChanged',
+                                invalidDiagnosticSize='invalidSize', diagnosticLockFailed='lockFailed',
+                                invalidDiagnosticText='invalidText', diagnosticIdentityMismatch='identityMismatch',
+                                invalidIdentity='invalidIdentity', clipboardCloseFailed='closeFailed',
+                                foregroundLost='foregroundLost', targetViewChanged='targetViewChanged',
+                                targetViewUnavailable='targetViewUnavailable', keyboardTargetMismatch='keyboardTargetMismatch',
+                                shortcutFailed='shortcutFailed')
+                values['outcome'] = outcomes.get(primary.code, 'operationFailed')
+            try:
+                if self.record is not None:
+                    self.record('diagnosticCopy', **values)
+            except Exception:
+                if primary is None:
+                    raise
+            if primary is not None:
+                raise primary from None
+        return digest
+
+    def _navigation(self, phase):
+        if self.record is not None:
+            self.record('diagnosticNavigation', pid=self.process.pid, phase=phase)
 
     def _poster_region(self):
         # Read a sparse grid inside the middle posters. Never capture the desktop,
@@ -337,18 +415,25 @@ class Window:
         self._wait(6)
         home = self._poster_region()
         require(len(set(home)) >= 24, 'homeRenderUnavailable')
+        self._navigation('homePixelsChecked')
         self._click(1183, 60)  # Settings
         self._click(1259, 625)  # Page down via the scrollbar track
+        self._navigation('settingsInputSent')
         settings = self._poster_region()
         require(not _matches(home, settings), 'settingsNotOpened')
+        self._navigation('settingsPixelsChanged')
         self._click(124, 501)  # Diagnostics
+        self._navigation('diagnosticInputSent')
         self._click(380, 235)  # Focus SelectableText
+        self._navigation('textFocusInputSent')
         digest = self._copy_digest(identity)
         self._click(20, 515)  # Dismiss the dialog using its modal barrier
         require(_matches(settings, self._poster_region()), 'diagnosticNotDismissed')
+        self._navigation('dialogClosed')
         self._click(128, 631)  # Return to Discover
         require(_matches(home, self._poster_region()), 'homeNotRestored')
         self.require_foreground()
+        self._navigation('homeRestored')
         return dict(pid=self.process.pid, width=WIDTH, height=HEIGHT, diagnosticReviewed=True,
                     diagnosticSha256=digest, returnedToLocalHome=True, foregroundAfterReview=True)
 

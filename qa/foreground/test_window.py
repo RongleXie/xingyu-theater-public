@@ -382,5 +382,218 @@ class WindowTests(unittest.TestCase):
             self.fake.open(record=Mock(side_effect=RuntimeError('private details')))
 
 
+    def copy_evidence(self, identity=IDENTITY, recorder=None):
+        events = []
+        target = self.fake.open(record=lambda kind, **fields: events.append(dict(kind=kind, **fields)))
+        events.clear()
+        if recorder is not None:
+            target.record = recorder
+        error = None
+        result = None
+        try:
+            result = target._copy_digest(identity)
+        except Exception as caught:
+            error = caught
+        return result, error, events
+
+    def test_copy_terminal_success_is_closed_and_private(self):
+        digest, error, events = self.copy_evidence()
+        self.assertIsNone(error)
+        self.assertEqual(digest, DIGEST)
+        self.assertEqual(events, [dict(kind='diagnosticCopy', pid=42, phase='complete', outcome='accepted',
+            selectAllSent=True, copySent=True, baselineSequenceAvailable=True, sequenceAvailable=True,
+            sequenceChanged=True, polls=1, ownerChecks=1, ownerMatched=True, openAttempts=1,
+            opened=True, sequenceStable=True, ownerStable=True, identityMatched=True, closeSucceeded=True)])
+        text = json.dumps(events)
+        for private in (SUMMARY, 'extra private data', str(OWNER), str(VIEW), str(TOP), str(c.addressof(self.fake.raw))):
+            self.assertNotIn(private, text)
+
+    def test_zero_and_stale_sequences_exhaust_original_thirty_polls(self):
+        for sequence, available in ((0, False), (10, True)):
+            self.fake = Windows()
+            self.user = self.fake.user
+            self.user.GetClipboardSequenceNumber.side_effect = None
+            self.user.GetClipboardSequenceNumber.return_value = sequence
+            _, error, events = self.copy_evidence()
+            with self.subTest(sequence=sequence):
+                self.assertEqual(str(error), 'diagnosticCopyUnavailable')
+                self.assertEqual(len(events), 1)
+                row = events[0]
+                self.assertEqual(row['outcome'], 'noSequenceChange')
+                self.assertEqual(row['polls'], 30)
+                self.assertIs(row['sequenceAvailable'], available)
+                self.assertIs(row['baselineSequenceAvailable'], available)
+                self.assertIs(row['sequenceChanged'], False)
+                self.assertEqual((row['ownerChecks'], row['openAttempts']), (0, 0))
+                self.assertIsNone(row['ownerMatched'])
+                self.assertIsNone(row['opened'])
+                self.assertIsNone(row['identityMatched'])
+                self.assertIsNone(row['closeSucceeded'])
+                self.assertEqual(self.user.GetClipboardSequenceNumber.call_count, 31)
+                self.user.GetClipboardOwner.assert_not_called()
+                self.user.OpenClipboard.assert_not_called()
+                self.user.GetClipboardData.assert_not_called()
+                self.user.CloseClipboard.assert_not_called()
+
+    def test_changed_sequence_open_exhaustion_does_not_add_attempts(self):
+        self.user.GetClipboardSequenceNumber.side_effect = [10] + [11] * 30
+        self.user.OpenClipboard.return_value = False
+        _, error, events = self.copy_evidence()
+        self.assertEqual(str(error), 'diagnosticCopyUnavailable')
+        self.assertEqual(events[0]['outcome'], 'openUnavailable')
+        self.assertEqual([events[0][key] for key in ('polls', 'ownerChecks', 'openAttempts')], [30, 30, 30])
+        self.assertIs(events[0]['opened'], False)
+        self.assertIs(events[0]['ownerMatched'], True)
+        self.assertIsNone(events[0]['sequenceStable'])
+        self.assertEqual(self.user.OpenClipboard.call_count, 30)
+        self.user.GetClipboardData.assert_not_called()
+        self.user.CloseClipboard.assert_not_called()
+
+    def test_later_open_success_retains_actual_counts(self):
+        self.user.GetClipboardSequenceNumber.side_effect = [0, 11, 11, 11, 11]
+        self.user.OpenClipboard.side_effect = [False, False, True]
+        digest, error, events = self.copy_evidence()
+        self.assertIsNone(error)
+        self.assertEqual(digest, DIGEST)
+        self.assertIs(events[0]['baselineSequenceAvailable'], False)
+        self.assertEqual([events[0][key] for key in ('polls', 'ownerChecks', 'openAttempts')], [3, 3, 3])
+        self.assertEqual(self.user.GetClipboardData.call_count, 1)
+        self.user.CloseClipboard.assert_called_once()
+
+    def test_owner_mismatch_records_check_without_open_or_read(self):
+        self.user.GetClipboardOwner.return_value = 1234
+        _, error, events = self.copy_evidence()
+        self.assertEqual(str(error), 'clipboardOwnerMismatch')
+        self.assertEqual(events[0]['outcome'], 'ownerMismatch')
+        self.assertEqual((events[0]['polls'], events[0]['ownerChecks'], events[0]['openAttempts']), (1, 1, 0))
+        self.assertIs(events[0]['ownerMatched'], False)
+        self.assertIsNone(events[0]['opened'])
+        self.user.GetClipboardData.assert_not_called()
+        self.user.CloseClipboard.assert_not_called()
+
+    def test_post_open_sequence_change_skips_owner_and_data(self):
+        self.user.GetClipboardSequenceNumber.side_effect = [10, 11, 12]
+        _, error, events = self.copy_evidence()
+        self.assertEqual(str(error), 'clipboardChanged')
+        self.assertEqual(events[0]['phase'], 'verifySequence')
+        self.assertIs(events[0]['sequenceStable'], False)
+        self.assertIsNone(events[0]['ownerStable'])
+        self.assertIs(events[0]['closeSucceeded'], True)
+        self.user.GetClipboardOwner.assert_called_once()
+        self.user.GetClipboardData.assert_not_called()
+
+    def test_post_open_owner_change_never_reads_other_text(self):
+        self.user.GetClipboardOwner.side_effect = [OWNER, 1234]
+        _, error, events = self.copy_evidence()
+        self.assertEqual(str(error), 'clipboardChanged')
+        self.assertIs(events[0]['sequenceStable'], True)
+        self.assertIs(events[0]['ownerStable'], False)
+        self.assertIs(events[0]['closeSucceeded'], True)
+        self.user.GetClipboardData.assert_not_called()
+
+    def test_invalid_unicode_sizes_remain_bounded_and_close(self):
+        for size in (0, 1, 3, 32770):
+            self.fake = Windows()
+            self.user = self.fake.user
+            self.fake.kernel.GlobalSize.return_value = size
+            _, error, events = self.copy_evidence()
+            with self.subTest(size=size):
+                self.assertEqual(str(error), 'invalidDiagnosticSize')
+                self.assertEqual((events[0]['phase'], events[0]['outcome']), ('size', 'invalidSize'))
+                self.assertIsNone(events[0]['identityMatched'])
+                self.assertIs(events[0]['closeSucceeded'], True)
+                self.fake.kernel.GlobalLock.assert_not_called()
+
+    def test_lock_and_terminator_failures_keep_primary_when_close_fails(self):
+        for kind in ('lock', 'terminator', 'identity'):
+            self.fake = Windows()
+            self.user = self.fake.user
+            self.user.CloseClipboard.return_value = False
+            identity = IDENTITY
+            if kind == 'lock':
+                self.fake.kernel.GlobalLock.return_value = None
+            elif kind == 'terminator':
+                self.fake.raw = c.create_string_buffer(b'A\0B\0', 4)
+                self.fake.kernel.GlobalSize.return_value = 4
+                self.fake.kernel.GlobalLock.return_value = c.addressof(self.fake.raw)
+            else:
+                identity = dict(IDENTITY, run='8888')
+            _, error, events = self.copy_evidence(identity)
+            with self.subTest(kind=kind):
+                self.assertEqual(str(error), dict(lock='diagnosticLockFailed', terminator='invalidDiagnosticText',
+                                                  identity='diagnosticIdentityMismatch')[kind])
+                self.assertIs(events[0]['closeSucceeded'], False)
+                self.assertEqual(events[0]['outcome'], dict(lock='lockFailed', terminator='invalidText',
+                                                            identity='identityMismatch')[kind])
+                self.user.CloseClipboard.assert_called_once()
+
+    def test_successful_identity_cannot_hide_close_failure(self):
+        self.user.CloseClipboard.return_value = False
+        digest, error, events = self.copy_evidence()
+        self.assertIsNone(digest)
+        self.assertEqual(str(error), 'clipboardCloseFailed')
+        self.assertIs(events[0]['identityMatched'], True)
+        self.assertEqual((events[0]['phase'], events[0]['outcome']), ('close', 'closeFailed'))
+
+    def test_unclassified_native_failure_is_sanitized_and_closed(self):
+        self.user.GetClipboardData.side_effect = OSError('private-path-and-content')
+        _, error, events = self.copy_evidence()
+        self.assertIsInstance(error, OSError)
+        self.assertEqual((events[0]['phase'], events[0]['outcome']), ('readData', 'operationFailed'))
+        self.assertIs(events[0]['closeSucceeded'], True)
+        self.assertNotIn('private', json.dumps(events))
+
+    def test_copy_recorder_failure_refuses_and_preserves_prior_error(self):
+        for invalid in (False, True):
+            self.fake = Windows()
+            self.user = self.fake.user
+            write_error = OSError('private-write')
+            recorder = Mock(side_effect=write_error)
+            _, error, _ = self.copy_evidence(dict(IDENTITY, run='8888') if invalid else IDENTITY, recorder)
+            with self.subTest(invalid=invalid):
+                if invalid:
+                    self.assertEqual(str(error), 'diagnosticIdentityMismatch')
+                else:
+                    self.assertIs(error, write_error)
+                recorder.assert_called_once()
+                self.user.CloseClipboard.assert_called_once()
+
+    def test_navigation_stages_are_ordered_without_hit_claims(self):
+        events = []
+        target = self.fake.open(record=lambda kind, **fields: events.append(dict(kind=kind, **fields)))
+        events.clear()
+        target.verify_diagnostic(IDENTITY)
+        expected = ['homePixelsChecked', 'settingsInputSent', 'settingsPixelsChanged',
+                    'diagnosticInputSent', 'textFocusInputSent', 'dialogClosed', 'homeRestored']
+        self.assertEqual([row['phase'] for row in events if row['kind'] == 'diagnosticNavigation'], expected)
+        self.assertEqual([row['kind'] for row in events], ['diagnosticNavigation'] * 5 +
+                         ['diagnosticCopy'] + ['diagnosticNavigation'] * 2)
+        self.assertTrue(all(set(row) == {'kind', 'pid', 'phase'} for row in events if row['kind'] == 'diagnosticNavigation'))
+
+    def test_navigation_write_failure_stops_before_copy(self):
+        events = []
+        def record(kind, **fields):
+            events.append(dict(kind=kind, **fields))
+            if kind == 'diagnosticNavigation' and fields['phase'] == 'textFocusInputSent':
+                raise OSError('private-write')
+        target = self.fake.open(record=record)
+        with self.assertRaises(OSError):
+            target.verify_diagnostic(IDENTITY)
+        self.user.SendInput.assert_not_called()
+        self.user.GetClipboardSequenceNumber.assert_not_called()
+        self.user.SetForegroundWindow.assert_not_called()
+
+    def test_copy_focus_failure_emits_unchecked_fields_and_no_copy(self):
+        self.user.GetGUIThreadInfo.side_effect = None
+        self.user.GetGUIThreadInfo.return_value = False
+        _, error, events = self.copy_evidence()
+        self.assertEqual(str(error), 'keyboardTargetMismatch')
+        self.assertIs(events[0]['selectAllSent'], False)
+        self.assertIs(events[0]['copySent'], False)
+        self.assertIsNone(events[0]['baselineSequenceAvailable'])
+        self.assertEqual(events[0]['polls'], 0)
+        self.user.GetClipboardData.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -28,10 +28,17 @@ ARCHIVE_SIZE = 35644820
 MANIFEST_SHA = 'd1b5d4730da7f90adfceb2ea1f1865ab8ee23d8f066efaa0e36d379f0476311f'
 MANIFEST = 'release-manifest.json'
 EXE = 'xingyu.exe'
+DIAGNOSTIC_EVIDENCE_VERSION = 1
 
 
 class Refused(RuntimeError):
     pass
+
+
+class ProgressReadError(Refused):
+    def __init__(self, code, phase, outcome):
+        super().__init__(code)
+        self.phase, self.outcome = phase, outcome
 
 
 def require(condition, code):
@@ -182,24 +189,74 @@ def initial_check(qa, window, process, profile, record):
 
 
 class Progress:
-    def __init__(self, qa, profile):
+    def __init__(self, qa, profile, *, record=None, pid=None):
         self.qa = qa
         self.profile = profile
         self.path = None
+        self.record, self.pid = record, pid
+        self.last_read = dict(attempted=False, phase='notAttempted', outcome='notRead')
 
     def read(self):
-        path = self.qa.library_file(self.profile).resolve(strict=True)
-        require(path.is_relative_to(self.profile.resolve()) and self.path in (None, path),
-                'changedLibrary')
-        self.path = path
-        raw = path.read_bytes()
-        saved = json.loads(raw)
-        require(saved['version'] == 2, 'invalidLibraryVersion')
-        owner = saved['progressSessionOwners'].get('lantern-1')
-        seconds = saved['progress'].get('lantern-1')
-        require(type(owner) is int and type(seconds) is int, 'missingSavedProgress')
-        self.sha256 = hashlib.sha256(raw).hexdigest()
-        return owner, seconds
+        phase = 'locate'
+        try:
+            selected = self.qa.library_file(self.profile)
+            phase = 'path'
+            path = selected.resolve(strict=True)
+            require(path.is_relative_to(self.profile.resolve()) and self.path in (None, path),
+                    'changedLibrary')
+            self.path = path
+            phase = 'bytes'
+            raw = path.read_bytes()
+            phase = 'decode'
+            saved = json.loads(raw)
+            phase = 'structure'
+            require(type(saved) is dict and 'version' in saved, 'invalidLibraryStructure')
+            phase = 'version'
+            require(type(saved['version']) is int and saved['version'] == 2, 'invalidLibraryVersion')
+            phase = 'structure'
+            require(type(saved.get('progressSessionOwners')) is dict and type(saved.get('progress')) is dict,
+                    'invalidLibraryStructure')
+            phase = 'progress'
+            owners: Any = saved['progressSessionOwners']
+            progress: Any = saved['progress']
+            require('lantern-1' in owners and 'lantern-1' in progress, 'missingSavedProgress')
+            owner, seconds = owners['lantern-1'], progress['lantern-1']
+            if type(owner) is not int or type(seconds) is not int:
+                raise ProgressReadError('missingSavedProgress', phase, 'progressTypeInvalid')
+            self.sha256 = hashlib.sha256(raw).hexdigest()
+            self.last_read = dict(attempted=True, phase='progress', outcome='accepted')
+            return owner, seconds
+        except Exception as error:
+            outcome, code = 'operationFailed', 'libraryOperationFailed'
+            if isinstance(error, ProgressReadError):
+                outcome, code = error.outcome, str(error)
+            elif isinstance(error, FileNotFoundError):
+                outcome, code = 'notFound', 'libraryNotFound'
+            elif isinstance(error, PermissionError):
+                outcome, code = 'permissionDenied', 'libraryPermissionDenied'
+            elif isinstance(error, OSError):
+                outcome, code = 'ioFailed', 'libraryIoFailed'
+            elif isinstance(error, UnicodeError):
+                outcome, code = 'invalidEncoding', 'invalidLibraryEncoding'
+            elif isinstance(error, json.JSONDecodeError):
+                outcome, code = 'invalidJson', 'invalidLibraryJson'
+            elif isinstance(error, Refused):
+                categories = dict(changedLibrary='pathChanged', invalidLibraryStructure='invalidStructure',
+                                  invalidLibraryVersion='invalidVersion', missingSavedProgress='progressMissing')
+                if str(error) in categories:
+                    outcome, code = categories[str(error)], str(error)
+            if phase == 'locate':
+                code = dict(notFound='profileSelectionNotFound', permissionDenied='profileSelectionPermissionDenied',
+                            ioFailed='profileSelectionIoFailed', invalidEncoding='invalidProfileSelectionEncoding',
+                            invalidJson='invalidProfileSelectionJson').get(outcome, 'profileSelectionOperationFailed')
+            self.last_read = dict(attempted=True, phase=phase, outcome=outcome)
+            try:
+                if self.record is not None:
+                    self.record('progressRead', pid=self.pid, phase=phase, outcome=outcome)
+            except Exception:
+                # The original read failure stays first even if its evidence cannot be written.
+                pass
+            raise ProgressReadError(code, phase, outcome) from None
 
 
 class Evidence:
@@ -211,12 +268,14 @@ class Evidence:
         self.log = (folder / 'observation.jsonl').open('x', encoding='utf-8', buffering=1)
         session = secrets.token_hex(16)
         self.result: dict[str, Any] = dict(schemaVersion=1, qaProtocolVersion=2,
-                           displayReadVersion=desktop_probe.DISPLAY_READ_VERSION, workflow=workflow, candidate=CANDIDATE,
+                           displayReadVersion=desktop_probe.DISPLAY_READ_VERSION,
+                           diagnosticEvidenceVersion=DIAGNOSTIC_EVIDENCE_VERSION, workflow=workflow, candidate=CANDIDATE,
                            session=session, failures=[], observedSeconds=0, sampleCount=0,
                            runtimeIdentityVerified=False, observationComplete=False,
                            normalCloseRequested=False, terminated=False,
                            progressMeasurement='persistedProgressSeconds')
         self.record('hosted', qaProtocolVersion=2, displayReadVersion=desktop_probe.DISPLAY_READ_VERSION,
+                    diagnosticEvidenceVersion=DIAGNOSTIC_EVIDENCE_VERSION,
                     candidate=CANDIDATE, workflow=workflow, session=session)
 
     def record(self, kind, **fields):
@@ -226,7 +285,11 @@ class Evidence:
                           candidate=CANDIDATE, buildInfoSha256=self.result['package']['buildInfoSha256'])
         row = dict(schemaVersion=1, kind=kind, seq=self.sequence,
                    elapsed=round(time.monotonic() - self.started, 6), **fields)
-        self.log.write(json.dumps(row, allow_nan=False) + '\n')
+        try:
+            self.log.write(json.dumps(row, allow_nan=False) + '\n')
+        except Exception:
+            self._write_failed()
+            raise
         if kind in ('minute', 'begin', 'failure', 'observed', 'result'):
             print(json.dumps(row), flush=True)
 
@@ -242,18 +305,41 @@ class Evidence:
             code = 'operationFailed'
         failure = dict(stage=stage, code=code)
         self.result['failures'].append(failure)
-        self.record('failure', **failure)
+        try:
+            self.record('failure', **failure)
+        except Exception:
+            self._write_failed()
+        if self.result.get('evidenceWriteFailed'):
+            failure = dict(stage='evidence', code='recordWriteFailed')
+            if failure not in self.result['failures']:
+                self.result['failures'].append(failure)
+
+    def _write_failed(self):
+        self.result['evidenceWriteFailed'] = True
 
     def finish(self):
         data = self.result
+        if data.get('evidenceWriteFailed'):
+            failure = dict(stage='evidence', code='recordWriteFailed')
+            if failure not in data['failures']:
+                data['failures'].append(failure)
         passed = (not data['failures'] and data['observationComplete'] and
                   data['runtimeIdentityVerified'] and data['normalCloseRequested'] and
                   data.get('exitValidated') is True and data.get('packageRechecked') is True
                   and data.get('displayPreparation', {}).get('restored') is True)
         data.update(passed=passed, failure=next(iter(data['failures']), None))
-        self.record('result', passed=passed, failure=data['failure'],
-                    observedSeconds=data['observedSeconds'], sampleCount=data['sampleCount'])
-        self.log.close()
+        try:
+            self.record('result', passed=passed, failure=data['failure'],
+                        observedSeconds=data['observedSeconds'], sampleCount=data['sampleCount'])
+        except Exception:
+            self._write_failed()
+            failure = dict(stage='evidence', code='recordWriteFailed')
+            if failure not in data['failures']:
+                data['failures'].append(failure)
+            passed = False
+            data.update(passed=False, failure=next(iter(data['failures']), None))
+        finally:
+            self.log.close()
         data['observationSha256'] = digest(self.folder / 'observation.jsonl')
         write_json(self.folder / 'result.json', data)
         return 0 if passed else 1
@@ -274,12 +360,19 @@ def close_and_read(qa, process, window, progress, evidence):
         process.wait(timeout=15)
     except Exception as error:
         evidence.fail('close', error)
-    data['exitCode'] = process.poll()
+    checkpoint = dict(pid=process.pid, attempted=False, phase='notAttempted', outcome='notExited',
+                      owner=None, persistedProgressSeconds=None, librarySha256=None)
+    data['exitCode'] = None
     try:
+        data['exitCode'] = process.poll()
         require(type(data['exitCode']) is int, 'playerStillRunning')
-        owner, seconds = progress.read()
+        try:
+            owner, seconds = progress.read()
+        finally:
+            checkpoint.update(progress.last_read)
         data.update(finalOwner=owner, finalPersistedProgressSeconds=seconds,
                     finalLibrarySha256=progress.sha256)
+        checkpoint.update(owner=owner, persistedProgressSeconds=seconds, librarySha256=progress.sha256)
         if data['observationComplete']:
             data.update(observation.validate_exit(
                 data, data['exitCode'], owner, seconds,
@@ -287,20 +380,28 @@ def close_and_read(qa, process, window, progress, evidence):
             data['exitValidated'] = True
     except Exception as error:
         evidence.fail('exitRead', error)
-    evidence.record('exit', pid=process.pid, **{key: data.get(key) for key in (
-        'normalCloseRequested', 'exitCode', 'terminated', 'finalOwner',
-        'finalPersistedProgressSeconds', 'finalLibrarySha256', 'exitValidated')})
+    try:
+        evidence.record('checkpointRead', **checkpoint)
+    except Exception:
+        evidence.fail('checkpointEvidence', Refused('checkpointRecordFailed'))
+    try:
+        evidence.record('exit', pid=process.pid, **{key: data.get(key) for key in (
+            'normalCloseRequested', 'exitCode', 'terminated', 'finalOwner',
+            'finalPersistedProgressSeconds', 'finalLibrarySha256', 'exitValidated')})
+    except Exception:
+        evidence.fail('exitEvidence', Refused('exitRecordFailed'))
 
 
 def exercise(qa, make_window, process, exe, profile, evidence):
     data = evidence.result
     data['pid'] = process.pid
     package = data['package']
-    evidence.record('launched', pid=process.pid, executableSha256=package['executableSha256'])
     window = None
-    progress = Progress(qa, profile)
-    stage = 'window'
+    progress = Progress(qa, profile, record=evidence.record, pid=process.pid)
+    stage = 'launchEvidence'
     try:
+        evidence.record('launched', pid=process.pid, executableSha256=package['executableSha256'])
+        stage = 'window'
         window = make_window(qa, process, exe, record=evidence.record)
         stage = 'diagnostic'
         review = confirm_diagnostic(window.verify_diagnostic(package['buildIdentity']), process.pid)
