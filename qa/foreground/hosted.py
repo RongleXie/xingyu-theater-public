@@ -210,12 +210,14 @@ class Evidence:
         self.sequence = 0
         self.log = (folder / 'observation.jsonl').open('x', encoding='utf-8', buffering=1)
         session = secrets.token_hex(16)
-        self.result: dict[str, Any] = dict(schemaVersion=1, qaProtocolVersion=2, workflow=workflow, candidate=CANDIDATE,
+        self.result: dict[str, Any] = dict(schemaVersion=1, qaProtocolVersion=2,
+                           displayReadVersion=desktop_probe.DISPLAY_READ_VERSION, workflow=workflow, candidate=CANDIDATE,
                            session=session, failures=[], observedSeconds=0, sampleCount=0,
                            runtimeIdentityVerified=False, observationComplete=False,
                            normalCloseRequested=False, terminated=False,
                            progressMeasurement='persistedProgressSeconds')
-        self.record('hosted', qaProtocolVersion=2, candidate=CANDIDATE, workflow=workflow, session=session)
+        self.record('hosted', qaProtocolVersion=2, displayReadVersion=desktop_probe.DISPLAY_READ_VERSION,
+                    candidate=CANDIDATE, workflow=workflow, session=session)
 
     def record(self, kind, **fields):
         self.sequence += 1

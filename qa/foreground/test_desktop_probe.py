@@ -179,9 +179,10 @@ HOST = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='push',
             GITHUB_RUN_ID='99', GITHUB_RUN_ATTEMPT='1')
 
 
-def mode(width, height, *, bits=32, frequency=60):
-    return probe.DisplayMode(size=c.sizeof(probe.DisplayMode), width=width, height=height,
-                             bits=bits, frequency=frequency)
+def mode(width, height, *, bits=32, frequency=60, **overrides):
+    values = dict(size=c.sizeof(probe.DisplayMode), fields=0x7c0080, width=width, height=height,
+                  bits=bits, frequency=frequency)
+    return probe.DisplayMode(**dict(values, **overrides))
 
 
 class DisplaySystem:
@@ -195,6 +196,8 @@ class DisplaySystem:
         self.apply = True
         self.set_count = 0
         self.events = []
+        self.read_events = []
+        self.all_events = []
 
     def read(self, device, index, output):
         if device is not None:
@@ -217,7 +220,9 @@ class DisplaySystem:
         return status
 
     def record(self, kind, **fields):
-        self.events.append(dict(kind=kind, **fields))
+        row = dict(kind=kind, **fields)
+        self.all_events.append(row)
+        (self.read_events if kind == 'displayRead' else self.events).append(row)
 
     def open(self):
         with patch.object(probe, '_require_hosted_display'), patch.object(
@@ -338,6 +343,317 @@ class DisplayPreparationTests(unittest.TestCase):
         self.assertFalse(fake.events[-1]['modeAvailable'])
         self.assertEqual(fake.events[-1]['phase'], 'restore')
         self.assertFalse(display.summary['restored'])
+
+
+class DisplayReadTests(unittest.TestCase):
+    def restored(self, display):
+        result = display.restore()
+        self.assertIsNotNone(result)
+        assert result is not None
+        return result
+
+    def first_read(self, changes, code):
+        fake = DisplaySystem()
+        for key, value in changes.items():
+            setattr(fake.current, key, value)
+        display = fake.open()
+        with self.assertRaisesRegex(probe.DesktopUnavailable, '^' + code + '$'):
+            display.prepare()
+        self.assertIsNone(display.original)
+        self.assertIsNone(display.restore())
+        self.assertEqual(fake.events, [])
+        fake.user.ChangeDisplaySettingsExW.assert_not_called()
+        self.assertEqual(len(fake.read_events), 1)
+        return fake.read_events[0]
+
+    def test_input_capacity_is_220_even_when_output_header_is_188(self):
+        for size in (188, 220):
+            fake = DisplaySystem()
+            fake.current.size = size
+            for item in fake.modes:
+                item.size = size
+            original_read = fake.read
+            inputs = []
+
+            def read(device, index, output):
+                supplied = c.cast(output, c.POINTER(probe.DisplayMode)).contents
+                inputs.append((supplied.size, supplied.extra))
+                return original_read(device, index, output)
+
+            fake.user.EnumDisplaySettingsW.side_effect = read
+            display = fake.open()
+            display.prepare()
+            self.assertTrue(self.restored(display)['restored'])
+            self.assertTrue(inputs)
+            self.assertEqual(set(inputs), {(220, 0)})
+            accepted = [row for row in fake.read_events if row['reason'] == 'accepted']
+            self.assertTrue(accepted)
+            self.assertEqual({row['returnedSize'] for row in accepted}, {size})
+            self.assertTrue(all(row['headerSupported'] for row in accepted))
+            self.assertEqual([row['phase'] for row in fake.read_events],
+                             ['original'] + ['enumerate'] * 5 + ['ready', 'restore'])
+            self.assertEqual([row['index'] for row in fake.read_events],
+                             [0xffffffff, 0, 1, 2, 3, 4, 0xffffffff, 0xffffffff])
+
+    def test_unsupported_headers_record_raw_header_and_no_graphics_values(self):
+        for size in (0, 68, 76, 187, 189, 212, 219, 221, 65535):
+            with self.subTest(size=size):
+                row = self.first_read(dict(size=size), 'displayModeHeaderUnsupported')
+                self.assertEqual(row['returnedSize'], size)
+                self.assertEqual(row['driverExtra'], 0)
+                self.assertEqual(row['fields'], 0x7c0080)
+                self.assertEqual(row['inputSize'], 220)
+                self.assertTrue(row['querySucceeded'])
+                self.assertFalse(row['headerSupported'])
+                self.assertEqual(row['reason'], 'unsupportedHeader')
+                self.assertTrue(all(value is None for value in row['values'].values()))
+                self.assertIsNone(row['unflaggedOrientation'])
+
+    def test_driver_extra_is_rejected_without_valid_output_claim(self):
+        row = self.first_read(dict(extra=1), 'displayModeDriverExtraUnsupported')
+        self.assertEqual(row['driverExtra'], 1)
+        self.assertTrue(row['headerSupported'])
+        self.assertEqual(row['reason'], 'driverExtraUnsupported')
+        self.assertTrue(all(value is None for value in row['values'].values()))
+
+    def test_each_original_bad_numeric_branch_is_recorded_before_rejection(self):
+        for name, value, reason in [('width', 0, 'widthInvalid'), ('width', 32769, 'widthInvalid'),
+                                    ('height', 0, 'heightInvalid'), ('height', 32769, 'heightInvalid'),
+                                    ('bits', 8, 'bitsInvalid'), ('frequency', 1001, 'frequencyInvalid'),
+                                    ('orientation', 4, 'orientationInvalid')]:
+            with self.subTest(name=name, value=value):
+                row = self.first_read({name: value}, 'invalidDisplayMode')
+                self.assertEqual(row['reason'], reason)
+                self.assertEqual(row['values'][name], value)
+                self.assertEqual(row['phase'], 'original')
+
+    def test_five_required_fields_and_unknown_mask_have_distinct_reasons(self):
+        for flag in (0x40000, 0x80000, 0x100000, 0x200000, 0x400000):
+            row = self.first_read(dict(fields=0x7c0080 & ~flag), 'displayModeFieldsInvalid')
+            self.assertEqual(row['reason'], 'requiredFieldsMissing')
+            self.assertIn(None, row['values'].values())
+        row = self.first_read(dict(fields=0x7c0081), 'displayModeFieldsInvalid')
+        self.assertEqual(row['reason'], 'unsupportedFields')
+        self.assertEqual(row['fields'], 0x7c0081)
+        self.assertEqual(row['values']['width'], 1024)
+
+    def test_flagged_members_must_fit_the_returned_header(self):
+        for flag, member in ((0x8000000, 'panWidth'), (0x10000000, 'panHeight')):
+            row = self.first_read(dict(size=188, fields=0x7c0080 | flag), 'displayModeFieldsInvalid')
+            self.assertEqual(row['reason'], 'fieldsOutsideHeader')
+            self.assertIsNone(row['values'][member])
+        fake = DisplaySystem()
+        fake.current = mode(1920, 1080, fields=0x387e00a0, panWidth=1920, panHeight=1080)
+        display = fake.open()
+        display.prepare()
+        self.assertTrue(self.restored(display)['restored'])
+        self.assertEqual(fake.read_events[0]['values']['panHeight'], 1080)
+
+    def test_unflagged_orientation_is_only_valid_when_zero(self):
+        fake = DisplaySystem()
+        fake.current = mode(1920, 1080, size=188, fields=0x7c0000)
+        display = fake.open()
+        self.assertEqual(display.prepare()['original']['orientation'], 0)
+        display.restore()
+        self.assertIsNone(fake.read_events[0]['values']['orientation'])
+        self.assertEqual(fake.read_events[0]['unflaggedOrientation'], 0)
+        row = self.first_read(dict(fields=0x7c0000, orientation=1), 'invalidDisplayMode')
+        self.assertEqual(row['reason'], 'orientationUnflagged')
+        self.assertIsNone(row['values']['orientation'])
+        self.assertEqual(row['unflaggedOrientation'], 1)
+
+    def test_optional_fixed_output_is_validated_when_flagged(self):
+        row = self.first_read(dict(fields=0x207c0080, fixedOutput=3), 'invalidDisplayMode')
+        self.assertEqual(row['reason'], 'fixedOutputInvalid')
+        self.assertEqual(row['values']['fixedOutput'], 3)
+
+    def test_unflagged_fixed_output_is_only_valid_when_zero(self):
+        row = self.first_read(dict(fixedOutput=1), 'invalidDisplayMode')
+        self.assertEqual(row['reason'], 'fixedOutputUnflagged')
+        self.assertIsNone(row['values']['fixedOutput'])
+        self.assertEqual(row['unflaggedFixedOutput'], 1)
+
+    def test_query_failure_and_native_exception_do_not_report_initialized_header(self):
+        for error in (None, OSError('private path and driver detail'), c.ArgumentError('private argument')):
+            fake = DisplaySystem()
+            fake.user.EnumDisplaySettingsW.side_effect = error
+            fake.user.EnumDisplaySettingsW.return_value = False
+            display = fake.open()
+            code = 'currentDisplayUnavailable' if error is None else 'displayModeQueryFailed'
+            with self.subTest(error=type(error).__name__), self.assertRaisesRegex(probe.DesktopUnavailable, code):
+                display.prepare()
+            row = fake.read_events[0]
+            self.assertFalse(row['querySucceeded'])
+            self.assertFalse(row['headerSupported'])
+            self.assertEqual(row['reason'], 'unavailable' if error is None else 'nativeQueryFailed')
+            self.assertTrue(all(row[key] is None for key in ('returnedSize', 'driverExtra', 'fields')))
+            self.assertTrue(all(value is None for value in row['values'].values()))
+            self.assertNotIn('private', json.dumps(row))
+            fake.user.ChangeDisplaySettingsExW.assert_not_called()
+
+    def test_enumeration_rejection_precedes_selection_and_restore_still_reads_original(self):
+        fake = DisplaySystem()
+        fake.modes[1].height = 0
+        display = fake.open()
+        with self.assertRaisesRegex(probe.DesktopUnavailable, '^invalidDisplayMode$'):
+            display.prepare()
+        self.assertEqual([(row['phase'], row['index'], row['reason']) for row in fake.read_events],
+                         [('original', 0xffffffff, 'accepted'), ('enumerate', 0, 'accepted'),
+                          ('enumerate', 1, 'heightInvalid')])
+        self.assertEqual([row['phase'] for row in fake.events], ['original'])
+        self.assertTrue(self.restored(display)['restored'])
+        self.assertEqual(fake.read_events[-1]['phase'], 'restore')
+        fake.user.ChangeDisplaySettingsExW.assert_not_called()
+
+    def test_changed_mode_has_no_restore_success_when_readback_header_is_invalid(self):
+        fake = DisplaySystem()
+        display = fake.open()
+        display.prepare()
+        fake.restore_status = -1
+        fake.current.size = 212
+        with self.assertRaisesRegex(probe.DesktopUnavailable, '^displayModeHeaderUnsupported$'):
+            display.restore()
+        self.assertEqual(fake.read_events[-1]['phase'], 'restore')
+        self.assertFalse(display.summary['restored'])
+        self.assertNotIn('restore', [row['phase'] for row in fake.events])
+
+    def test_zero_and_default_frequency_remain_accepted(self):
+        for frequency in (0, 1, 1000):
+            fake = DisplaySystem()
+            fake.current = mode(1920, 1080, frequency=frequency)
+            display = fake.open()
+            display.prepare()
+            self.assertTrue(self.restored(display)['restored'])
+            self.assertEqual(fake.read_events[0]['values']['frequency'], frequency)
+
+    def test_short_output_does_not_publish_bytes_after_its_declared_boundary(self):
+        fake = DisplaySystem()
+        for item in [fake.current, *fake.modes]:
+            item.size = 188
+        inputs = []
+
+        def read(device, index, output):
+            incoming = c.cast(output, c.POINTER(probe.DisplayMode)).contents
+            inputs.append((incoming.size, incoming.extra))
+            target = fake.current if index == 0xffffffff else fake.modes[index] if index < len(fake.modes) else None
+            c.memset(output, 0xa5, 220)
+            if target is None:
+                return False
+            c.memmove(output, c.byref(target), 188)
+            return True
+
+        fake.user.EnumDisplaySettingsW.side_effect = read
+        display = fake.open()
+        display.prepare()
+        self.assertTrue(self.restored(display)['restored'])
+        self.assertEqual(set(inputs), {(220, 0)})
+        for row in fake.read_events:
+            self.assertIsNone(row['values']['panWidth'])
+            self.assertIsNone(row['values']['panHeight'])
+        self.assertTrue(all(row['reason'] in ('accepted', 'unavailable') for row in fake.read_events))
+
+    def test_success_without_any_output_does_not_accept_initialized_bytes(self):
+        fake = DisplaySystem()
+        fake.user.EnumDisplaySettingsW.side_effect = None
+        fake.user.EnumDisplaySettingsW.return_value = True
+        display = fake.open()
+        with self.assertRaisesRegex(probe.DesktopUnavailable, '^displayModeFieldsInvalid$'):
+            display.prepare()
+        row = fake.read_events[0]
+        self.assertEqual(row['returnedSize'], 220)
+        self.assertEqual(row['fields'], 0)
+        self.assertEqual(row['reason'], 'requiredFieldsMissing')
+        self.assertTrue(all(value is None for value in row['values'].values()))
+        self.assertIsNone(display.original)
+        fake.user.ChangeDisplaySettingsExW.assert_not_called()
+
+    def test_missing_flag_preserves_buffer_numbers_separately_from_valid_values(self):
+        row = self.first_read(dict(fields=0x7c0080 & ~0x80000), 'displayModeFieldsInvalid')
+        self.assertEqual(row['reason'], 'requiredFieldsMissing')
+        self.assertEqual(row['bufferValues']['width'], 1024)
+        self.assertIsNone(row['values']['width'])
+        self.assertEqual(row['bufferValues']['height'], row['values']['height'])
+        for changes, code in [(dict(size=0), 'displayModeHeaderUnsupported'),
+                              (dict(size=212), 'displayModeHeaderUnsupported'),
+                              (dict(extra=1), 'displayModeDriverExtraUnsupported')]:
+            row = self.first_read(changes, code)
+            self.assertTrue(all(value is None for value in row['bufferValues'].values()))
+
+    def test_ready_readback_verifies_requested_position_and_fixed_output(self):
+        for member, flag in (('x', 0x20), ('y', 0x20), ('fixedOutput', 0x20000000)):
+            for missing in (False, True):
+                with self.subTest(member=member, missing=missing):
+                    fake = DisplaySystem()
+                    fake.modes[2].fields |= flag
+                    if member == 'fixedOutput':
+                        fake.modes[2].fixedOutput = 1
+                    read = fake.read
+
+                    def mismatch(device, index, output):
+                        if index == 0xffffffff and fake.set_count == 1:
+                            if missing:
+                                fake.current.fields &= ~flag
+                                if member == 'fixedOutput':
+                                    fake.current.fixedOutput = 0
+                            else:
+                                setattr(fake.current, member, getattr(fake.current, member) + 1)
+                        return read(device, index, output)
+
+                    fake.user.EnumDisplaySettingsW.side_effect = mismatch
+                    display = fake.open()
+                    with self.assertRaisesRegex(probe.DesktopUnavailable, '^displayModeNotApplied$'):
+                        display.prepare()
+                    self.assertEqual(fake.read_events[-1]['phase'], 'ready')
+                    self.assertEqual(fake.read_events[-1]['reason'], 'accepted')
+                    self.assertNotIn('ready', [row['phase'] for row in fake.events])
+                    self.assertTrue(self.restored(display)['restored'])
+
+    def test_restore_readback_verifies_original_position_and_fixed_output(self):
+        for member, flag in (('x', 0x20), ('y', 0x20), ('fixedOutput', 0x20000000)):
+            for missing in (False, True):
+                with self.subTest(member=member, missing=missing):
+                    fake = DisplaySystem()
+                    fake.current.fields |= flag
+                    if member == 'fixedOutput':
+                        fake.current.fixedOutput = 1
+                    display = fake.open()
+                    display.prepare()
+                    read = fake.read
+
+                    def mismatch(device, index, output):
+                        if index == 0xffffffff and fake.set_count == 2:
+                            if missing:
+                                fake.current.fields &= ~flag
+                                if member == 'fixedOutput':
+                                    fake.current.fixedOutput = 0
+                            else:
+                                setattr(fake.current, member, getattr(fake.current, member) + 1)
+                        return read(device, index, output)
+
+                    fake.user.EnumDisplaySettingsW.side_effect = mismatch
+                    with self.assertRaisesRegex(probe.DesktopUnavailable, '^displayRestoreFailed$'):
+                        display.restore()
+                    self.assertEqual(fake.read_events[-1]['phase'], 'restore')
+                    self.assertEqual(fake.read_events[-1]['reason'], 'accepted')
+                    self.assertFalse(display.summary['restored'])
+
+    def test_measurement_and_reserved_values_do_not_define_mode_equality(self):
+        fake = DisplaySystem()
+        for item in (fake.current, fake.modes[2]):
+            item.fields |= 0x18020000
+            item.logPixels, item.panWidth, item.panHeight = 96, item.width, item.height
+        read = fake.read
+
+        def measurements(device, index, output):
+            if index == 0xffffffff and fake.set_count > 0:
+                fake.current.logPixels = 120
+                fake.current.panWidth = fake.current.panHeight = 0
+            return read(device, index, output)
+
+        fake.user.EnumDisplaySettingsW.side_effect = measurements
+        display = fake.open()
+        display.prepare()
+        self.assertTrue(self.restored(display)['restored'])
 
 
 if __name__ == '__main__':

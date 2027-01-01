@@ -173,6 +173,82 @@ def _mode_fields(mode: DisplayMode) -> dict[str, int]:
             ('width', 'height', 'bits', 'frequency', 'orientation', 'flags')}
 
 
+def _mode_matches(actual: DisplayMode, expected: DisplayMode) -> bool:
+    if _mode_fields(actual) != _mode_fields(expected):
+        return False
+    # Verify settings explicitly requested by the reference mode. LogPixels is
+    # a measurement, and panning members are reserved for system use.
+    return all(not expected.fields & flag or actual.fields & flag
+               and getattr(actual, name) == getattr(expected, name)
+               for name, flag in (('x', 0x20), ('y', 0x20), ('fixedOutput', 0x20000000)))
+
+
+DISPLAY_READ_VERSION = 1
+# EnumDisplaySettingsW receives the full 220-byte allocation. The 188-byte
+# declaration is also observed by the original ReactOS API compatibility test.
+# Accept these two layouts only, with no driver-private tail.
+_OUTPUT_SIZES = (188, 220)
+_REQUIRED_FIELDS = 0x7c0000
+_READ_FIELDS = (('x', 0x20), ('y', 0x20), ('orientation', 0x80),
+                ('fixedOutput', 0x20000000), ('logPixels', 0x20000),
+                ('bits', 0x40000), ('width', 0x80000), ('height', 0x100000),
+                ('flags', 0x200000), ('frequency', 0x400000),
+                ('panWidth', 0x8000000), ('panHeight', 0x10000000))
+_KNOWN_FIELDS = 0x387e00a0
+_MEMBER_END = {entry[0]: getattr(DisplayMode, entry[0]).offset + c.sizeof(entry[1])
+               for entry in DisplayMode._fields_}
+
+
+def _read_payload(mode: DisplayMode, succeeded: bool, native_failed: bool) -> dict[str, Any]:
+    supported = succeeded and mode.size in _OUTPUT_SIZES
+    usable = supported and mode.extra == 0
+    # Buffer observations remain separate from members declared valid by dmFields.
+    buffer_values = {name: int(getattr(mode, name)) if usable and _MEMBER_END[name] <= mode.size
+                     else None for name, _ in _READ_FIELDS}
+    values = {name: int(getattr(mode, name)) if usable and mode.fields & flag
+              and _MEMBER_END[name] <= mode.size else None for name, flag in _READ_FIELDS}
+    unflagged = int(mode.orientation) if usable and not mode.fields & 0x80 else None
+    fixed_unflagged = int(mode.fixedOutput) if usable and not mode.fields & 0x20000000 else None
+    reason = 'accepted'
+    if not succeeded:
+        reason = 'nativeQueryFailed' if native_failed else 'unavailable'
+    elif not supported:
+        reason = 'unsupportedHeader'
+    elif mode.extra != 0:
+        reason = 'driverExtraUnsupported'
+    elif mode.fields & ~_KNOWN_FIELDS:
+        reason = 'unsupportedFields'
+    elif any(mode.fields & flag and _MEMBER_END[name] > mode.size for name, flag in _READ_FIELDS):
+        reason = 'fieldsOutsideHeader'
+    elif mode.fields & _REQUIRED_FIELDS != _REQUIRED_FIELDS:
+        reason = 'requiredFieldsMissing'
+    elif not 0 < mode.width <= 32768:
+        reason = 'widthInvalid'
+    elif not 0 < mode.height <= 32768:
+        reason = 'heightInvalid'
+    elif mode.bits not in (16, 24, 32):
+        reason = 'bitsInvalid'
+    elif mode.frequency > 1000:
+        reason = 'frequencyInvalid'
+    elif mode.fields & 0x80 and mode.orientation > 3:
+        reason = 'orientationInvalid'
+    elif unflagged not in (None, 0):
+        reason = 'orientationUnflagged'
+    elif mode.fields & 0x20000000 and mode.fixedOutput > 2:
+        reason = 'fixedOutputInvalid'
+    elif fixed_unflagged not in (None, 0):
+        reason = 'fixedOutputUnflagged'
+    # Header numbers are observations of the caller-owned buffer, even when
+    # its declaration is unsupported. They do not establish valid output.
+    # Failed queries expose none of the initialized header or graphics bytes.
+    return dict(inputSize=c.sizeof(DisplayMode), querySucceeded=succeeded,
+                returnedSize=int(mode.size) if succeeded else None,
+                driverExtra=int(mode.extra) if succeeded else None,
+                fields=int(mode.fields) if succeeded else None, headerSupported=supported,
+                bufferValues=buffer_values, values=values, unflaggedOrientation=unflagged,
+                unflaggedFixedOutput=fixed_unflagged, reason=reason)
+
+
 class DisplayPreparation:
     """Temporarily use an existing mode on one verified hosted desktop."""
 
@@ -187,14 +263,25 @@ class DisplayPreparation:
         self.changed = False
         self.summary: dict[str, Any] = {}
 
-    def _read(self, index) -> DisplayMode | None:
+    def _read(self, index, phase) -> DisplayMode | None:
         mode = DisplayMode(size=c.sizeof(DisplayMode))
-        if not self.user.EnumDisplaySettingsW(None, index, c.byref(mode)):
+        native_failed = False
+        try:
+            succeeded = bool(self.user.EnumDisplaySettingsW(None, index, c.byref(mode)))
+        except (OSError, AttributeError, c.ArgumentError):
+            succeeded, native_failed = False, True
+        payload = _read_payload(mode, succeeded, native_failed)
+        self.record('displayRead', phase=phase, index=int(index), **payload)
+        reason = payload['reason']
+        if reason == 'unavailable':
             return None
-        _require(mode.size == c.sizeof(DisplayMode) and mode.extra == 0
-                 and 0 < mode.width <= 32768 and 0 < mode.height <= 32768
-                 and mode.bits in (16, 24, 32) and mode.frequency <= 1000
-                 and mode.orientation <= 3, 'invalidDisplayMode')
+        code = {'nativeQueryFailed': 'displayModeQueryFailed',
+                'unsupportedHeader': 'displayModeHeaderUnsupported',
+                'driverExtraUnsupported': 'displayModeDriverExtraUnsupported',
+                'unsupportedFields': 'displayModeFieldsInvalid',
+                'fieldsOutsideHeader': 'displayModeFieldsInvalid',
+                'requiredFieldsMissing': 'displayModeFieldsInvalid'}.get(reason, 'invalidDisplayMode')
+        _require(reason == 'accepted', code)
         return mode
 
     def _event(self, phase, mode, status=0, *, available=True):
@@ -202,7 +289,7 @@ class DisplayPreparation:
                     changed=self.changed, modeCount=self.mode_count, modeAvailable=available)
 
     def prepare(self):
-        original = self._read(0xffffffff)  # ENUM_CURRENT_SETTINGS
+        original = self._read(0xffffffff, 'original')  # ENUM_CURRENT_SETTINGS
         if original is None:
             raise DesktopUnavailable('currentDisplayUnavailable')
         self.original = original
@@ -210,7 +297,7 @@ class DisplayPreparation:
         self._event('original', original)
         modes = []
         for index in range(512):
-            mode = self._read(index)
+            mode = self._read(index, 'enumerate')
             if mode is None:
                 break
             modes.append(mode)
@@ -243,8 +330,8 @@ class DisplayPreparation:
             status = self.user.ChangeDisplaySettingsExW(None, c.byref(selected), None, 4, None)
             self._event('set', selected, status)  # CDS_FULLSCREEN, no registry persistence
             _require(status == 0, 'displayModeSetFailed')
-        current = self._read(0xffffffff)
-        _require(current is not None and _mode_fields(current) == _mode_fields(selected),
+        current = self._read(0xffffffff, 'ready')
+        _require(current is not None and _mode_matches(current, selected),
                  'displayModeNotApplied')
         self._event('ready', current)
         return dict(self.summary)
@@ -255,11 +342,11 @@ class DisplayPreparation:
         status = 0
         if self.attempted:
             status = self.user.ChangeDisplaySettingsExW(None, c.byref(self.original), None, 4, None)
-        current = self._read(0xffffffff)
+        current = self._read(0xffffffff, 'restore')
         self._event('restore', current if current is not None else self.original,
                     status if current is not None else -1, available=current is not None)
         _require(status == 0 and current is not None
-                 and _mode_fields(current) == _mode_fields(self.original), 'displayRestoreFailed')
+                 and _mode_matches(current, self.original), 'displayRestoreFailed')
         self.summary['restored'] = True
         return dict(self.summary)
 

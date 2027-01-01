@@ -329,6 +329,56 @@ class HostedTests(unittest.TestCase):
         proc.terminate.assert_not_called()
         proc.kill.assert_not_called()
 
+    def test_display_read_subversion_is_bound_in_both_hosted_and_result(self):
+        evidence = h.Evidence(self.root / 'evidence', WORKFLOW)
+        self.addCleanup(evidence.log.close)
+        with contextlib.redirect_stdout(io.StringIO()):
+            evidence.fail('displayPreparation', h.desktop_probe.DesktopUnavailable('displayModeHeaderUnsupported'))
+            self.assertEqual(evidence.finish(), 1)
+        rows = [json.loads(line) for line in (evidence.folder / 'observation.jsonl').read_text().splitlines()]
+        result = json.loads((evidence.folder / 'result.json').read_text())
+        self.assertEqual(rows[0]['displayReadVersion'], 1)
+        self.assertEqual(result['displayReadVersion'], 1)
+        self.assertEqual(rows[0]['qaProtocolVersion'], 2)
+        self.assertEqual(result['qaProtocolVersion'], 2)
+
+    def test_first_read_numeric_failure_survives_without_launch_or_observation(self):
+        from test_desktop_probe import DisplaySystem
+
+        fake = DisplaySystem()
+        fake.current.size = 212
+        display = fake.open()
+        package = dict(executableSha256='1' * 64, buildInfoSha256='2' * 64, buildIdentity={})
+        h.write_json(self.root / 'verified.json',
+                     dict(candidate=h.CANDIDATE, workflow=WORKFLOW, archiveSha256=h.ARCHIVE_SHA))
+        evidence = h.Evidence(self.root / 'evidence', WORKFLOW)
+        self.addCleanup(evidence.log.close)
+        display.record = evidence.record
+        with patch.object(h, 'os') as environment, patch.object(h.desktop_probe, 'require_interactive',
+                return_value=dict(interactive=True)), patch.object(h, 'unpack'), \
+                patch.dict(sys.modules, {'check_release': SimpleNamespace()}), \
+                patch.object(h, 'package_info', return_value=package), patch.object(h, 'verify_zip'), \
+                patch.object(h.desktop_probe, 'DisplayPreparation', return_value=display), \
+                patch.object(h.subprocess, 'Popen') as launch, patch.object(h, 'exercise') as exercise, \
+                contextlib.redirect_stdout(io.StringIO()):
+            environment.name, environment.environ = 'nt', HOST
+            environment.getenv.side_effect = HOST.get
+            h.run(self.root, evidence)
+            self.assertEqual(evidence.finish(), 1)
+        rows = [json.loads(line) for line in (evidence.folder / 'observation.jsonl').read_text().splitlines()]
+        read, = [row for row in rows if row['kind'] == 'displayRead']
+        self.assertEqual(read['returnedSize'], 212)
+        self.assertEqual(read['reason'], 'unsupportedHeader')
+        self.assertTrue(all(value is None for value in read['values'].values()))
+        self.assertEqual(evidence.result['failure'],
+                         dict(stage='displayPreparation', code='displayModeHeaderUnsupported'))
+        self.assertEqual(evidence.result['observedSeconds'], 0)
+        self.assertEqual(evidence.result['sampleCount'], 0)
+        self.assertNotIn('pid', evidence.result)
+        launch.assert_not_called()
+        exercise.assert_not_called()
+        fake.user.ChangeDisplaySettingsExW.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()
