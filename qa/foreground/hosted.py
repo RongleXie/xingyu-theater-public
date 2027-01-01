@@ -10,6 +10,7 @@ import secrets
 import subprocess
 import sys
 import time
+from typing import Any
 from zipfile import ZipFile
 
 import desktop_probe
@@ -209,12 +210,12 @@ class Evidence:
         self.sequence = 0
         self.log = (folder / 'observation.jsonl').open('x', encoding='utf-8', buffering=1)
         session = secrets.token_hex(16)
-        self.result = dict(schemaVersion=1, workflow=workflow, candidate=CANDIDATE,
+        self.result: dict[str, Any] = dict(schemaVersion=1, qaProtocolVersion=2, workflow=workflow, candidate=CANDIDATE,
                            session=session, failures=[], observedSeconds=0, sampleCount=0,
                            runtimeIdentityVerified=False, observationComplete=False,
                            normalCloseRequested=False, terminated=False,
                            progressMeasurement='persistedProgressSeconds')
-        self.record('hosted', candidate=CANDIDATE, workflow=workflow, session=session)
+        self.record('hosted', qaProtocolVersion=2, candidate=CANDIDATE, workflow=workflow, session=session)
 
     def record(self, kind, **fields):
         self.sequence += 1
@@ -245,7 +246,8 @@ class Evidence:
         data = self.result
         passed = (not data['failures'] and data['observationComplete'] and
                   data['runtimeIdentityVerified'] and data['normalCloseRequested'] and
-                  data.get('exitValidated') is True and data.get('packageRechecked') is True)
+                  data.get('exitValidated') is True and data.get('packageRechecked') is True
+                  and data.get('displayPreparation', {}).get('restored') is True)
         data.update(passed=passed, failure=next(iter(data['failures']), None))
         self.record('result', passed=passed, failure=data['failure'],
                     observedSeconds=data['observedSeconds'], sampleCount=data['sampleCount'])
@@ -297,7 +299,7 @@ def exercise(qa, make_window, process, exe, profile, evidence):
     progress = Progress(qa, profile)
     stage = 'window'
     try:
-        window = make_window(qa, process, exe)
+        window = make_window(qa, process, exe, record=evidence.record)
         stage = 'diagnostic'
         review = confirm_diagnostic(window.verify_diagnostic(package['buildIdentity']), process.pid)
         window.require_foreground()
@@ -344,12 +346,26 @@ def run(root, evidence):
     import check_release as qa
     from window import Window
 
-    exe = folder / EXE
-    profile.mkdir()
-    process = subprocess.Popen([str(exe), '--local'], cwd=folder, env=child_environment(profile),
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL)
-    exercise(qa, Window, process, exe, profile, evidence)
+    display = desktop_probe.DisplayPreparation(evidence.record)
+    stage = 'displayPreparation'
+    try:
+        evidence.result['displayPreparation'] = display.prepare()
+        stage = 'launch'
+        exe = folder / EXE
+        profile.mkdir()
+        process = subprocess.Popen([str(exe), '--local'], cwd=folder, env=child_environment(profile),
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL)
+        exercise(qa, Window, process, exe, profile, evidence)
+    except Exception as error:
+        evidence.fail(stage, error)
+    finally:
+        try:
+            restored = display.restore()
+            if restored is not None:
+                evidence.result['displayPreparation'] = restored
+        except Exception as error:
+            evidence.fail('displayRestore', error)
     try:
         verify_zip(archive)
         after = package_info(folder)

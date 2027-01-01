@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import time
+from typing import Any, Callable
 
 
 WIDTH, HEIGHT = 1264, 681
@@ -118,14 +119,28 @@ def _matches(left, right):
 
 
 class Window:
-    def __init__(self, qa, process, executable):
+    def __init__(self, qa, process, executable, *, record: Callable[..., Any] | None = None):
         require(os.name == 'nt' and os.getenv('GITHUB_ACTIONS') == 'true'
                 and os.getenv('FOREGROUND_RUNNER') == 'github-hosted', 'hostedWindowRequired')
         self.qa, self.process = qa, process
+        self.record = record
+        self.resize_requested = False
         self.user = qa.user
-        self.kernel, self.gdi = c.WinDLL('kernel32'), c.WinDLL('gdi32')
-        _bind(self.user, self.kernel, self.gdi)
+        try:
+            self.kernel, self.gdi = c.WinDLL('kernel32'), c.WinDLL('gdi32')
+            _bind(self.user, self.kernel, self.gdi)
+            self._initialize(executable)
+        except Exception as error:
+            try:
+                self._preparation_event('failed')
+            except Exception:
+                raise error from None
+            raise
+
+    def _initialize(self, executable):
+        qa, process = self.qa, self.process
         self._verify_image(executable)
+        views = []
         for _ in range(120):
             require(process.poll() is None, 'processExitedBeforeReady')
             views = [(top, child) for top in qa.windows(process) for child in qa.windows(process, top)]
@@ -163,6 +178,8 @@ class Window:
         return rect.right - rect.left, rect.bottom - rect.top
 
     def _prepare_size(self):
+        self._preparation_event('initial')
+        self._check_view()
         require(self.user.GetForegroundWindow() == self.top, 'initialForegroundUnavailable')
         require(self.user.GetDpiForWindow(self.view) == 96, 'unsupportedWindowDpi')
         width, height = self._size()
@@ -170,11 +187,43 @@ class Window:
             frame = Rect()
             require(self.user.GetWindowRect(self.top, c.byref(frame)), 'frameSizeUnavailable')
             # Resize only the child application's frame, without activating or moving it.
+            self.resize_requested = True
             require(self.user.SetWindowPos(self.top, None, 0, 0,
                                            frame.right - frame.left + WIDTH - width,
                                            frame.bottom - frame.top + HEIGHT - height,
                                            0x16), 'frameResizeFailed')
-            time.sleep(.3)
+        deadline = time.monotonic() + 5
+        while True:
+            self._check_view()
+            sample = self._preparation_event('waiting')
+            require(sample['foreground'], 'foregroundLost')
+            require(sample['dpi'] == 96, 'unsupportedWindowDpi')
+            require(time.monotonic() <= deadline, 'windowSizeTimeout')
+            if (sample['width'], sample['height']) == (WIDTH, HEIGHT):
+                self._preparation_event('ready')
+                return
+            require(time.monotonic() < deadline, 'windowSizeTimeout')
+            time.sleep(.1)
+
+    def _preparation_event(self, phase):
+        values = dict(pid=self.process.pid, width=-1, height=-1, dpi=0,
+                      foreground=False, viewValid=False, clientSizeAvailable=False, dpiAvailable=False,
+                      resizeRequested=self.resize_requested)
+        try:
+            self._check_view()
+            values['viewValid'] = True
+            width, height = self._size()
+            values.update(width=width, height=height, clientSizeAvailable=True)
+            dpi = int(self.user.GetDpiForWindow(self.view))
+            values.update(dpi=dpi, dpiAvailable=dpi > 0,
+                          foreground=self.user.GetForegroundWindow() == self.top)
+        except Exception:
+            # Never query another process's view or include native exception text.
+            if phase != 'failed':
+                raise
+        if self.record is not None:
+            self.record('windowPreparation', phase=phase, **values)
+        return values
 
     def require_foreground(self):
         self._check_view()

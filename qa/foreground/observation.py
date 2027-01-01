@@ -1,6 +1,7 @@
 """Measure saved playback progress for a single verified foreground process."""
 import math
 import time
+from typing import Any, cast
 
 
 DURATION = 1800
@@ -43,7 +44,7 @@ def _include(periods, elapsed, metrics):
 def observe(pid, owner, checkpoint, read_progress, require_foreground,
             read_metrics, rewind, record, *, clock=time.monotonic, sleep=time.sleep):
     """Observe once. The caller verifies identity, starts playback and owns exit."""
-    result = dict(pid=pid if _positive(pid) else None, owner=owner if _positive(owner) else None,
+    result: dict[str, Any] = dict(pid=pid if _positive(pid) else None, owner=owner if _positive(owner) else None,
                   durationRequested=DURATION, observationComplete=False,
                   observedSeconds=0.0, sampleCount=0, rewinds=0, periods=[],
                   lastProgress=checkpoint if _positive(checkpoint) else None,
@@ -102,7 +103,7 @@ def observe(pid, owner, checkpoint, read_progress, require_foreground,
             break
         reading = call('progressReadFailed', read_progress)
         require(type(reading) is tuple and len(reading) == 2, 'invalidProgressReading')
-        saved_owner, current = reading
+        saved_owner, current = cast(tuple[int, int], reading)
         require(_positive(saved_owner) and saved_owner == owner, 'progressOwnerChanged')
         require(_positive(current), 'unexpectedCompletionOrLostProgress')
         raw = call('resourceReadFailed', read_metrics)

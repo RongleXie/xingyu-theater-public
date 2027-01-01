@@ -5,6 +5,8 @@ This read-only snapshot cannot establish isolation or sustained foreground use.
 import ctypes as c
 import json
 import os
+import re
+from typing import Any, Callable
 
 
 DWORD = c.c_uint32
@@ -123,6 +125,143 @@ def main():
         return 1
     print(json.dumps(result))
     return 0
+
+
+class DisplayMode(c.Structure):
+    # Fixed UTF-16 fields keep DEVMODEW layout independent of the test host.
+    _fields_ = [('device', c.c_uint16 * 32), ('spec', c.c_uint16),
+                ('driver', c.c_uint16), ('size', c.c_uint16), ('extra', c.c_uint16),
+                ('fields', DWORD), ('x', c.c_int32), ('y', c.c_int32),
+                ('orientation', DWORD), ('fixedOutput', DWORD),
+                ('color', c.c_int16), ('duplex', c.c_int16), ('resolution', c.c_int16),
+                ('tt', c.c_int16), ('collate', c.c_int16), ('form', c.c_uint16 * 32),
+                ('logPixels', c.c_uint16), ('bits', DWORD), ('width', DWORD),
+                ('height', DWORD), ('flags', DWORD), ('frequency', DWORD),
+                ('icmMethod', DWORD), ('icmIntent', DWORD), ('media', DWORD),
+                ('dither', DWORD), ('reserved1', DWORD), ('reserved2', DWORD),
+                ('panWidth', DWORD), ('panHeight', DWORD)]
+
+
+def _require_hosted_display():
+    expected = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='push',
+                    GITHUB_REPOSITORY='RongleXie/xingyu-theater-public',
+                    GITHUB_REPOSITORY_ID='1498903163',
+                    GITHUB_REF='refs/heads/qa/v6-foreground-12-31',
+                    FOREGROUND_RUNNER='github-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64')
+    _require(os.name == 'nt' and all(os.getenv(k) == v for k, v in expected.items())
+             and re.fullmatch('[0-9a-f]{40}', os.getenv('GITHUB_SHA', ''))
+             and all(re.fullmatch('[1-9][0-9]{0,19}', os.getenv(k, ''))
+                     for k in ('GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT'))
+             and not os.getenv('GH_TOKEN') and not os.getenv('GITHUB_TOKEN'),
+             'hostedDisplayRequired')
+
+
+def _display_library():
+    # Eligibility must be established before native display APIs are loaded.
+    _require_hosted_display()
+    user = c.WinDLL('user32')
+    user.EnumDisplaySettingsW.argtypes = (c.c_wchar_p, DWORD, c.POINTER(DisplayMode))
+    user.EnumDisplaySettingsW.restype = BOOL
+    user.ChangeDisplaySettingsExW.argtypes = (
+        c.c_wchar_p, c.POINTER(DisplayMode), HANDLE, DWORD, c.c_void_p)
+    user.ChangeDisplaySettingsExW.restype = c.c_int32
+    return user
+
+
+def _mode_fields(mode: DisplayMode) -> dict[str, int]:
+    return {key: int(getattr(mode, key)) for key in
+            ('width', 'height', 'bits', 'frequency', 'orientation', 'flags')}
+
+
+class DisplayPreparation:
+    """Temporarily use an existing mode on one verified hosted desktop."""
+
+    def __init__(self, record: Callable[..., Any]):
+        _require_hosted_display()
+        self.user = _display_library()
+        self.record = record
+        self.original: DisplayMode | None = None
+        self.selected: DisplayMode | None = None
+        self.mode_count = 0
+        self.attempted = False
+        self.changed = False
+        self.summary: dict[str, Any] = {}
+
+    def _read(self, index) -> DisplayMode | None:
+        mode = DisplayMode(size=c.sizeof(DisplayMode))
+        if not self.user.EnumDisplaySettingsW(None, index, c.byref(mode)):
+            return None
+        _require(mode.size == c.sizeof(DisplayMode) and mode.extra == 0
+                 and 0 < mode.width <= 32768 and 0 < mode.height <= 32768
+                 and mode.bits in (16, 24, 32) and mode.frequency <= 1000
+                 and mode.orientation <= 3, 'invalidDisplayMode')
+        return mode
+
+    def _event(self, phase, mode, status=0, *, available=True):
+        self.record('displayMode', phase=phase, **_mode_fields(mode), status=int(status),
+                    changed=self.changed, modeCount=self.mode_count, modeAvailable=available)
+
+    def prepare(self):
+        original = self._read(0xffffffff)  # ENUM_CURRENT_SETTINGS
+        if original is None:
+            raise DesktopUnavailable('currentDisplayUnavailable')
+        self.original = original
+        self.summary['original'] = _mode_fields(original)
+        self._event('original', original)
+        modes = []
+        for index in range(512):
+            mode = self._read(index)
+            if mode is None:
+                break
+            modes.append(mode)
+        else:
+            raise DesktopUnavailable('displayEnumerationLimit')
+        self.mode_count = len(modes)
+        _require(self.mode_count > 0, 'displayModesUnavailable')
+        # Leave room for the existing 1264x681 client and its frame/taskbar.
+        def suitable(mode: DisplayMode):
+            return mode.width >= 1280 and mode.height >= 800 and mode.bits == original.bits
+
+        if suitable(original):
+            selected = original
+        else:
+            choices = [mode for mode in modes if suitable(mode)]
+            _require(choices, 'targetDisplayModeUnavailable')
+            selected = min(choices, key=lambda mode: (
+                mode.width * mode.height, mode.width, mode.height,
+                abs(mode.frequency - original.frequency), mode.frequency))
+        self.selected = selected
+        self.changed = _mode_fields(selected) != _mode_fields(original)
+        self.summary.update(prepared=_mode_fields(selected), changed=self.changed,
+                            modeCount=self.mode_count, restored=False)
+        self._event('selected', selected)
+        if self.changed:
+            status = self.user.ChangeDisplaySettingsExW(None, c.byref(selected), None, 2, None)
+            self._event('test', selected, status)  # CDS_TEST, no writes
+            _require(status == 0, 'displayModeTestFailed')
+            self.attempted = True
+            status = self.user.ChangeDisplaySettingsExW(None, c.byref(selected), None, 4, None)
+            self._event('set', selected, status)  # CDS_FULLSCREEN, no registry persistence
+            _require(status == 0, 'displayModeSetFailed')
+        current = self._read(0xffffffff)
+        _require(current is not None and _mode_fields(current) == _mode_fields(selected),
+                 'displayModeNotApplied')
+        self._event('ready', current)
+        return dict(self.summary)
+
+    def restore(self):
+        if self.original is None:
+            return None
+        status = 0
+        if self.attempted:
+            status = self.user.ChangeDisplaySettingsExW(None, c.byref(self.original), None, 4, None)
+        current = self._read(0xffffffff)
+        self._event('restore', current if current is not None else self.original,
+                    status if current is not None else -1, available=current is not None)
+        _require(status == 0 and current is not None
+                 and _mode_fields(current) == _mode_fields(self.original), 'displayRestoreFailed')
+        self.summary['restored'] = True
+        return dict(self.summary)
 
 
 if __name__ == '__main__':

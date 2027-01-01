@@ -1,0 +1,9 @@
+{
+  "include": [
+    "*.py"
+  ],
+  "extraPaths": [
+    "../../app/tool"
+  ],
+  "pythonVersion": "3.10"
+}

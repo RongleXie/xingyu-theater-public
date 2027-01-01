@@ -4,9 +4,11 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
+from typing import Any
 import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
@@ -31,7 +33,7 @@ class HostedTests(unittest.TestCase):
         self.run_info = dict(id=int(h.RUN), run_attempt=int(h.ATTEMPT), head_sha=h.COMMIT,
                              status='completed', conclusion='success',
                              repository={'full_name': h.REPO}, head_repository={'full_name': h.REPO})
-        self.artifact = dict(id=int(h.ARTIFACT), name='windows-x64', expired=False,
+        self.artifact: dict[str, Any] = dict(id=int(h.ARTIFACT), name='windows-x64', expired=False,
                              size_in_bytes=h.ARCHIVE_SIZE, digest='sha256:' + h.ARCHIVE_SHA,
                              workflow_run=dict(id=int(h.RUN), head_sha=h.COMMIT,
                                                head_branch='feat/v6-public-12-30',
@@ -185,8 +187,9 @@ class HostedTests(unittest.TestCase):
                                           buildIdentity={})
         with patch.object(h.observation, 'observe', side_effect=simulate_clock), \
                 contextlib.redirect_stdout(io.StringIO()):
-            h.exercise(qa, lambda *args: win, proc, self.root / 'unused', profile, evidence)
+            h.exercise(qa, lambda *args, **kwargs: win, proc, self.root / 'unused', profile, evidence)
             evidence.result['packageRechecked'] = rechecked
+            evidence.result['displayPreparation'] = dict(restored=True)
             status = evidence.finish()
         self.assertIs(qa.time, time)
         self.assertIs(qa.post, original_post)
@@ -244,6 +247,87 @@ class HostedTests(unittest.TestCase):
     def test_missing_package_recheck_rejected(self):
         result, _ = self.simulate(rechecked=False)
         self.assertFalse(result['passed'])
+
+    def orchestrate(self, *, prepare_error=None, exercise_error=None, restore_error=None):
+        package = dict(executableSha256='1' * 64, buildInfoSha256='2' * 64, buildIdentity={})
+        h.write_json(self.root / 'verified.json',
+                     dict(candidate=h.CANDIDATE, workflow=WORKFLOW, archiveSha256=h.ARCHIVE_SHA))
+        evidence = h.Evidence(self.root / 'evidence', WORKFLOW)
+        self.addCleanup(evidence.log.close)
+        display = Mock()
+        display.prepare.return_value = dict(restored=False, changed=True)
+        display.restore.return_value = dict(restored=True, changed=True)
+        display.prepare.side_effect, display.restore.side_effect = prepare_error, restore_error
+        with patch.object(h, 'os') as environment, patch.object(h.desktop_probe, 'require_interactive',
+                return_value=dict(interactive=True)), patch.object(h, 'unpack'), \
+                patch.dict(sys.modules, {'check_release': SimpleNamespace()}), \
+                patch.object(h, 'package_info', return_value=package), patch.object(h, 'verify_zip'), \
+                patch.object(h.desktop_probe, 'DisplayPreparation', return_value=display), \
+                patch.object(h.subprocess, 'Popen') as launch, \
+                patch.object(h, 'exercise', side_effect=exercise_error) as exercise, \
+                contextlib.redirect_stdout(io.StringIO()):
+            environment.name, environment.environ = 'nt', HOST
+            environment.getenv.side_effect = HOST.get
+            h.run(self.root, evidence)
+        return evidence, display, launch, exercise
+
+    def test_display_restored_in_finally_after_exercise(self):
+        evidence, display, launch, exercise = self.orchestrate()
+        display.prepare.assert_called_once_with()
+        display.restore.assert_called_once_with()
+        launch.assert_called_once()
+        exercise.assert_called_once()
+        self.assertEqual(evidence.result['displayPreparation'], dict(restored=True, changed=True))
+        self.assertTrue(evidence.result['packageRechecked'])
+        self.assertEqual(evidence.result['failures'], [])
+
+    def test_prepare_failure_prevents_launch_and_still_restores(self):
+        evidence, display, launch, exercise = self.orchestrate(
+            prepare_error=h.desktop_probe.DesktopUnavailable('displayModeSetFailed'))
+        launch.assert_not_called()
+        exercise.assert_not_called()
+        display.restore.assert_called_once_with()
+        self.assertEqual(evidence.result['failures'], [dict(stage='displayPreparation', code='displayModeSetFailed')])
+
+    def test_restore_failure_preserves_primary_error_and_never_passes(self):
+        evidence, display, _, _ = self.orchestrate(
+            exercise_error=h.Refused('firstProblem'),
+            restore_error=h.desktop_probe.DesktopUnavailable('displayRestoreFailed'))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(evidence.finish(), 1)
+        self.assertEqual(evidence.result['failures'], [dict(stage='launch', code='firstProblem'),
+                                                     dict(stage='displayRestore', code='displayRestoreFailed')])
+        self.assertEqual(evidence.result['failure'], evidence.result['failures'][0])
+        self.assertFalse(evidence.result['displayPreparation']['restored'])
+        display.restore.assert_called_once_with()
+
+    def test_successful_observation_cannot_pass_without_restoration(self):
+        evidence = h.Evidence(self.root / 'evidence', WORKFLOW)
+        self.addCleanup(evidence.log.close)
+        evidence.result.update(observationComplete=True, runtimeIdentityVerified=True, normalCloseRequested=True,
+                               exitValidated=True, packageRechecked=True,
+                               displayPreparation=dict(restored=False), observedSeconds=1800, sampleCount=1800)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(evidence.finish(), 1)
+        self.assertFalse(evidence.result['passed'])
+        self.assertEqual(evidence.result['qaProtocolVersion'], 2)
+
+    def test_window_failure_survives_both_close_and_exit_read_failures(self):
+        evidence = h.Evidence(self.root / 'evidence', WORKFLOW)
+        self.addCleanup(evidence.log.close)
+        evidence.result['package'] = dict(executableSha256='1' * 64, buildIdentity={})
+        proc = Mock(pid=42)
+        proc.poll.return_value = None
+        qa = SimpleNamespace(windows=lambda p: [10], post=Mock(side_effect=RuntimeError('private details')),
+                             library_file=lambda p: p / 'missing')
+        with contextlib.redirect_stdout(io.StringIO()):
+            h.exercise(qa, Mock(side_effect=h.Refused('firstWindowProblem')), proc, self.root / 'unused',
+                       self.root, evidence)
+            self.assertEqual(evidence.finish(), 1)
+        self.assertEqual(evidence.result['failure'], dict(stage='window', code='firstWindowProblem'))
+        self.assertEqual([row['stage'] for row in evidence.result['failures']], ['window', 'close', 'exitRead'])
+        proc.terminate.assert_not_called()
+        proc.kill.assert_not_called()
 
 
 if __name__ == '__main__':

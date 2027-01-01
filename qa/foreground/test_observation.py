@@ -1,6 +1,7 @@
 """Deterministic tests of the observation rules with no system or UI access."""
 import json
 import unittest
+from typing import Any
 
 from observation import DURATION, METRICS, ObservationError, observe, validate_exit
 
@@ -28,14 +29,15 @@ class Fixture:
     def record(self, kind, **fields):
         self.events.append((kind, fields))
 
-    def run(self, **changes):
+    def run(self, **changes: Any) -> dict[str, Any]:
         args = dict(pid=42, owner=1, checkpoint=5, read_progress=lambda: (1, self.position),
                     require_foreground=self.check, read_metrics=lambda: {k: int(self.t) + 1 for k in METRICS},
                     rewind=self.rewind, record=self.record, clock=lambda: self.t, sleep=self.wait)
         return observe(**dict(args, **changes))
 
 
-def finish(result, code=0, owner=1, seconds=9, requested=True, terminated=False):
+def finish(result, code: Any = 0, owner: Any = 1, seconds: Any = 9,
+           requested: Any = True, terminated: Any = False):
     return validate_exit(result, code, owner, seconds,
                          normal_close_requested=requested, terminated=terminated)
 
@@ -161,7 +163,7 @@ class ObservationTests(unittest.TestCase):
 
     def test_skips_unapproved_metrics(self):
         f = Fixture()
-        metrics = dict.fromkeys(METRICS, 1)
+        metrics: dict[str, Any] = dict.fromkeys(METRICS, 1)
         result = f.run(read_metrics=lambda: dict(metrics, extra='test-only value'))
         self.assertNotIn('test-only', json.dumps([result, f.events]))
 

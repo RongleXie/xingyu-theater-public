@@ -3,6 +3,7 @@ import ctypes as c
 import hashlib
 import json
 from pathlib import Path
+from typing import Any, Callable
 import unittest
 from unittest.mock import Mock, patch
 
@@ -30,13 +31,15 @@ class Windows:
         self.path = Path('test-player.exe')
         self.qa.windows.side_effect = lambda proc, parent=None: [TOP] if parent is None else [VIEW]
         self.qa.owns.side_effect = lambda hwnd, proc: hwnd in (TOP, VIEW, OWNER) and proc is self.process
-        self.size = (1264, 681)
+        self.size: tuple[int, int] = (1264, 681)
         u.GetAncestor.return_value = TOP
         u.GetForegroundWindow.return_value = TOP
         u.IsWindowVisible.return_value = True
         u.IsIconic.return_value = False
         u.GetDpiForWindow.return_value = 96
         u.GetClientRect.side_effect = self.client
+        u.GetWindowRect.side_effect = self.frame
+        u.SetWindowPos.return_value = True
         u.GetGUIThreadInfo.side_effect = self.focus
         u.GetClipboardSequenceNumber.side_effect = [10, 11, 11]
         u.GetClipboardOwner.return_value = OWNER
@@ -69,13 +72,18 @@ class Windows:
         rect.right, rect.bottom = self.size
         return True
 
-    def open(self):
+    def frame(self, view, target):
+        rect = c.cast(target, c.POINTER(w.Rect)).contents
+        rect.right, rect.bottom = self.size[0] + 16, self.size[1] + 39
+        return True
+
+    def open(self, record: Callable[..., Any] | None = None):
         with patch.object(w, 'os', name='fakeOS') as environment, patch.object(
                 w.c, 'WinDLL', create=True, side_effect=[self.kernel, self.gdi]):
             environment.name = 'nt'
             environment.getenv.side_effect = {'GITHUB_ACTIONS': 'true',
                                               'FOREGROUND_RUNNER': 'github-hosted'}.get
-            return w.Window(self.qa, self.process, Path('test-player.exe'))
+            return w.Window(self.qa, self.process, Path('test-player.exe'), record=record)
 
 
 class WindowTests(unittest.TestCase):
@@ -225,6 +233,153 @@ class WindowTests(unittest.TestCase):
         self.fake.kernel.GetProcessHandleCount.return_value = 0
         with self.assertRaisesRegex(w.WindowError, 'resourceQueryFailed'):
             window.metrics()
+
+    def preparation(self, on_wait=lambda _: None):
+        clock = [0.0]
+        events = []
+
+        def wait(seconds):
+            clock[0] += seconds
+            on_wait(clock[0])
+
+        def record(kind, **values):
+            events.append(dict(kind=kind, **values))
+
+        with patch.object(w.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(w.time, 'sleep', side_effect=wait):
+            try:
+                self.fake.open(record=record)
+            except w.WindowError as error:
+                return events, error.code, clock[0]
+        return events, None, clock[0]
+
+    def test_window_waits_for_exact_client_once_without_reactivation(self):
+        self.fake.size = (1008, 729)
+        events, error, elapsed = self.preparation(
+            lambda t: setattr(self.fake, 'size', (1264, 681)) if t >= .3 else None)
+        self.assertIsNone(error)
+        self.assertAlmostEqual(elapsed, .3)
+        self.user.SetWindowPos.assert_called_once_with(TOP, None, 0, 0, 1280, 720, 0x16)
+        self.user.SetForegroundWindow.assert_not_called()
+        self.assertEqual(events[0]['phase'], 'initial')
+        self.assertEqual((events[0]['width'], events[0]['height'], events[0]['dpi']), (1008, 729, 96))
+        self.assertFalse(events[0]['resizeRequested'])
+        self.assertEqual(events[-1]['phase'], 'ready')
+        self.assertTrue(all(row['resizeRequested'] for row in events[1:]))
+        self.assertTrue(all(row['foreground'] and row['viewValid'] for row in events))
+
+    def test_exact_window_records_ready_without_resize(self):
+        events, error, elapsed = self.preparation()
+        self.assertIsNone(error)
+        self.assertEqual(elapsed, 0)
+        self.assertEqual([r['phase'] for r in events], ['initial', 'waiting', 'ready'])
+        self.assertTrue(all(not row['resizeRequested'] for row in events))
+        self.user.SetWindowPos.assert_not_called()
+
+    def test_window_timeout_is_bounded_and_records_actual_failed_size(self):
+        self.fake.size = (1008, 729)
+        events, error, elapsed = self.preparation()
+        self.assertEqual(error, 'windowSizeTimeout')
+        self.assertGreaterEqual(elapsed, 5)
+        self.assertLess(elapsed, 5.2)
+        self.assertEqual(events[-1]['phase'], 'failed')
+        self.assertEqual((events[-1]['width'], events[-1]['height'], events[-1]['dpi']), (1008, 729, 96))
+        self.assertNotIn('ready', [r['phase'] for r in events])
+        self.user.SetWindowPos.assert_called_once()
+        self.user.SetForegroundWindow.assert_not_called()
+
+    def test_wrong_dpi_fails_with_numeric_diagnostic_before_resize(self):
+        self.user.GetDpiForWindow.return_value = 120
+        events, error, _ = self.preparation()
+        self.assertEqual(error, 'unsupportedWindowDpi')
+        self.assertEqual(events[-1]['dpi'], 120)
+        self.assertEqual(events[-1]['phase'], 'failed')
+        self.user.SetWindowPos.assert_not_called()
+
+    def test_foreground_ownership_or_process_loss_ends_preparation(self):
+        for cause in ('foreground', 'ownership', 'process', 'dpi'):
+            self.fake = Windows()
+            self.user = self.fake.user
+            self.fake.size = (1008, 729)
+
+            def lose(_):
+                if cause == 'foreground':
+                    self.user.GetForegroundWindow.return_value = TOP + 99
+                elif cause == 'ownership':
+                    self.fake.qa.owns.side_effect = lambda *args: False
+                elif cause == 'process':
+                    self.fake.process.poll.return_value = 0
+                else:
+                    self.user.GetDpiForWindow.return_value = 144
+
+            events, error, elapsed = self.preparation(lose)
+            with self.subTest(cause=cause):
+                self.assertEqual(error, {'foreground': 'foregroundLost', 'dpi': 'unsupportedWindowDpi'}.get(
+                    cause, 'targetViewUnavailable'))
+                self.assertEqual(events[-1]['phase'], 'failed')
+                self.assertNotIn('ready', [r['phase'] for r in events])
+                self.assertLess(elapsed, 1)
+                self.user.SetForegroundWindow.assert_not_called()
+                if cause in ('ownership', 'process'):
+                    self.assertEqual((events[-1]['width'], events[-1]['height'], events[-1]['dpi']), (-1, -1, 0))
+                    self.assertFalse(events[-1]['viewValid'])
+
+    def test_constructor_failure_is_sanitized_even_without_view(self):
+        self.fake.path = Path('wrong.exe')
+        events, error, _ = self.preparation()
+        self.assertEqual(error, 'childImageMismatch')
+        self.assertEqual(events, [dict(kind='windowPreparation', phase='failed', pid=42, width=-1,
+                                       height=-1, dpi=0, foreground=False, viewValid=False, resizeRequested=False,
+                                       clientSizeAvailable=False, dpiAvailable=False)])
+        self.user.GetClientRect.assert_not_called()
+
+    def test_native_loading_failure_preserves_error_and_unavailable_geometry(self):
+        events = []
+        original = OSError('private loader details')
+        with patch.object(w, 'os') as environment, patch.object(
+                w.c, 'WinDLL', create=True, side_effect=original):
+            environment.name = 'nt'
+            environment.getenv.side_effect = {'GITHUB_ACTIONS': 'true',
+                                              'FOREGROUND_RUNNER': 'github-hosted'}.get
+            with self.assertRaises(OSError) as caught:
+                w.Window(self.fake.qa, self.fake.process, self.fake.path,
+                         record=lambda kind, **fields: events.append(dict(kind=kind, **fields)))
+        self.assertIs(caught.exception, original)
+        self.assertEqual(events, [dict(kind='windowPreparation', phase='failed', pid=42, width=-1,
+                                       height=-1, dpi=0, foreground=False, viewValid=False,
+                                       resizeRequested=False, clientSizeAvailable=False, dpiAvailable=False)])
+        self.assertNotIn('private', json.dumps(events))
+        self.user.GetClientRect.assert_not_called()
+
+    def test_failed_resize_request_is_never_repeated(self):
+        self.fake.size = (1008, 729)
+        self.user.SetWindowPos.return_value = False
+        events, error, _ = self.preparation()
+        self.assertEqual(error, 'frameResizeFailed')
+        self.assertTrue(events[-1]['resizeRequested'])
+        self.user.SetWindowPos.assert_called_once()
+
+    def test_failed_geometry_queries_are_explicitly_unavailable(self):
+        self.user.GetClientRect.side_effect = None
+        self.user.GetClientRect.return_value = False
+        events, error, _ = self.preparation()
+        self.assertEqual(error, 'clientSizeUnavailable')
+        self.assertTrue(events[-1]['viewValid'])
+        self.assertFalse(events[-1]['clientSizeAvailable'])
+        self.assertFalse(events[-1]['dpiAvailable'])
+        self.fake = Windows()
+        self.user = self.fake.user
+        self.user.GetDpiForWindow.return_value = 0
+        events, error, _ = self.preparation()
+        self.assertEqual(error, 'unsupportedWindowDpi')
+        self.assertTrue(events[-1]['clientSizeAvailable'])
+        self.assertFalse(events[-1]['dpiAvailable'])
+        self.assertEqual(events[-1]['dpi'], 0)
+
+    def test_failed_diagnostic_write_keeps_constructor_primary_failure(self):
+        self.fake.path = Path('wrong.exe')
+        with self.assertRaisesRegex(w.WindowError, 'childImageMismatch'):
+            self.fake.open(record=Mock(side_effect=RuntimeError('private details')))
 
 
 if __name__ == '__main__':
