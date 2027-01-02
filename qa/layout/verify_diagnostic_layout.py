@@ -723,7 +723,8 @@ class WindowsJob:
                 'jobQueryFailed')
         return value.active
 
-    def run(self, command: list[str], cwd: Path, log: Path, timeout: int) -> dict[str, Any]:
+    def run(self, command: list[str], cwd: Path, log: Path, timeout: int, *,
+            env: Mapping[str, str] | None = None) -> dict[str, Any]:
         started = time.monotonic()
         job = self.kernel.CreateJobObjectW(None, None)
         require(job, 'jobCreationFailed')
@@ -740,7 +741,7 @@ class WindowsJob:
                 line = subprocess.list2cmdline(command)
                 args = '"' + os.environ['COMSPEC'] + '" /d /s /c "' + line + '"'
                 process = subprocess.Popen(args, cwd=cwd, stdin=subprocess.DEVNULL,
-                                           stdout=stream, stderr=subprocess.STDOUT,
+                                           stdout=stream, stderr=subprocess.STDOUT, env=env,
                                            creationflags=0x00000004 | 0x08000000)
                 require(self.kernel.AssignProcessToJobObject(job, int(getattr(process, '_handle'))), 'jobAssignmentFailed')
                 assigned = True
@@ -781,12 +782,23 @@ class WindowsJob:
         return status
 
 
+def pub_environment(sdk: Path) -> dict[str, str]:
+    environment = dict(os.environ)
+    require(all(isinstance(key, str) and bool(key) and '=' not in key and '\0' not in key
+                and isinstance(value, str) and '\0' not in value
+                for key, value in environment.items()), 'invalidChildEnvironment')
+    environment = {key: value for key, value in environment.items() if key.upper() != 'FLUTTER_ROOT'}
+    environment['FLUTTER_ROOT'] = str(sdk.resolve())
+    return environment
+
+
 def execute_layout(root: Path, manifest: dict[str, Any], sdk: Path, archive: Path,
                    scratch: Path, selection: dict[str, Any],
                    runner: Any | None = None) -> tuple[dict[str, Any], int]:
     result: dict[str, Any] = dict(schemaVersion=1, evidenceRole='layoutOnly',
         candidate=manifest['candidate'], workflow=selection, passed=False,
         observationAttempted=False, observationSeconds=0, inputEvidenceVersion=1,
+        dependencyPreparationVersion=1,
         inputEvidenceFailures=[], checkpoints=[], commands=[],
         cases=[], cleanup=dict(copyRemoved=False, generatedRemoved=False, processes=False),
         gap='asyncCrashPreReadNotControllable')
@@ -828,16 +840,18 @@ def execute_layout(root: Path, manifest: dict[str, Any], sdk: Path, archive: Pat
         stage = 'sdk'
         require(archive.is_file() and file_sha(archive) == manifest['sdk']['archiveSha256'],
                 'sdkArchiveMismatch')
-        flutter = sdk.resolve() / 'bin/flutter.bat'
-        dart = sdk.resolve() / 'bin/cache/dart-sdk/bin/dart.exe'
+        sdk = sdk.resolve()
+        flutter = sdk / 'bin/flutter.bat'
+        dart = sdk / 'bin/cache/dart-sdk/bin/dart.exe'
         require(flutter.is_file() and dart.is_file(), 'sdkExecutableMissing')
         material = sdk / 'bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf'
         require(material.is_file(), 'materialFontMissing')
         executor = WindowsJob() if runner is None else runner
-        def command(name: str, args: list[str], timeout: int = 300) -> bytes:
+        def command(name: str, args: list[str], timeout: int = 300, *,
+                    env: Mapping[str, str] | None = None) -> bytes:
             log = scratch / (name + '.log')
             try:
-                status = executor.run(args, root / 'app', log, timeout)
+                status = executor.run(args, root / 'app', log, timeout, env=env)
             except Exception as error:
                 result['commands'].append(dict(stage=name, exitCode=1, cleaned=False))
                 raise Refused('commandExecutionFailed') from error
@@ -858,6 +872,10 @@ def execute_layout(root: Path, manifest: dict[str, Any], sdk: Path, archive: Pat
         machine = strict_json(command('sdk', [str(flutter), '--version', '--machine']))
         require(isinstance(machine, dict) and all(machine.get(k) == manifest['sdk'][k]
                 for k in ('frameworkVersion', 'frameworkRevision', 'dartSdkVersion')), 'sdkVersionMismatch')
+        cache = strict_json((sdk / 'bin/cache/flutter.version.json').read_bytes())
+        require(isinstance(cache, dict) and isinstance(cache.get('flutterVersion'), str)
+                and cache['flutterVersion'] == machine['frameworkVersion'], 'sdkVersionMismatch')
+        pub_env = pub_environment(sdk)
         result['sdk'] = {k: machine[k] for k in ('frameworkVersion', 'frameworkRevision', 'dartSdkVersion')}
         result['sdk']['archiveSha256'] = manifest['sdk']['archiveSha256']
         font_bytes = [
@@ -872,7 +890,7 @@ def execute_layout(root: Path, manifest: dict[str, Any], sdk: Path, archive: Pat
         checkpoint('afterCopy', copied=True, publish=False)
         stage = 'pubGet'
         try:
-            command('pubGet', [str(flutter), 'pub', 'get', '--enforce-lockfile'])
+            command('pubGet', [str(dart), 'pub', 'get', '--enforce-lockfile'], env=pub_env)
         finally:
             checkpoint('afterPubGet', copied=True)
         stage = 'format'
@@ -943,7 +961,8 @@ FAILURE_CODES = frozenset((
     'generatedPathConflict', 'geometryBooleanMismatch', 'gitBlobMissing', 'harnessCopyMismatch',
     'harnessMissing', 'homeNotRestored', 'hostedContextRequired', 'incompleteCase',
     'inputEvidenceBindingMismatch', 'inputEvidenceCollectionFailed', 'inputExpectedDigestMismatch',
-    'invalidCaseDimensions', 'invalidCaseFields', 'invalidCaseState', 'invalidCommandExitCode',
+    'invalidCaseDimensions', 'invalidCaseFields', 'invalidCaseState', 'invalidChildEnvironment',
+    'invalidCommandExitCode',
     'invalidFontLoads', 'invalidGeometry', 'invalidGitBatch', 'invalidGitCommit',
     'invalidInputActualDigest', 'invalidInputDigest', 'invalidInputEvidenceCount',
     'invalidInputEvidenceFields', 'invalidInputEvidenceLength', 'invalidInputMismatchFields',
@@ -1007,12 +1026,14 @@ def validate_checkpoint(value: Any, manifest: dict[str, Any]) -> dict[str, Any]:
 
 def validate_layout_result(value: Any, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     base = {'schemaVersion', 'evidenceRole', 'passed', 'observationAttempted',
-            'observationSeconds', 'inputEvidenceVersion', 'inputEvidenceFailures', 'checkpoints'}
+            'observationSeconds', 'inputEvidenceVersion', 'dependencyPreparationVersion',
+            'inputEvidenceFailures', 'checkpoints'}
     execution = {'candidate', 'workflow', 'commands', 'cases', 'cleanup', 'cleanupFailures', 'gap'}
     optional = {'failure', 'sdk', 'fontSha256', 'caseEvidenceFailure'}
     require(isinstance(value, dict) and base <= set(value)
             and type(value['schemaVersion']) is int and value['schemaVersion'] == 1
             and type(value['inputEvidenceVersion']) is int and value['inputEvidenceVersion'] == 1
+            and type(value['dependencyPreparationVersion']) is int and value['dependencyPreparationVersion'] == 1
             and value['evidenceRole'] == 'layoutOnly' and type(value['passed']) is bool
             and value['observationAttempted'] is False
             and type(value['observationSeconds']) is int and value['observationSeconds'] == 0,
@@ -1178,6 +1199,7 @@ def main() -> int:
     except Exception as error:
         result, code = dict(schemaVersion=1, evidenceRole='layoutOnly', passed=False,
             observationAttempted=False, observationSeconds=0, inputEvidenceVersion=1,
+            dependencyPreparationVersion=1,
             inputEvidenceFailures=[], checkpoints=[],
             failure=dict(stage='context', code=safe_failure_code(error))), 1
     write_exclusive(output, result)

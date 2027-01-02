@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
-from typing import Any
+from typing import Any, Mapping
 from unittest.mock import Mock, patch
 
 import verify_diagnostic_layout as layout
@@ -679,10 +679,14 @@ class FakeRunner:
         self.failure, self.code = failure, code
         self.test_data, self.clean = test_data, clean
         self.calls: list[str] = []
+        self.invocations: list[dict[str, Any]] = []
 
-    def run(self, args: list[str], cwd: Path, log: Path, timeout: int) -> dict:
+    def run(self, args: list[str], cwd: Path, log: Path, timeout: int, *,
+            env: Mapping[str, str] | None = None) -> dict:
         name = log.stem
         self.calls.append(name)
+        self.invocations.append(dict(stage=name, args=list(args), cwd=cwd, timeout=timeout,
+            env=None if env is None else dict(env)))
         if name == 'sdk':
             data = json.dumps(self.manifest['sdk']).encode()
         elif name == 'tests':
@@ -713,6 +717,7 @@ class ExecutorTests(unittest.TestCase):
         self.archive.write_bytes(b'archive fixture')
         for path, data in [(self.sdk / 'bin/flutter.bat', b'sdk fixture'),
                 (self.sdk / 'bin/cache/dart-sdk/bin/dart.exe', b'sdk fixture'),
+                (self.sdk / 'bin/cache/flutter.version.json', b'{"flutterVersion":"3.50.3","frameworkVersion":"3.50.3"}\n'),
                 (self.sdk / 'bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf', b'm' * 2001),
                 (self.root / 'app/assets/fonts/NotoSansSC.ttf', b'n' * 2002),
                 (self.root / 'app/assets/fonts/MaShanZheng.ttf', b'z' * 2003),
@@ -835,8 +840,9 @@ class ExecutorTests(unittest.TestCase):
 
     def test_changed_copy_is_preserved_and_cleanup_refuses(self):
         class Changed(FakeRunner):
-            def run(self, args: list[str], cwd: Path, log: Path, timeout: int) -> dict:
-                status = super().run(args, cwd, log, timeout)
+            def run(self, args: list[str], cwd: Path, log: Path, timeout: int, *,
+            env: Mapping[str, str] | None = None) -> dict:
+                status = super().run(args, cwd, log, timeout, env=env)
                 if log.stem == 'tests':
                     (self.root / layout.RESERVED).write_bytes(b'changed after run')
                 return status
@@ -880,8 +886,9 @@ class ExecutorTests(unittest.TestCase):
 
     def test_nonzero_and_partial_measurements_survive_failed_process_cleanup(self):
         class UncleanTests(FakeRunner):
-            def run(self, args: list[str], cwd: Path, log: Path, timeout: int) -> dict:
-                status = super().run(args, cwd, log, timeout)
+            def run(self, args: list[str], cwd: Path, log: Path, timeout: int, *,
+            env: Mapping[str, str] | None = None) -> dict:
+                status = super().run(args, cwd, log, timeout, env=env)
                 status['cleaned'] = log.stem != 'tests'
                 return status
         value = case()
@@ -925,8 +932,9 @@ class ExecutorTests(unittest.TestCase):
         evidence = mismatch_fixture(self.manifest, index=2, data=changed)
         target = self.root / 'app/assets/fonts/NotoSansSC.ttf'
         class Changed(FakeRunner):
-            def run(self, args: list[str], cwd: Path, log: Path, timeout: int) -> dict:
-                status = super().run(args, cwd, log, timeout)
+            def run(self, args: list[str], cwd: Path, log: Path, timeout: int, *,
+            env: Mapping[str, str] | None = None) -> dict:
+                status = super().run(args, cwd, log, timeout, env=env)
                 if log.stem == 'pubGet':
                     target.write_bytes(changed)
                 return status
@@ -1175,7 +1183,7 @@ class ExecutorTests(unittest.TestCase):
 
     def test_context_failure_requires_new_version_and_closed_codes(self):
         value: dict[str, Any] = dict(schemaVersion=1, evidenceRole='layoutOnly', passed=False,
-            observationAttempted=False, observationSeconds=0, inputEvidenceVersion=1,
+            observationAttempted=False, observationSeconds=0, inputEvidenceVersion=1, dependencyPreparationVersion=1,
             inputEvidenceFailures=[], checkpoints=[], failure=dict(stage='context', code='operationFailed'))
         self.assertIs(layout.validate_layout_result(value), value)
         for field, replacement in [('inputEvidenceVersion', None), ('checkpoints', [{}]),
@@ -1186,6 +1194,277 @@ class ExecutorTests(unittest.TestCase):
         with self.assertRaises(layout.Refused):
             layout.validate_layout_result(value)
         self.assertEqual(layout.safe_failure_code(layout.Refused('/private/path')), 'operationFailed')
+
+    def test_preparation_uses_bound_dart_and_only_child_environment_override(self):
+        inherited = dict(os.environ)
+        inherited.update(FLUTTER_ROOT='private wrong root', flutter_root='private alias',
+                         Flutter_Root='private second alias', PUB_CACHE='private cache',
+                         PUB_ENVIRONMENT='existing-context', QA_LAYOUT_SENTINEL='kept')
+        original = dict(inherited)
+        runner = FakeRunner(self.root, self.manifest)
+        with patch.object(layout.os, 'environ', inherited):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 0)
+        self.assertEqual(inherited, original)
+        self.assertEqual(result['dependencyPreparationVersion'], 1)
+        self.assertEqual(runner.calls, ['sdk', 'pubGet', 'format', 'analyze', 'tests'])
+        calls = runner.invocations
+        self.assertEqual(calls[1]['args'], [str(self.sdk.resolve() / 'bin/cache/dart-sdk/bin/dart.exe'),
+                                         'pub', 'get', '--enforce-lockfile'])
+        self.assertTrue(all(call['cwd'] == self.root / 'app' for call in calls))
+        expected = {key: value for key, value in original.items() if key.upper() != 'FLUTTER_ROOT'}
+        expected['FLUTTER_ROOT'] = str(self.sdk.resolve())
+        self.assertEqual(calls[1]['env'], expected)
+        self.assertTrue(all(call['env'] is None for index, call in enumerate(calls) if index != 1))
+        self.assertEqual(calls[2]['args'], [str(self.sdk.resolve() / 'bin/cache/dart-sdk/bin/dart.exe'),
+            'format', '--output=none', '--set-exit-if-changed', layout.RESERVED[4:]])
+        self.assertEqual(calls[3]['args'], [str(self.sdk.resolve() / 'bin/flutter.bat'),
+                                         'analyze', '--no-pub', layout.RESERVED[4:]])
+        self.assertEqual(calls[4]['args'][:5], [str(self.sdk.resolve() / 'bin/flutter.bat'),
+            'test', '--no-pub', layout.RESERVED[4:], '--reporter=json'])
+        self.assertEqual(calls[4]['timeout'], 600)
+        public = json.dumps(result)
+        for value in ('private wrong root', 'private alias', 'private cache', str(self.sdk.resolve())):
+            self.assertNotIn(value, public)
+
+    def test_cache_version_missing_invalid_duplicate_and_wrong_values_refuse_before_copy(self):
+        cache = self.sdk / 'bin/cache/flutter.version.json'
+        variants = [None, b'{', b'[]', b'null', b'{}', b'{"flutterVersion":true}',
+            b'{"flutterVersion":3.50}', b'{"flutterVersion":null}', b'{"flutterVersion":[]}',
+            b'{"flutterVersion":{}}', b'{"flutterVersion":"3.50.4"}',
+            b'{"flutterVersion":"3.50.3","flutterVersion":"3.50.3"}',
+            b'{"frameworkVersion":"3.50.3","flutterVersion":"wrong"}']
+        for index, raw in enumerate(variants):
+            with self.subTest(index=index):
+                cache.unlink(missing_ok=True)
+                if raw is not None:
+                    cache.write_bytes(raw)
+                self.scratch = Path(self.temp.name) / ('cache-failure-' + str(index))
+                runner = FakeRunner(self.root, self.manifest)
+                result, code = self.execute(runner)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(result['failure']['stage'], 'sdk')
+                self.assertEqual(runner.calls, ['sdk'])
+                self.assertEqual([item['stage'] for item in result['checkpoints']], ['beforeCopy', 'afterRemoval'])
+                self.assertFalse((self.root / layout.RESERVED).exists())
+                self.assertEqual(self.copied[-2:], [False, False])
+                self.assertEqual(cache.exists(), raw is not None)
+                if raw is not None:
+                    self.assertEqual(cache.read_bytes(), raw)
+                self.assertEqual(result['dependencyPreparationVersion'], 1)
+
+    def test_cache_allows_normal_extra_keys_without_rewriting_sdk(self):
+        cache = self.sdk / 'bin/cache/flutter.version.json'
+        raw = b'{"flutterVersion":"3.50.3","frameworkVersion":"unused","channel":"stable"}\r\n'
+        cache.write_bytes(raw)
+        before = {path.relative_to(self.sdk): path.read_bytes() for path in self.sdk.rglob('*') if path.is_file()}
+        result, code = self.execute()
+        self.assertEqual(code, 0)
+        self.assertTrue(result['passed'])
+        self.assertEqual({path.relative_to(self.sdk): path.read_bytes() for path in self.sdk.rglob('*') if path.is_file()}, before)
+
+    def test_cache_read_failure_preserves_file_and_refuses_before_copy(self):
+        cache = self.sdk / 'bin/cache/flutter.version.json'
+        raw = cache.read_bytes()
+        read = Path.read_bytes
+        def guarded(path: Path) -> bytes:
+            if path == cache:
+                raise PermissionError('private cache read failure')
+            return read(path)
+        runner = FakeRunner(self.root, self.manifest)
+        with patch.object(Path, 'read_bytes', guarded):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 1)
+        self.assertEqual(result['failure'], dict(stage='sdk', code='operationFailed'))
+        self.assertEqual(runner.calls, ['sdk'])
+        self.assertFalse((self.root / layout.RESERVED).exists())
+        self.assertEqual(cache.read_bytes(), raw)
+        self.assertNotIn('private cache read failure', json.dumps(result))
+
+    def test_environment_construction_failure_stays_in_sdk_stage_without_pub_checkpoint(self):
+        class BrokenEnvironment:
+            def keys(self):
+                raise RuntimeError('private inherited environment')
+        runner = FakeRunner(self.root, self.manifest)
+        with patch.object(layout.os, 'environ', BrokenEnvironment()):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 1)
+        self.assertEqual(result['failure'], dict(stage='sdk', code='operationFailed'))
+        self.assertEqual(runner.calls, ['sdk'])
+        self.assertEqual([item['stage'] for item in result['checkpoints']], ['beforeCopy', 'afterRemoval'])
+        self.assertFalse((self.root / layout.RESERVED).exists())
+        self.assertNotIn('private inherited environment', json.dumps(result))
+
+    def test_invalid_inherited_environment_refuses_before_copy(self):
+        for index, invalid in enumerate([{'BAD': 'value\x00'}, {'BAD\x00': 'value'},
+                {'BAD=KEY': 'value'}, {'': 'value'}, {'BAD': 1}, {1: 'value'}]):
+            inherited: dict[Any, Any] = dict(os.environ)
+            inherited.update(invalid)
+            original = dict(inherited)
+            self.scratch = Path(self.temp.name) / ('invalid-env-' + str(index))
+            runner = FakeRunner(self.root, self.manifest)
+            with self.subTest(index=index), patch.object(layout.os, 'environ', inherited):
+                result, code = self.execute(runner)
+            self.assertEqual(code, 1)
+            self.assertEqual(result['failure'], dict(stage='sdk', code='invalidChildEnvironment'))
+            self.assertEqual(runner.calls, ['sdk'])
+            self.assertEqual(inherited, original)
+            self.assertFalse((self.root / layout.RESERVED).exists())
+
+    def test_missing_pub_usage_marker_remains_absent_in_child_and_parent(self):
+        inherited = {key: value for key, value in os.environ.items()
+                     if key.upper() not in ('PUB_ENVIRONMENT', 'FLUTTER_ROOT')}
+        original = dict(inherited)
+        runner = FakeRunner(self.root, self.manifest)
+        with patch.object(layout.os, 'environ', inherited):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 0)
+        self.assertEqual(inherited, original)
+        self.assertNotIn('PUB_ENVIRONMENT', runner.invocations[1]['env'])
+        self.assertEqual(runner.invocations[1]['env']['FLUTTER_ROOT'], str(self.sdk.resolve()))
+        self.assertFalse(result['observationAttempted'])
+
+    def test_pub_exit_cleanup_and_final_input_failure_leave_parent_environment_unchanged(self):
+        inherited = dict(os.environ, FLUTTER_ROOT='private inherited root')
+        original = dict(inherited)
+        evidence = mismatch_fixture(self.manifest, index=250)
+        for value in (17, 124, 3221225786, -1):
+            for clean in (True, False):
+                self.scratch = Path(self.temp.name) / ('pub-env-' + str(value) + '-' + str(clean))
+                class PubCleanup(FakeRunner):
+                    def run(self, args, cwd, log, timeout, *, env=None):
+                        status = super().run(args, cwd, log, timeout, env=env)
+                        if log.stem == 'pubGet' and not clean:
+                            status.update(cleaned=False, cleanupFailure='jobProcessListFailed')
+                        return status
+                runner = PubCleanup(self.root, self.manifest, failure='pubGet', code=value)
+                with self.subTest(exitCode=value, clean=clean), patch.object(layout.os, 'environ', inherited), \
+                     self.verify_after('pubGet', layout.InputMismatch(evidence)):
+                    result, code = self.execute(runner)
+                self.assertEqual(code, value)
+                self.assertEqual(result['failure'], dict(stage='pubGet', code='commandFailed'))
+                self.assertEqual(result['commands'][-1]['exitCode'], value)
+                self.assertEqual(result['commands'][-1]['cleaned'], clean)
+                self.assertEqual(result['checkpoints'][-2]['inputEvidence'], evidence)
+                self.assertEqual(result['checkpoints'][-1]['inputEvidence'], evidence)
+                self.assertIn('finalInputVerificationFailed', result['cleanupFailures'])
+                self.assertEqual(runner.calls, ['sdk', 'pubGet'])
+                self.assertEqual(inherited, original)
+                self.assertEqual(runner.invocations[1]['env']['FLUTTER_ROOT'], str(self.sdk.resolve()))
+
+    def test_pub_start_failure_is_not_retried_without_the_environment(self):
+        inherited = dict(os.environ, FLUTTER_ROOT='private inherited root')
+        original = dict(inherited)
+        class StartFailure(FakeRunner):
+            def run(self, args, cwd, log, timeout, *, env=None):
+                if log.stem == 'pubGet':
+                    self.calls.append('pubGet')
+                    self.invocations.append(dict(env=env))
+                    raise TypeError('private startup failure')
+                return super().run(args, cwd, log, timeout, env=env)
+        runner = StartFailure(self.root, self.manifest)
+        with patch.object(layout.os, 'environ', inherited):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 1)
+        self.assertEqual(result['failure'], dict(stage='pubGet', code='commandExecutionFailed'))
+        self.assertEqual(result['commands'][-1], dict(stage='pubGet', exitCode=1, cleaned=False))
+        self.assertEqual(runner.calls, ['sdk', 'pubGet'])
+        self.assertEqual(runner.invocations[1]['env']['FLUTTER_ROOT'], str(self.sdk.resolve()))
+        self.assertEqual([item['stage'] for item in result['checkpoints']], ['beforeCopy', 'afterPubGet', 'afterRemoval'])
+        self.assertEqual(inherited, original)
+        self.assertNotIn('private startup failure', json.dumps(result))
+
+    def test_known_windows_generation_mutations_remain_bounded_and_unrestored(self):
+        paths = sorted(self.manifest['inputs'])
+        original = layout.blobs(ROOT, self.manifest['candidate']['commit'], paths)
+        changed = {paths[index]: original[paths[index]] + b'private plugin mutation' for index in (250, 252)}
+        for name in changed:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(original[name])
+        safe_read = layout.safe_input_bytes
+        def verify(root: Path, manifest: dict, *, copied: bool) -> dict:
+            if not (self.scratch / 'pubGet.log').exists():
+                return self.verify_fixture(root, manifest, copied=copied)
+            def read(root: Path, relative: str) -> bytes:
+                return safe_read(root, relative) if relative in changed else original[relative]
+            with patch.object(layout, 'repository_root'), patch.object(layout, 'blobs', return_value=original), \
+                 patch.object(layout, 'git', return_value=('\0'.join(paths) + '\0').encode()), \
+                 patch.object(layout, 'safe_input_bytes', side_effect=read):
+                return self.real_verify_inputs(root, manifest, copied=copied)
+        class Mutation(FakeRunner):
+            def run(self, args, cwd, log, timeout, *, env=None):
+                status = super().run(args, cwd, log, timeout, env=env)
+                if log.stem == 'pubGet':
+                    for name, data in changed.items():
+                        (self.root / name).write_bytes(data)
+                return status
+        runner = Mutation(self.root, self.manifest)
+        with patch.object(layout, 'verify_inputs', side_effect=verify):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 1)
+        self.assertEqual(runner.calls, ['sdk', 'pubGet'])
+        self.assertEqual(result['failure'], dict(stage='pubGet', code='actualInputBytesMismatch'))
+        for checkpoint in result['checkpoints'][1:]:
+            evidence = checkpoint['inputEvidence']
+            self.assertEqual(evidence['mismatchCount'], 2)
+            self.assertFalse(evidence['truncated'])
+            self.assertEqual([item['index'] for item in evidence['mismatches']], [250, 252])
+            self.assertEqual([item['status'] for item in evidence['mismatches']], ['bytesChanged', 'bytesChanged'])
+            for item in evidence['mismatches']:
+                self.assertEqual(item['actualSha256'], layout.sha(changed[paths[item['index']]]))
+        for name, data in changed.items():
+            self.assertEqual((self.root / name).read_bytes(), data)
+        self.assertEqual(result['cases'], [])
+        self.assertIn('finalInputVerificationFailed', result['cleanupFailures'])
+        self.assertNotIn('private plugin mutation', json.dumps(result))
+
+    def test_preparation_marker_rejects_missing_types_unknown_fields_and_joint_downgrades(self):
+        original, code = self.execute()
+        self.assertEqual(code, 0)
+        self.assertEqual(original['dependencyPreparationVersion'], 1)
+        context: dict[str, Any] = dict(schemaVersion=1, evidenceRole='layoutOnly', passed=False, observationAttempted=False,
+            observationSeconds=0, inputEvidenceVersion=1, dependencyPreparationVersion=1,
+            inputEvidenceFailures=[], checkpoints=[], failure=dict(stage='context', code='operationFailed'))
+        for result in (original, context):
+            self.assertIs(layout.validate_layout_result(result, self.manifest), result)
+            for replacement in (None, True, False, 0, 2, 1.0, '1', [], {}):
+                with self.subTest(context=result is context, replacement=replacement), self.assertRaises(layout.Refused):
+                    layout.validate_layout_result(dict(result, dependencyPreparationVersion=replacement), self.manifest)
+            for fields in (['dependencyPreparationVersion'], ['dependencyPreparationVersion', 'inputEvidenceVersion'],
+                    ['dependencyPreparationVersion', 'inputEvidenceVersion', 'inputEvidenceFailures']):
+                value = deepcopy(result)
+                for field in fields:
+                    value.pop(field)
+                if len(fields) == 3:
+                    for checkpoint in value['checkpoints']:
+                        checkpoint.pop('inputEvidence', None)
+                with self.subTest(fields=fields), self.assertRaises(layout.Refused):
+                    layout.validate_layout_result(value, self.manifest)
+            for field in ('dependencyPreparation', 'environment', 'argv', 'pubOutput'):
+                with self.subTest(field=field), self.assertRaises(layout.Refused):
+                    layout.validate_layout_result(dict(result, **{field: 'private text'}), self.manifest)
+        target = Path(self.temp.name) / 'downgraded/layout.json'
+        value = dict(original, dependencyPreparationVersion=True)
+        with self.assertRaises(layout.Refused):
+            layout.write_exclusive(target, value)
+        self.assertFalse(target.parent.exists())
+
+    def test_main_context_failure_includes_preparation_marker_without_launch(self):
+        root = Path(self.temp.name) / 'main'
+        root.mkdir()
+        with patch.object(sys, 'argv', ['verify_diagnostic_layout.py', 'run']), \
+             patch.dict(layout.os.environ, RUNNER_TEMP=str(root), GITHUB_EVENT_PATH=str(root / 'missing.json')), \
+             patch.object(layout, 'select_phase') as select, patch.object(layout, 'WindowsJob') as job:
+            code = layout.main()
+        result = layout.strict_json((root / 'diagnostic-layout-evidence/layout.json').read_bytes())
+        self.assertEqual(code, 1)
+        self.assertEqual(result['dependencyPreparationVersion'], 1)
+        self.assertEqual(result['failure'], dict(stage='context', code='operationFailed'))
+        self.assertEqual(result['checkpoints'], [])
+        self.assertFalse(result['observationAttempted'])
+        select.assert_not_called()
+        job.assert_not_called()
 
 
 class JobTests(unittest.TestCase):
@@ -1257,6 +1536,101 @@ class JobTests(unittest.TestCase):
             result = layout.WindowsJob().run([sys.executable, str(script)], root, root / 'timeout.log', 1)
             self.assertEqual(result['exitCode'], 124)
             self.assertTrue(result['cleaned'])
+
+    def test_optional_environment_reaches_popen_before_job_assignment_and_resume(self):
+        for environment in (None, dict(os.environ, FLUTTER_ROOT='synthetic sdk')):
+            with self.subTest(explicit=environment is not None), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                job = layout.WindowsJob.__new__(layout.WindowsJob)
+                job.kernel = Mock()
+                job.kernel.CreateJobObjectW.return_value = 123
+                job.kernel.CloseHandle.return_value = True
+                events = []
+                process = Mock(pid=456, _handle=789)
+                process.wait.return_value = 0
+                def launch(*args, **kwargs):
+                    events.append('createSuspended')
+                    self.assertIs(kwargs['env'], environment)
+                    self.assertEqual(kwargs['creationflags'], 0x00000004 | 0x08000000)
+                    return process
+                job.kernel.AssignProcessToJobObject.side_effect = lambda *args: events.append('assign') or True
+                with patch.object(job, 'kill_on_close'), \
+                     patch.object(job, 'resume', side_effect=lambda pid: events.append('resume')), \
+                     patch.object(job, 'process_handles', return_value=[]), patch.object(job, 'active', return_value=0), \
+                     patch.object(job, 'drain'), patch.object(layout.subprocess, 'Popen', side_effect=launch):
+                    if environment is None:
+                        result = job.run(['fixture'], root, root / 'child.log', 10)
+                    else:
+                        result = job.run(['fixture'], root, root / 'child.log', 10, env=environment)
+                self.assertEqual(events, ['createSuspended', 'assign', 'resume'])
+                self.assertEqual(result['exitCode'], 0)
+                self.assertTrue(result['cleaned'])
+                job.kernel.CloseHandle.assert_called_once_with(123)
+
+    def test_environment_launch_exception_still_closes_job_without_mutating_mapping(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            job = layout.WindowsJob.__new__(layout.WindowsJob)
+            job.kernel = Mock()
+            job.kernel.CreateJobObjectW.return_value = 123
+            job.kernel.CloseHandle.return_value = True
+            environment = dict(os.environ, FLUTTER_ROOT='synthetic sdk')
+            original = dict(environment)
+            with patch.object(job, 'kill_on_close'), \
+                 patch.object(layout.subprocess, 'Popen', side_effect=OSError('synthetic launch failure')), \
+                 self.assertRaises(OSError):
+                job.run(['fixture'], root, root / 'child.log', 10, env=environment)
+            self.assertEqual(environment, original)
+            job.kernel.AssignProcessToJobObject.assert_not_called()
+            job.kernel.CloseHandle.assert_called_once_with(123)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process containment requires Windows')
+    def test_real_environment_child_keeps_inheritance_exit_and_descendant_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ,
+                FLUTTER_ROOT='synthetic parent root', QA_LAYOUT_INHERITED_SENTINEL='retained'):
+            root = Path(temp)
+            sdk = root / 'verified sdk'
+            script = root / 'environment.py'
+            script.write_text('import os, subprocess, sys\n'
+                'assert os.environ["FLUTTER_ROOT"] == sys.argv[1]\n'
+                'assert os.environ["QA_LAYOUT_INHERITED_SENTINEL"] == "retained"\n'
+                'assert os.environ.get("SYSTEMROOT") or os.environ.get("SystemRoot")\n'
+                'subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
+                'print("environment verified", flush=True)\n'
+                'sys.exit(int(sys.argv[2]))\n', encoding='utf-8')
+            parent = dict(os.environ)
+            environment = layout.pub_environment(sdk)
+            self.assertEqual(dict(os.environ), parent)
+            for exit_code in (0, 17):
+                job = layout.WindowsJob()
+                with self.subTest(exitCode=exit_code), patch.object(job.kernel, 'CloseHandle', wraps=job.kernel.CloseHandle) as close:
+                    log = root / ('child-' + str(exit_code) + '.log')
+                    result = job.run([sys.executable, str(script), str(sdk.resolve()), str(exit_code)], root, log, 10, env=environment)
+                self.assertEqual(result['exitCode'], exit_code)
+                self.assertTrue(result['cleaned'])
+                self.assertGreaterEqual(close.call_count, 2)
+                self.assertEqual(log.read_bytes().strip(), b'environment verified')
+                self.assertEqual(dict(os.environ), parent)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process containment requires Windows')
+    def test_real_environment_timeout_retains_124_and_parent_after_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ,
+                FLUTTER_ROOT='synthetic parent root', QA_LAYOUT_INHERITED_SENTINEL='retained'):
+            root = Path(temp)
+            sdk = root / 'verified sdk'
+            script = root / 'environment_timeout.py'
+            script.write_text('import os, sys, time\n'
+                'assert os.environ["FLUTTER_ROOT"] == sys.argv[1]\n'
+                'assert os.environ["QA_LAYOUT_INHERITED_SENTINEL"] == "retained"\n'
+                'print("environment verified", flush=True)\ntime.sleep(60)\n', encoding='utf-8')
+            parent = dict(os.environ)
+            log = root / 'timeout.log'
+            result = layout.WindowsJob().run([sys.executable, str(script), str(sdk.resolve())],
+                root, log, 1, env=layout.pub_environment(sdk))
+            self.assertEqual(result['exitCode'], 124)
+            self.assertTrue(result['cleaned'])
+            self.assertEqual(log.read_bytes().strip(), b'environment verified')
+            self.assertEqual(dict(os.environ), parent)
 
 
 class WorkflowTests(unittest.TestCase):
