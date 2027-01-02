@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import errno
 import json
 import os
+import stat
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
@@ -65,6 +68,23 @@ def report(values: list[dict] | None = None, *, success: bool = True) -> bytes:
             dict(type='testDone', testID=identifier, result='success' if success else 'failure', skipped=False)])
     events.append(dict(type='done', success=success))
     return b'\n'.join(json.dumps(event).encode() for event in events) + b'\n'
+
+
+def input_fixture(manifest: dict, *, copied: bool) -> dict:
+    evidence = dict(**layout.input_binding(manifest), mismatchCount=0, truncated=False, mismatches=[])
+    return dict(verified=True, copied=copied, fileCount=layout.INPUT_COUNT,
+                sourceTreeSha256=manifest['sourceTreeSha256'],
+                rawInventorySha256=layout.RAW_INVENTORY_SHA256,
+                harnessSha256=layout.sha(b'harness fixture'), inputEvidence=evidence)
+
+
+def mismatch_fixture(manifest: dict, *, index: int = 0, data: bytes = b'changed') -> dict:
+    name = sorted(manifest['inputs'])[index]
+    expected = manifest['inputs'][name]
+    return dict(**layout.input_binding(manifest), mismatchCount=1, truncated=False,
+                mismatches=[dict(index=index, status='bytesChanged',
+                    expectedBytes=expected['bytes'], expectedSha256=expected['sha256'],
+                    actualBytes=len(data), actualSha256=layout.sha(data))])
 
 
 class SelectorTests(unittest.TestCase):
@@ -383,6 +403,275 @@ class InventoryTests(unittest.TestCase):
             layout.verify_inputs(ROOT, manifest, copied=False)
 
 
+class InputEvidenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.manifest = layout.read_manifest(ROOT / 'qa/layout/candidate_layout.json')
+        cls.paths = sorted(cls.manifest['inputs'])
+        cls.originals = layout.blobs(ROOT, cls.manifest['candidate']['commit'], cls.paths)
+
+    def evidence(self, changes: dict[str, Any] | None = None) -> dict:
+        changes = {} if changes is None else changes
+        def read(root: Path, relative: str) -> bytes:
+            value = changes.get(relative, self.originals[relative])
+            if isinstance(value, str):
+                raise layout.InputReadProblem(value)
+            if isinstance(value, Exception):
+                raise value
+            return value
+        with patch.object(layout, 'safe_input_bytes', side_effect=read):
+            return layout.collect_input_evidence(ROOT, self.manifest, self.originals)
+
+    def test_identical_bytes_bind_exact_original_manifest_and_inventory(self):
+        value = self.evidence()
+        self.assertEqual(value['manifestSha256'], layout.sha((ROOT / 'qa/layout/candidate_layout.json').read_bytes()))
+        self.assertEqual(value['rawInventorySha256'], layout.sha(json.dumps(self.manifest['inputs'], sort_keys=True).encode('utf-8')))
+        self.assertEqual(value['fileCount'], 269)
+        self.assertEqual(value['ordering'], 'unicodeCodePointAscending')
+        self.assertEqual(value['limit'], 32)
+        self.assertEqual(value['mismatchCount'], 0)
+        self.assertEqual(value['mismatches'], [])
+        self.assertIs(value['truncated'], False)
+
+    def test_raw_manifest_reencoding_and_unbound_dict_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / 'manifest.json'
+            target.write_text(json.dumps(self.manifest, separators=(',', ':')), encoding='utf-8')
+            with self.assertRaisesRegex(layout.Refused, 'manifestBytesMismatch'):
+                layout.read_manifest(target)
+        with self.assertRaisesRegex(layout.Refused, 'unboundManifest'):
+            layout.input_binding(dict(self.manifest))
+
+    def test_lf_crlf_difference_keeps_expected_and_actual_raw_digests(self):
+        name = next(name for name in self.paths if b'\n' in self.originals[name])
+        original = self.originals[name]
+        changed = original.replace(b'\n', b'\r\n')
+        value = self.evidence({name: changed})
+        record = value['mismatches'][0]
+        self.assertEqual(value['mismatchCount'], 1)
+        self.assertEqual(record['index'], self.paths.index(name))
+        self.assertEqual(record['status'], 'bytesChanged')
+        self.assertEqual(record['expectedBytes'], len(original))
+        self.assertEqual(record['expectedSha256'], layout.sha(original))
+        self.assertEqual(record['actualBytes'], len(changed))
+        self.assertEqual(record['actualSha256'], layout.sha(changed))
+
+    def test_content_change_and_multiple_files_are_sorted_by_inventory(self):
+        chosen = [self.paths[-1], self.paths[2], self.paths[0]]
+        changes = {name: self.originals[name] + b'private content /tmp/secret' for name in chosen}
+        value = self.evidence(changes)
+        self.assertEqual(value['mismatchCount'], 3)
+        self.assertEqual([item['index'] for item in value['mismatches']], [0, 2, 268])
+        self.assertTrue(all(item['status'] == 'bytesChanged' for item in value['mismatches']))
+        output = json.dumps(value)
+        for text in ['app/', '.github/', 'private content', '/tmp/secret', 'exception', 'clipboard']:
+            self.assertNotIn(text, output)
+
+    def test_missing_nonregular_pathrisk_and_readfailure_have_null_actual_values(self):
+        statuses = ['missing', 'notRegular', 'pathRisk', 'readFailed']
+        value = self.evidence(dict(zip(self.paths, statuses)))
+        self.assertEqual(value['mismatchCount'], 4)
+        self.assertEqual([item['status'] for item in value['mismatches']], statuses)
+        for item in value['mismatches']:
+            self.assertIsNone(item['actualBytes'])
+            self.assertIsNone(item['actualSha256'])
+
+    def test_record_cap_retains_exact_total_and_first_32_indices(self):
+        for count in [0, 1, 32, 33, 269]:
+            with self.subTest(count=count):
+                value = self.evidence({name: 'missing' for name in self.paths[:count]})
+                self.assertEqual(value['mismatchCount'], count)
+                self.assertEqual([item['index'] for item in value['mismatches']], list(range(min(count, 32))))
+                self.assertIs(value['truncated'], count > 32)
+
+    def test_truncated_counts_leave_room_for_all_omitted_indices(self):
+        original = self.evidence({name: 'missing' for name in self.paths})
+        for count, indices in [(269, list(range(1, 33))), (33, [*range(31), 268]),
+                               (268, [*range(31), 33])]:
+            value = deepcopy(original)
+            value['mismatchCount'] = count
+            for record, index in zip(value['mismatches'], indices):
+                expected = self.manifest['inputs'][self.paths[index]]
+                record.update(index=index, expectedBytes=expected['bytes'], expectedSha256=expected['sha256'])
+            with self.subTest(count=count, lastIndex=indices[-1]), self.assertRaises(layout.Refused):
+                layout.validate_input_evidence(value, self.manifest)
+
+    def test_invalid_indices_types_bounds_duplicates_and_order_refuse(self):
+        original = self.evidence({self.paths[0]: 'missing', self.paths[1]: 'missing'})
+        for index in [True, -1, 269, 1.0, '0', None, [], {}]:
+            value = deepcopy(original)
+            value['mismatches'][0]['index'] = index
+            with self.subTest(index=index), self.assertRaises(layout.Refused):
+                layout.validate_input_evidence(value, self.manifest)
+        for indices in [(0, 0), (1, 0)]:
+            value = deepcopy(original)
+            for record, index in zip(value['mismatches'], indices):
+                record['index'] = index
+            with self.subTest(indices=indices), self.assertRaises(layout.Refused):
+                layout.validate_input_evidence(value, self.manifest)
+
+    def test_binding_unknown_fields_and_downgraded_evidence_refuse(self):
+        original = self.evidence({self.paths[0]: 'missing'})
+        for field, replacement in [('manifestSha256', '0' * 64), ('rawInventorySha256', '0' * 64),
+                ('fileCount', True), ('fileCount', 268), ('limit', True), ('limit', 33),
+                ('ordering', 'caseInsensitive'), ('path', 'private path')]:
+            with self.subTest(field=field), self.assertRaises(layout.Refused):
+                layout.validate_input_evidence(dict(original, **{field: replacement}), self.manifest)
+        for field in original:
+            value = deepcopy(original)
+            del value[field]
+            with self.subTest(removed=field), self.assertRaises(layout.Refused):
+                layout.validate_input_evidence(value, self.manifest)
+
+    def test_counts_truncation_and_list_length_are_exact(self):
+        original = self.evidence({self.paths[0]: 'missing'})
+        for field, replacement in [('mismatchCount', True), ('mismatchCount', -1),
+                ('mismatchCount', 270), ('mismatchCount', 1.0), ('mismatchCount', '1'),
+                ('mismatchCount', 0), ('mismatchCount', 2), ('truncated', True), ('truncated', 0),
+                ('mismatches', []), ('mismatches', {}), ('mismatches', [*original['mismatches']] * 2)]:
+            with self.subTest(field=field, replacement=replacement), self.assertRaises(layout.Refused):
+                layout.validate_input_evidence(dict(original, **{field: replacement}), self.manifest)
+        value = self.evidence({name: 'missing' for name in self.paths[:33]})
+        value['truncated'] = False
+        with self.assertRaises(layout.Refused):
+            layout.validate_input_evidence(value, self.manifest)
+
+    def test_expected_metadata_status_actual_digest_and_privacy_are_closed(self):
+        original = self.evidence({self.paths[0]: b'changed'})
+        for field, replacement in [('expectedBytes', True), ('expectedBytes', -1),
+                ('expectedSha256', '0' * 64), ('expectedSha256', []), ('status', 'renamed'),
+                ('status', {}), ('actualBytes', True), ('actualBytes', -1),
+                ('actualBytes', 2**63), ('actualSha256', 'A' * 64), ('actualSha256', 'x'),
+                ('actualSha256', None), ('path', 'app/private'), ('contents', 'secret'),
+                ('exception', 'private error'), ('pubLog', 'private log')]:
+            value = deepcopy(original)
+            value['mismatches'][0][field] = replacement
+            with self.subTest(field=field), self.assertRaises(layout.Refused):
+                layout.validate_input_evidence(value, self.manifest)
+        for status in ['missing', 'notRegular', 'pathRisk', 'readFailed']:
+            value = deepcopy(original)
+            value['mismatches'][0]['status'] = status
+            with self.subTest(status=status), self.assertRaises(layout.Refused):
+                layout.validate_input_evidence(value, self.manifest)
+        value = deepcopy(original)
+        value['mismatches'][0].update(actualBytes=original['mismatches'][0]['expectedBytes'],
+                                      actualSha256=original['mismatches'][0]['expectedSha256'])
+        with self.assertRaises(layout.Refused):
+            layout.validate_input_evidence(value, self.manifest)
+
+    def test_internal_collection_error_is_closed_and_still_refuses(self):
+        with patch.object(layout, 'safe_input_bytes', side_effect=RuntimeError('private /path token')):
+            with self.assertRaises(layout.InputEvidenceFailure) as caught:
+                layout.verify_inputs(ROOT, self.manifest, copied=False)
+        self.assertEqual(str(caught.exception), 'inputEvidenceCollectionFailed')
+        reads = iter([b'already mismatched', RuntimeError('private later error')])
+        def read(root: Path, relative: str) -> bytes:
+            value = next(reads)
+            if isinstance(value, Exception):
+                raise value
+            return value
+        with patch.object(layout, 'safe_input_bytes', side_effect=read):
+            with self.assertRaises(layout.InputEvidenceFailure) as partial:
+                layout.verify_inputs(ROOT, self.manifest, copied=False)
+        self.assertEqual(str(partial.exception), 'inputEvidenceCollectionFailed')
+        self.assertFalse(hasattr(partial.exception, 'evidence'))
+
+
+class SafeInputTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / 'app').mkdir()
+        self.path = self.root / 'app/input'
+
+    def test_regular_file_read_preserves_exact_raw_bytes(self):
+        raw = b'line1\r\nline2\n\x00'
+        self.path.write_bytes(raw)
+        self.assertEqual(layout.safe_input_bytes(self.root, 'app/input'), raw)
+
+    def test_deletion_and_directory_are_classified_without_digest_read(self):
+        for directory, status in [(False, 'missing'), (True, 'notRegular')]:
+            if directory:
+                self.path.mkdir()
+            with self.subTest(directory=directory), patch.object(Path, 'read_bytes') as read:
+                with self.assertRaises(layout.InputReadProblem) as caught:
+                    layout.safe_input_bytes(self.root, 'app/input')
+                self.assertEqual(caught.exception.status, status)
+                read.assert_not_called()
+
+    def test_unsafe_relative_paths_never_open_any_input(self):
+        for relative in ['../outside', '/app/input', 'app/../input', 'app//input',
+                         'app\\input', 'app\ninput', 'app\rinput', 'app\0input', 'C:/input']:
+            with self.subTest(relative=relative), patch.object(layout, 'windows_input_bytes') as read:
+                with self.assertRaises(layout.InputReadProblem) as caught:
+                    layout.safe_input_bytes(self.root, relative)
+                self.assertEqual(caught.exception.status, 'pathRisk')
+                read.assert_not_called()
+
+    def test_final_symlink_or_reparse_and_ancestor_reparse_are_never_read(self):
+        self.path.write_bytes(b'safe')
+        real = Path.lstat
+        for risky, mode, attributes in [(self.path, stat.S_IFLNK, 0),
+                (self.path, stat.S_IFREG, 0x400), (self.root / 'app', stat.S_IFDIR, 0x400)]:
+            def metadata(path: Path) -> Any:
+                if path == risky:
+                    return SimpleNamespace(st_mode=mode, st_file_attributes=attributes, st_nlink=1)
+                return real(path)
+            with self.subTest(risky=risky, mode=mode), patch.object(Path, 'lstat', metadata), \
+                 patch.object(Path, 'read_bytes') as read:
+                with self.assertRaises(layout.InputReadProblem) as caught:
+                    layout.safe_input_bytes(self.root, 'app/input')
+                self.assertEqual(caught.exception.status, 'pathRisk')
+                read.assert_not_called()
+
+    def test_hardlinks_and_non_directory_ancestor_refuse_without_read(self):
+        self.path.write_bytes(b'safe')
+        real = Path.lstat
+        for risky, mode, links in [(self.path, stat.S_IFREG, 2),
+                                   (self.root / 'app', stat.S_IFREG, 1)]:
+            def metadata(path: Path) -> Any:
+                return SimpleNamespace(st_mode=mode, st_file_attributes=0, st_nlink=links) if path == risky else real(path)
+            with self.subTest(risky=risky), patch.object(Path, 'lstat', metadata), \
+                 patch.object(Path, 'read_bytes') as read:
+                with self.assertRaises(layout.InputReadProblem) as caught:
+                    layout.safe_input_bytes(self.root, 'app/input')
+                self.assertEqual(caught.exception.status, 'pathRisk')
+                read.assert_not_called()
+
+    def test_safe_read_error_has_closed_status_without_exception_text(self):
+        self.path.write_bytes(b'safe')
+        with patch.object(Path, 'read_bytes', side_effect=PermissionError(errno.EACCES, 'private /path')):
+            with self.assertRaises(layout.InputReadProblem) as caught:
+                layout.safe_input_bytes(self.root, 'app/input')
+        self.assertEqual(caught.exception.status, 'readFailed')
+        self.assertNotIn('private', str(caught.exception))
+
+    def test_windows_pinned_handles_reject_reparse_race_and_close_all_handles(self):
+        self.path.write_bytes(b'safe')
+        count = len(self.path.absolute().parents) + 1
+        for reparse in (False, True):
+            kernel = Mock()
+            kernel.CreateFileW.side_effect = list(range(1, count + 1))
+            def information(handle: int, pointer: Any) -> bool:
+                info = pointer._obj
+                info.attributes = (0x400 if reparse else 0) if handle == count else 0x10
+                info.links = 1
+                return True
+            kernel.GetFileInformationByHandle.side_effect = information
+            kernel.GetFileType.return_value = 1
+            kernel.CloseHandle.return_value = True
+            with self.subTest(reparse=reparse), patch.object(layout.c, 'WinDLL', return_value=kernel, create=True), \
+                 patch.object(Path, 'read_bytes', side_effect=PermissionError(errno.EACCES, 'private /path')) as read:
+                with self.assertRaises(layout.InputReadProblem) as caught:
+                    layout.safe_input_bytes(self.root, 'app/input')
+                self.assertEqual(caught.exception.status, 'pathRisk' if reparse else 'readFailed')
+                self.assertEqual(read.call_count, 0 if reparse else 1)
+            self.assertEqual(kernel.CloseHandle.call_count, count)
+            self.assertEqual([call.args[2] for call in kernel.CreateFileW.call_args_list], [1] * count)
+            self.assertEqual([call.args[5] for call in kernel.CreateFileW.call_args_list], [0x02200000] * count)
+
+
 class FakeRunner:
     def __init__(self, root: Path, manifest: dict, *, failure: str = '', code: int = 7,
                  test_data: bytes | None = None, clean: bool = True):
@@ -443,7 +732,9 @@ class ExecutorTests(unittest.TestCase):
                 layout.require(target.read_bytes() == (root / layout.HARNESS).read_bytes(), 'harnessCopyMismatch')
             else:
                 layout.require(not target.exists(), 'reservedPathConflict')
-            return dict(verified=True, copied=copied)
+            return input_fixture(manifest, copied=copied)
+        self.verify_fixture = verify
+        self.real_verify_inputs = layout.verify_inputs
         self.verifier = patch.object(layout, 'verify_inputs', side_effect=verify)
         self.verifier.start()
         self.addCleanup(self.verifier.stop)
@@ -566,7 +857,7 @@ class ExecutorTests(unittest.TestCase):
         def verify(root: Path, manifest: dict, *, copied: bool) -> dict:
             if copied and (self.scratch / 'tests.log').exists():
                 raise layout.Refused('harnessCopyMismatch')
-            return dict(verified=True, copied=copied)
+            return input_fixture(manifest, copied=copied)
         with patch.object(layout, 'verify_inputs', side_effect=verify):
             result, code = self.execute(FakeRunner(self.root, self.manifest, failure='tests'))
         self.assertEqual(code, 7)
@@ -620,6 +911,281 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual([p.name for p in evidence.parent.iterdir()], ['layout.json'])
         self.assertNotIn('offline fixture', evidence.read_text(encoding='utf-8'))
         self.assertEqual(code, 0)
+
+
+    def verify_after(self, name: str, error: Exception):
+        def verify(root: Path, manifest: dict, *, copied: bool) -> dict:
+            if (self.scratch / (name + '.log')).exists():
+                raise error
+            return self.verify_fixture(root, manifest, copied=copied)
+        return patch.object(layout, 'verify_inputs', side_effect=verify)
+
+    def test_pub_get_mutation_keeps_two_bounded_checkpoints_and_blocks_later_commands(self):
+        changed = b'private changed font content'
+        evidence = mismatch_fixture(self.manifest, index=2, data=changed)
+        target = self.root / 'app/assets/fonts/NotoSansSC.ttf'
+        class Changed(FakeRunner):
+            def run(self, args: list[str], cwd: Path, log: Path, timeout: int) -> dict:
+                status = super().run(args, cwd, log, timeout)
+                if log.stem == 'pubGet':
+                    target.write_bytes(changed)
+                return status
+        runner = Changed(self.root, self.manifest)
+        with self.verify_after('pubGet', layout.InputMismatch(evidence)):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 1)
+        self.assertEqual(runner.calls, ['sdk', 'pubGet'])
+        self.assertEqual(result['commands'][-1]['exitCode'], 0)
+        self.assertEqual(result['failure'], dict(stage='pubGet', code='actualInputBytesMismatch'))
+        self.assertEqual([item['stage'] for item in result['checkpoints']], ['beforeCopy', 'afterPubGet', 'afterRemoval'])
+        for checkpoint in result['checkpoints'][1:]:
+            self.assertFalse(checkpoint['verified'])
+            self.assertEqual(checkpoint['inputEvidence'], evidence)
+        self.assertEqual(result['inputEvidenceFailures'], [])
+        self.assertIn('finalInputVerificationFailed', result['cleanupFailures'])
+        self.assertEqual(target.read_bytes(), changed)
+        self.assertEqual(result['cases'], [])
+        self.assertFalse(result['observationAttempted'])
+        self.assertNotIn('private changed', json.dumps(result))
+
+    def test_command_failure_exit_and_final_mismatch_remain_independent(self):
+        evidence = mismatch_fixture(self.manifest)
+        runner = FakeRunner(self.root, self.manifest, failure='pubGet', code=17)
+        with self.verify_after('pubGet', layout.InputMismatch(evidence)):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 17)
+        self.assertEqual(result['failure'], dict(stage='pubGet', code='commandFailed'))
+        self.assertEqual(result['commands'][-1]['exitCode'], 17)
+        self.assertEqual(result['checkpoints'][-1]['inputEvidence'], evidence)
+        self.assertIn('finalInputVerificationFailed', result['cleanupFailures'])
+        self.assertEqual(runner.calls, ['sdk', 'pubGet'])
+
+    def test_first_error_exit_final_failure_and_collection_failure_are_all_retained(self):
+        evidence = mismatch_fixture(self.manifest)
+        def verify(root: Path, manifest: dict, *, copied: bool) -> dict:
+            if (self.scratch / 'pubGet.log').exists():
+                if copied:
+                    raise layout.InputMismatch(evidence)
+                raise layout.InputEvidenceFailure()
+            return self.verify_fixture(root, manifest, copied=copied)
+        runner = FakeRunner(self.root, self.manifest, failure='pubGet', code=17)
+        with patch.object(layout, 'verify_inputs', side_effect=verify):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 17)
+        self.assertEqual(result['failure'], dict(stage='pubGet', code='commandFailed'))
+        self.assertEqual(result['commands'][-1]['exitCode'], 17)
+        self.assertEqual(result['checkpoints'][-2]['inputEvidence'], evidence)
+        self.assertEqual(result['checkpoints'][-1], dict(stage='afterRemoval', verified=False,
+            code='inputEvidenceCollectionFailed', inputEvidence=None))
+        self.assertEqual(result['inputEvidenceFailures'], [dict(stage='afterRemoval', code='inputEvidenceCollectionFailed')])
+        self.assertIn('finalInputVerificationFailed', result['cleanupFailures'])
+        self.assertEqual(runner.calls, ['sdk', 'pubGet'])
+
+    def test_real_verifier_collects_mutated_bytes_and_stops_executor(self):
+        paths = sorted(self.manifest['inputs'])
+        original = layout.blobs(ROOT, self.manifest['candidate']['commit'], paths)
+        name = 'app/tool/render_local_test.dart'
+        changed = original[name] + b'private mutation'
+        def verify(root: Path, manifest: dict, *, copied: bool) -> dict:
+            if not (self.scratch / 'pubGet.log').exists():
+                return self.verify_fixture(root, manifest, copied=copied)
+            def read(root: Path, relative: str) -> bytes:
+                return changed if relative == name else original[relative]
+            with patch.object(layout, 'repository_root'), patch.object(layout, 'blobs', return_value=original), \
+                 patch.object(layout, 'git', return_value=('\0'.join(paths) + '\0').encode()), \
+                 patch.object(layout, 'safe_input_bytes', side_effect=read):
+                return self.real_verify_inputs(root, manifest, copied=copied)
+        runner = FakeRunner(self.root, self.manifest)
+        with patch.object(layout, 'verify_inputs', side_effect=verify):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 1)
+        self.assertEqual(result['failure']['code'], 'actualInputBytesMismatch')
+        record = result['checkpoints'][-2]['inputEvidence']['mismatches'][0]
+        self.assertEqual(record['index'], paths.index(name))
+        self.assertEqual(record['actualSha256'], layout.sha(changed))
+        self.assertEqual(record['actualBytes'], len(changed))
+        self.assertEqual(runner.calls, ['sdk', 'pubGet'])
+        self.assertNotIn('private mutation', json.dumps(result))
+
+    def test_collection_failure_is_separate_fail_closed_and_never_contains_exception(self):
+        runner = FakeRunner(self.root, self.manifest, failure='pubGet', code=3221225786)
+        with self.verify_after('pubGet', layout.InputEvidenceFailure()):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 3221225786)
+        self.assertEqual(result['failure']['code'], 'commandFailed')
+        self.assertEqual(result['inputEvidenceFailures'], [
+            dict(stage='afterPubGet', code='inputEvidenceCollectionFailed'),
+            dict(stage='afterRemoval', code='inputEvidenceCollectionFailed')])
+        self.assertTrue(all(item['inputEvidence'] is None for item in result['checkpoints'][1:]))
+        self.assertFalse(result['passed'])
+        self.assertEqual(runner.calls, ['sdk', 'pubGet'])
+        self.assertIn('finalInputVerificationFailed', result['cleanupFailures'])
+
+    def test_collection_failure_after_zero_exit_cannot_pass(self):
+        runner = FakeRunner(self.root, self.manifest)
+        with self.verify_after('pubGet', layout.InputEvidenceFailure()):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 1)
+        self.assertFalse(result['passed'])
+        self.assertEqual(result['failure']['code'], 'inputEvidenceCollectionFailed')
+        self.assertEqual(result['commands'][-1]['exitCode'], 0)
+        self.assertEqual(runner.calls, ['sdk', 'pubGet'])
+
+    def test_before_copy_mismatch_emits_initial_and_final_evidence_without_commands(self):
+        evidence = mismatch_fixture(self.manifest)
+        runner = FakeRunner(self.root, self.manifest)
+        with patch.object(layout, 'verify_inputs', side_effect=layout.InputMismatch(evidence)):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 1)
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(result['failure'], dict(stage='inputs', code='actualInputBytesMismatch'))
+        self.assertEqual([item['stage'] for item in result['checkpoints']], ['beforeCopy', 'afterRemoval'])
+        self.assertEqual(result['checkpoints'][0]['inputEvidence'], evidence)
+        self.assertFalse((self.root / layout.RESERVED).exists())
+
+    def test_post_copy_failure_is_published_once_and_blocks_pub_get(self):
+        evidence = mismatch_fixture(self.manifest)
+        def verify(root: Path, manifest: dict, *, copied: bool) -> dict:
+            if copied:
+                raise layout.InputMismatch(evidence)
+            return self.verify_fixture(root, manifest, copied=copied)
+        runner = FakeRunner(self.root, self.manifest)
+        with patch.object(layout, 'verify_inputs', side_effect=verify):
+            result, code = self.execute(runner)
+        self.assertEqual(code, 1)
+        self.assertEqual(runner.calls, ['sdk'])
+        self.assertEqual(result['failure']['stage'], 'copy')
+        self.assertEqual([item['stage'] for item in result['checkpoints']], ['beforeCopy', 'afterCopy', 'afterRemoval'])
+        self.assertEqual(result['checkpoints'][1]['inputEvidence'], evidence)
+        self.assertTrue(result['cleanup']['copyRemoved'])
+
+    def test_final_only_mismatch_has_its_own_failure_and_cannot_pass(self):
+        evidence = mismatch_fixture(self.manifest)
+        def verify(root: Path, manifest: dict, *, copied: bool) -> dict:
+            if not copied and (self.scratch / 'tests.log').exists():
+                raise layout.InputMismatch(evidence)
+            return self.verify_fixture(root, manifest, copied=copied)
+        with patch.object(layout, 'verify_inputs', side_effect=verify):
+            result, code = self.execute()
+        self.assertEqual(code, 1)
+        self.assertFalse(result['passed'])
+        self.assertEqual(result['failure'], dict(stage='finalInputs', code='actualInputBytesMismatch'))
+        self.assertEqual(result['checkpoints'][-1]['inputEvidence'], evidence)
+        self.assertIn('finalInputVerificationFailed', result['cleanupFailures'])
+
+    def test_missing_evidence_from_verifier_is_collection_failure(self):
+        with patch.object(layout, 'verify_inputs', return_value=dict(verified=True, copied=False)):
+            result, code = self.execute()
+        self.assertEqual(code, 1)
+        self.assertFalse(result['passed'])
+        self.assertEqual(result['failure']['code'], 'inputEvidenceCollectionFailed')
+        self.assertEqual(result['inputEvidenceFailures'][0]['stage'], 'beforeCopy')
+
+    def test_checkpoint_boundaries_require_commands_and_stop_after_input_refusal(self):
+        original, code = self.execute()
+        self.assertEqual(code, 0)
+        for keep in (0, 1, 4):
+            value = deepcopy(original)
+            value.update(passed=False, failure=dict(stage='inputs', code='operationFailed'))
+            value['commands'] = value['commands'][:keep]
+            with self.subTest(commands=keep), self.assertRaises(layout.Refused):
+                layout.validate_layout_result(value, self.manifest)
+        evidence = mismatch_fixture(self.manifest)
+        value = deepcopy(original)
+        value.update(passed=False, commands=[], cases=[],
+                     failure=dict(stage='inputs', code='actualInputBytesMismatch'))
+        value['checkpoints'] = [dict(stage='beforeCopy', verified=False,
+            code='actualInputBytesMismatch', inputEvidence=evidence),
+            dict(stage='afterPubGet', **input_fixture(self.manifest, copied=True)),
+            value['checkpoints'][-1]]
+        with self.assertRaises(layout.Refused):
+            layout.validate_layout_result(value, self.manifest)
+
+    def test_failed_process_cleanup_prevents_later_commands_in_results(self):
+        original, code = self.execute()
+        self.assertEqual(code, 0)
+        for index in range(4):
+            value = deepcopy(original)
+            value.update(passed=False, failure=dict(stage=value['commands'][index]['stage'],
+                                                    code='commandCleanupFailed'))
+            value['commands'][index]['cleaned'] = False
+            value['cleanup']['processes'] = False
+            with self.subTest(command=index), self.assertRaises(layout.Refused):
+                layout.validate_layout_result(value, self.manifest)
+
+    def test_result_marker_stripping_downgrade_and_unknown_fields_refuse(self):
+        original, code = self.execute()
+        self.assertEqual(code, 0)
+        for field in ['inputEvidenceVersion', 'inputEvidenceFailures']:
+            value = deepcopy(original)
+            del value[field]
+            with self.subTest(field=field), self.assertRaises(layout.Refused):
+                layout.validate_layout_result(value, self.manifest)
+        for field, replacement in [('inputEvidenceVersion', True), ('inputEvidenceVersion', 0),
+                ('inputEvidenceVersion', 2), ('inputEvidenceFailures', None), ('path', 'private path'),
+                ('pubLog', 'private pub output')]:
+            with self.subTest(field=field), self.assertRaises(layout.Refused):
+                layout.validate_layout_result(dict(original, **{field: replacement}), self.manifest)
+        for checkpoint in original['checkpoints']:
+            for field in ['inputEvidence', 'verified']:
+                value = deepcopy(original)
+                del value['checkpoints'][original['checkpoints'].index(checkpoint)][field]
+                with self.subTest(stage=checkpoint['stage'], field=field), self.assertRaises(layout.Refused):
+                    layout.validate_layout_result(value, self.manifest)
+
+    def test_result_checkpoint_order_failure_markers_and_privacy_are_strict(self):
+        with self.verify_after('pubGet', layout.InputEvidenceFailure()):
+            original, _ = self.execute()
+        versions = []
+        for change in ['order', 'duplicate', 'missingCheckpoint', 'missingFailure', 'missingFirst',
+                       'missingCleanup', 'extraFailure', 'success']:
+            value = deepcopy(original)
+            if change == 'order':
+                value['checkpoints'].reverse()
+            elif change == 'duplicate':
+                value['checkpoints'].append(value['checkpoints'][-1])
+            elif change == 'missingFailure':
+                value['inputEvidenceFailures'] = []
+            elif change == 'missingCheckpoint':
+                value['checkpoints'].pop(0)
+            elif change == 'missingFirst':
+                del value['failure']
+            elif change == 'missingCleanup':
+                value['cleanupFailures'] = []
+            elif change == 'extraFailure':
+                value['inputEvidenceFailures'][0]['path'] = 'private path'
+            else:
+                value['passed'] = True
+            versions.append(value)
+        for value in versions:
+            with self.subTest(value=value), self.assertRaises(layout.Refused):
+                layout.validate_layout_result(value, self.manifest)
+        for container in ['failure', 'workflow', 'cleanup']:
+            value = deepcopy(original)
+            value[container]['path'] = 'private path'
+            with self.subTest(container=container), self.assertRaises(layout.Refused):
+                layout.validate_layout_result(value, self.manifest)
+        with tempfile.TemporaryDirectory() as temp:
+            value = deepcopy(original)
+            value['checkpoints'][0]['exception'] = 'private exception'
+            target = Path(temp) / 'evidence.json'
+            with self.assertRaises(layout.Refused):
+                layout.write_exclusive(target, value)
+            self.assertFalse(target.exists())
+
+    def test_context_failure_requires_new_version_and_closed_codes(self):
+        value: dict[str, Any] = dict(schemaVersion=1, evidenceRole='layoutOnly', passed=False,
+            observationAttempted=False, observationSeconds=0, inputEvidenceVersion=1,
+            inputEvidenceFailures=[], checkpoints=[], failure=dict(stage='context', code='operationFailed'))
+        self.assertIs(layout.validate_layout_result(value), value)
+        for field, replacement in [('inputEvidenceVersion', None), ('checkpoints', [{}]),
+                ('inputEvidenceFailures', [{}]), ('exception', 'private exception')]:
+            with self.subTest(field=field), self.assertRaises(layout.Refused):
+                layout.validate_layout_result(dict(value, **{field: replacement}))
+        value['failure']['code'] = '/private/path'
+        with self.assertRaises(layout.Refused):
+            layout.validate_layout_result(value)
+        self.assertEqual(layout.safe_failure_code(layout.Refused('/private/path')), 'operationFailed')
 
 
 class JobTests(unittest.TestCase):

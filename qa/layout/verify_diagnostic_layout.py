@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 import ctypes as c
 from ctypes import wintypes as w
 import hashlib
@@ -13,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -26,6 +28,14 @@ OBSERVATION_MESSAGE = 'test: observe original V6 candidate'
 OBSERVATION_ENABLED = False  # P1 deliberately has no native execution branch.
 REPOSITORY = 'RongleXie/xingyu-theater-public'
 REPOSITORY_ID = 1498903163
+MANIFEST_SHA256 = '8d5b48c4adc4b5d8c40029d95919c16b7837000a1875e05963d13d09bdf9c857'
+RAW_INVENTORY_SHA256 = '1ba2cc290e21d2f32be19f6e02a85f9e2ccfbedc91774977ebc4f1a77c743dfd'
+INPUT_COUNT = 269
+INPUT_EVIDENCE_LIMIT = 32
+INPUT_ORDERING = 'unicodeCodePointAscending'
+INPUT_STATUSES = frozenset(('bytesChanged', 'missing', 'notRegular', 'pathRisk', 'readFailed'))
+CHECKPOINT_STAGES = ('beforeCopy', 'afterCopy', 'afterPubGet', 'afterTests', 'afterRemoval')
+MAX_INPUT_BYTES = 0x7fffffffffffffff
 REF = 'refs/heads/qa/v6-foreground-12-31'
 CASES = ('primaryShort', 'longDiagnostic', 'storageNotice', 'textScale112',
          'smallReachability', 'largeReachability', 'noticeRemoved')
@@ -43,6 +53,26 @@ KEYBOARD_STAGES = ('home', 'settingsOpened', 'dialogOpened', 'textFocused',
 
 class Refused(RuntimeError):
     pass
+
+
+class BoundManifest(dict[str, Any]):
+    raw_sha256: str
+
+
+class InputMismatch(Refused):
+    def __init__(self, evidence: dict[str, Any]):
+        super().__init__('actualInputBytesMismatch')
+        self.evidence = evidence
+
+
+class InputEvidenceFailure(Refused):
+    def __init__(self):
+        super().__init__('inputEvidenceCollectionFailed')
+
+
+class InputReadProblem(Exception):
+    def __init__(self, status: str):
+        self.status = status
 
 
 def require(condition: Any, code: str) -> None:
@@ -156,7 +186,8 @@ def blobs(root: Path, revision: str, paths: list[str]) -> dict[str, bytes]:
 
 
 def read_manifest(path: Path) -> dict[str, Any]:
-    value = strict_json(path.read_bytes())
+    raw = path.read_bytes()
+    value = strict_json(raw)
     require(isinstance(value, dict) and set(value) == {
         'schemaVersion', 'candidate', 'identity', 'sdk', 'checkoutPolicy', 'inputs',
         'fonts', 'sourceTreeSha256', 'pubspecLockSha256', 'requiredCases'}, 'invalidManifest')
@@ -196,7 +227,185 @@ def read_manifest(path: Path) -> dict[str, Any]:
                 sourceTreeSha256=value['sourceTreeSha256']), 'fixtureIdentityMismatch')
     require(value['fonts'] == ['app/assets/fonts/NotoSansSC.ttf', 'app/assets/fonts/MaShanZheng.ttf']
             and all(p in inputs for p in value['fonts']), 'fontInventoryMismatch')
+    require(sha(raw) == MANIFEST_SHA256, 'manifestBytesMismatch')
+    bound = BoundManifest(value)
+    bound.raw_sha256 = sha(raw)
+    input_binding(bound)
+    return bound
+
+
+def input_binding(manifest: dict[str, Any]) -> dict[str, Any]:
+    require(isinstance(manifest, BoundManifest)
+            and manifest.raw_sha256 == MANIFEST_SHA256, 'unboundManifest')
+    # Preserve the original algorithm, including json.dumps default whitespace.
+    digest = sha(json.dumps(manifest['inputs'], sort_keys=True).encode('utf-8'))
+    require(len(manifest['inputs']) == INPUT_COUNT and digest == RAW_INVENTORY_SHA256,
+            'manifestInventoryMismatch')
+    return dict(manifestSha256=MANIFEST_SHA256, rawInventorySha256=digest,
+                fileCount=INPUT_COUNT, ordering=INPUT_ORDERING, limit=INPUT_EVIDENCE_LIMIT)
+
+
+def check_input_stat(info: os.stat_result, *, final: bool) -> None:
+    if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+        raise InputReadProblem('pathRisk')
+    if final:
+        if not stat.S_ISREG(info.st_mode):
+            raise InputReadProblem('notRegular')
+        if info.st_nlink != 1:
+            raise InputReadProblem('pathRisk')
+    elif not stat.S_ISDIR(info.st_mode):
+        raise InputReadProblem('pathRisk')
+
+
+class InputHandleInfo(c.Structure):
+    _fields_ = [('attributes', w.DWORD), ('created', w.FILETIME),
+                ('accessed', w.FILETIME), ('written', w.FILETIME),
+                ('volume', w.DWORD), ('sizeHigh', w.DWORD), ('sizeLow', w.DWORD),
+                ('links', w.DWORD), ('indexHigh', w.DWORD), ('indexLow', w.DWORD)]
+
+
+def windows_input_bytes(path: Path) -> bytes:
+    kernel = getattr(c, 'WinDLL')('kernel32', use_last_error=True)
+    kernel.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
+    kernel.CreateFileW.restype = w.HANDLE
+    kernel.GetFileInformationByHandle.argtypes = [w.HANDLE, c.POINTER(InputHandleInfo)]
+    kernel.GetFileInformationByHandle.restype = w.BOOL
+    kernel.GetFileType.argtypes = [w.HANDLE]
+    kernel.GetFileType.restype = w.DWORD
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    kernel.CloseHandle.restype = w.BOOL
+    handles: list[Any] = []
+    try:
+        # Pin every ancestor and the file without share-write or share-delete.
+        # OPEN_REPARSE_POINT inspects each component before any byte read.
+        for item in [*reversed(path.parents), path]:
+            final = item == path
+            check_input_stat(item.lstat(), final=final)
+            handle = kernel.CreateFileW(str(item), 0x80000000 if final else 0x80,
+                                        1, None, 3, 0x02200000, None)
+            if handle == c.c_void_p(-1).value:
+                raise c.WinError(c.get_last_error())
+            handles.append(handle)
+            info = InputHandleInfo()
+            if not kernel.GetFileInformationByHandle(handle, c.byref(info)):
+                raise c.WinError(c.get_last_error())
+            if info.attributes & 0x400:
+                raise InputReadProblem('pathRisk')
+            if final:
+                if info.attributes & 0x10 or kernel.GetFileType(handle) != 1:
+                    raise InputReadProblem('notRegular')
+                if info.links != 1:
+                    raise InputReadProblem('pathRisk')
+            elif not info.attributes & 0x10:
+                raise InputReadProblem('pathRisk')
+        # The complete path remains pinned while the read handle is open.
+        return path.read_bytes()
+    finally:
+        closed = [bool(kernel.CloseHandle(handle)) for handle in reversed(handles)]
+        if not all(closed):
+            raise InputReadProblem('readFailed')
+
+
+def posix_input_bytes(path: Path) -> bytes:
+    nofollow, directory = getattr(os, 'O_NOFOLLOW', 0), getattr(os, 'O_DIRECTORY', 0)
+    if not nofollow or not directory:
+        raise InputReadProblem('pathRisk')
+    handles: list[int] = []
+    try:
+        parent = os.open(path.anchor, os.O_RDONLY | directory | nofollow)
+        handles.append(parent)
+        for index, part in enumerate(path.parts[1:]):
+            final = index == len(path.parts) - 2
+            check_input_stat(os.stat(part, dir_fd=parent, follow_symlinks=False), final=final)
+            flags = os.O_RDONLY | nofollow | (getattr(os, 'O_NONBLOCK', 0) if final else directory)
+            handle = os.open(part, flags, dir_fd=parent)
+            handles.append(handle)
+            check_input_stat(os.fstat(handle), final=final)
+            parent = handle
+        with os.fdopen(os.dup(parent), 'rb') as stream:
+            return stream.read()
+    finally:
+        for handle in reversed(handles):
+            os.close(handle)
+
+
+def safe_input_bytes(root: Path, relative: str) -> bytes:
+    if (not isinstance(relative, str) or not relative or
+            any(part in ('', '.', '..') for part in relative.split('/')) or
+            any(char in relative for char in ('\\', ':', '\n', '\r', '\0'))):
+        raise InputReadProblem('pathRisk')
+    # absolute() is lexical. Do not resolve a link to collect diagnostic bytes.
+    path = root.absolute() / relative
+    try:
+        return windows_input_bytes(path) if os.name == 'nt' else posix_input_bytes(path)
+    except InputReadProblem:
+        raise
+    except OSError as error:
+        status = ('missing' if error.errno == errno.ENOENT else
+                  'pathRisk' if error.errno in (errno.ELOOP, errno.ENOTDIR) else 'readFailed')
+        raise InputReadProblem(status) from None
+
+
+def validate_input_evidence(value: Any, manifest: dict[str, Any]) -> dict[str, Any]:
+    binding = input_binding(manifest)
+    require(isinstance(value, dict) and set(value) == set(binding) | {
+        'mismatchCount', 'truncated', 'mismatches'}, 'invalidInputEvidenceFields')
+    require(all(type(value[key]) is type(expected) and value[key] == expected
+                for key, expected in binding.items()), 'inputEvidenceBindingMismatch')
+    count = value['mismatchCount']
+    require(type(count) is int and 0 <= count <= INPUT_COUNT
+            and type(value['truncated']) is bool
+            and value['truncated'] is (count > INPUT_EVIDENCE_LIMIT), 'invalidInputEvidenceCount')
+    records = value['mismatches']
+    require(isinstance(records, list) and len(records) == min(count, INPUT_EVIDENCE_LIMIT),
+            'invalidInputEvidenceLength')
+    paths, previous = sorted(manifest['inputs']), -1
+    for record in records:
+        require(isinstance(record, dict) and set(record) == {
+            'index', 'status', 'expectedBytes', 'expectedSha256', 'actualBytes', 'actualSha256'},
+            'invalidInputMismatchFields')
+        index = record['index']
+        require(type(index) is int and previous < index < INPUT_COUNT, 'invalidInputMismatchIndex')
+        previous = index
+        expected = manifest['inputs'][paths[index]]
+        require(type(record['expectedBytes']) is int and record['expectedBytes'] == expected['bytes']
+                and record['expectedSha256'] == expected['sha256'], 'inputExpectedDigestMismatch')
+        status = record['status']
+        require(isinstance(status, str) and status in INPUT_STATUSES, 'invalidInputMismatchStatus')
+        length, digest = record['actualBytes'], record['actualSha256']
+        if status == 'bytesChanged':
+            require(type(length) is int and 0 <= length <= MAX_INPUT_BYTES
+                    and isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest)
+                    and (length != expected['bytes'] or digest != expected['sha256']),
+                    'invalidInputActualDigest')
+        else:
+            require(length is None and digest is None, 'unsafeInputActualDigest')
+    require(previous + count - len(records) < INPUT_COUNT, 'invalidInputEvidenceCount')
     return value
+
+
+def collect_input_evidence(root: Path, manifest: dict[str, Any],
+                           candidate: dict[str, bytes]) -> dict[str, Any]:
+    evidence = dict(**input_binding(manifest), mismatchCount=0, truncated=False, mismatches=[])
+    for index, relative in enumerate(sorted(manifest['inputs'])):
+        actual_length: int | None = None
+        actual_digest: str | None = None
+        try:
+            actual = safe_input_bytes(root, relative)
+            if actual == candidate[relative]:
+                continue
+            status = 'bytesChanged'
+            actual_length, actual_digest = len(actual), sha(actual)
+        except InputReadProblem as error:
+            status = error.status
+        evidence['mismatchCount'] += 1
+        if len(evidence['mismatches']) < INPUT_EVIDENCE_LIMIT:
+            expected = manifest['inputs'][relative]
+            evidence['mismatches'].append(dict(index=index, status=status,
+                expectedBytes=expected['bytes'], expectedSha256=expected['sha256'],
+                actualBytes=actual_length, actualSha256=actual_digest))
+    evidence['truncated'] = evidence['mismatchCount'] > INPUT_EVIDENCE_LIMIT
+    return validate_input_evidence(evidence, manifest)
 
 
 def owned_path(root: Path, relative: str) -> Path:
@@ -224,9 +433,12 @@ def verify_inputs(root: Path, manifest: dict[str, Any], *, copied: bool) -> dict
         require(len(original) == expected['bytes'] and sha(original) == expected['sha256'],
                 'candidateBlobMismatch')
         require(current[relative] == original, 'qaCandidateBlobMismatch')
-    for relative in paths:
-        path = owned_path(root, relative)
-        require(path.is_file() and path.read_bytes() == candidate[relative], 'actualInputBytesMismatch')
+    try:
+        evidence = collect_input_evidence(root, manifest, candidate)
+    except Exception as error:
+        raise InputEvidenceFailure() from error
+    if evidence['mismatchCount']:
+        raise InputMismatch(evidence)
     for path in (root / 'app').rglob('*'):
         relative = path.relative_to(root).as_posix()
         owned_path(root, relative)
@@ -272,7 +484,7 @@ def verify_inputs(root: Path, manifest: dict[str, Any], *, copied: bool) -> dict
     require(module.text_digest(root / 'app/pubspec.lock') == manifest['pubspecLockSha256'], 'lockFingerprintMismatch')
     return dict(verified=True, fileCount=len(paths), sourceTreeSha256=manifest['sourceTreeSha256'],
                 rawInventorySha256=sha(json.dumps(manifest['inputs'], sort_keys=True).encode()),
-                harnessSha256=sha(source.read_bytes()), copied=copied)
+                harnessSha256=sha(source.read_bytes()), copied=copied, inputEvidence=evidence)
 
 
 def finite_number(value: Any, low: float, high: float) -> bool:
@@ -574,7 +786,8 @@ def execute_layout(root: Path, manifest: dict[str, Any], sdk: Path, archive: Pat
                    runner: Any | None = None) -> tuple[dict[str, Any], int]:
     result: dict[str, Any] = dict(schemaVersion=1, evidenceRole='layoutOnly',
         candidate=manifest['candidate'], workflow=selection, passed=False,
-        observationAttempted=False, observationSeconds=0, checkpoints=[], commands=[],
+        observationAttempted=False, observationSeconds=0, inputEvidenceVersion=1,
+        inputEvidenceFailures=[], checkpoints=[], commands=[],
         cases=[], cleanup=dict(copyRemoved=False, generatedRemoved=False, processes=False),
         gap='asyncCrashPreReadNotControllable')
     stage = 'inputs'
@@ -582,13 +795,33 @@ def execute_layout(root: Path, manifest: dict[str, Any], sdk: Path, archive: Pat
     created_copy = False
     generated_owned: list[str] = []
     checked = False
+    def checkpoint(name: str, *, copied: bool, publish: bool = True, preserve: bool = False) -> bool:
+        preserving_failure = preserve or sys.exc_info()[0] is not None
+        try:
+            summary = verify_inputs(root, manifest, copied=copied)
+            try:
+                validate_checkpoint(dict(stage=name, **summary), manifest)
+            except Exception as error:
+                raise InputEvidenceFailure() from error
+        except Exception as error:
+            code = safe_failure_code(error)
+            evidence = error.evidence if isinstance(error, InputMismatch) else None
+            if code == 'inputEvidenceCollectionFailed':
+                result['inputEvidenceFailures'].append(dict(stage=name, code=code))
+            result['checkpoints'].append(dict(stage=name, verified=False, code=code, inputEvidence=evidence))
+            if not preserving_failure:
+                raise
+            return False
+        if publish:
+            result['checkpoints'].append(dict(stage=name, **summary))
+        return True
     try:
         require(selection.get('phase') == 'layout' and selection.get('observationEnabled') is False,
                 'observationClosed')
         require(not scratch.exists(), 'scratchPathConflict')
         scratch.mkdir(parents=True)
-        result['checkpoints'].append(dict(stage='beforeCopy', **verify_inputs(root, manifest, copied=False)))
         checked = True
+        checkpoint('beforeCopy', copied=False)
         for relative in GENERATED:
             require(not owned_path(root, relative).exists(), 'generatedPathConflict')
         generated_owned = list(GENERATED)
@@ -631,24 +864,17 @@ def execute_layout(root: Path, manifest: dict[str, Any], sdk: Path, archive: Pat
             material.read_bytes(), (root / manifest['fonts'][0]).read_bytes(),
             (root / manifest['fonts'][1]).read_bytes()]
         result['fontSha256'] = [sha(data) for data in font_bytes]
+        stage = 'copy'
         target = owned_path(root, RESERVED)
         with target.open('xb') as stream:
             stream.write((root / HARNESS).read_bytes())
         created_copy = True
-        verify_inputs(root, manifest, copied=True)
+        checkpoint('afterCopy', copied=True, publish=False)
         stage = 'pubGet'
-        def checkpoint(name: str) -> None:
-            preserving_failure = sys.exc_info()[0] is not None
-            try:
-                result['checkpoints'].append(dict(stage=name, **verify_inputs(root, manifest, copied=True)))
-            except Exception:
-                result['checkpoints'].append(dict(stage=name, verified=False, code='inputVerificationFailed'))
-                if not preserving_failure:
-                    raise
         try:
             command('pubGet', [str(flutter), 'pub', 'get', '--enforce-lockfile'])
         finally:
-            checkpoint('afterPubGet')
+            checkpoint('afterPubGet', copied=True)
         stage = 'format'
         command('format', [str(dart), 'format', '--output=none', '--set-exit-if-changed', RESERVED[4:]])
         stage = 'analyze'
@@ -668,10 +894,10 @@ def execute_layout(root: Path, manifest: dict[str, Any], sdk: Path, archive: Pat
             require(all(p.is_file() and p.read_bytes() == expected
                         for p, expected in zip(actual_fonts, font_bytes)), 'bundledFontMismatch')
         finally:
-            checkpoint('afterTests')
+            checkpoint('afterTests', copied=True)
         stage = 'complete'
     except Exception as error:
-        result['failure'] = dict(stage=stage, code=str(error) if isinstance(error, Refused) else 'operationFailed')
+        result['failure'] = dict(stage=stage, code=safe_failure_code(error))
     finally:
         errors: list[str] = []
         if created_copy:
@@ -695,17 +921,234 @@ def execute_layout(root: Path, manifest: dict[str, Any], sdk: Path, archive: Pat
             (root / p).exists() for p in generated_owned)
         result['cleanup']['processes'] = bool(result['commands']) and all(
             command.get('cleaned') is True for command in result['commands'])
-        if checked:
-            try:
-                result['checkpoints'].append(dict(stage='afterRemoval', **verify_inputs(root, manifest, copied=False)))
-            except Exception:
-                errors.append('finalInputVerificationFailed')
+        if checked and not checkpoint('afterRemoval', copied=False, preserve=True):
+            errors.append('finalInputVerificationFailed')
+            if 'failure' not in result:
+                result['failure'] = dict(stage='finalInputs', code=result['checkpoints'][-1]['code'])
         result['cleanupFailures'] = errors
-        result['passed'] = stage == 'complete' and not errors and all(result['cleanup'].values())
+        result['passed'] = (stage == 'complete' and not errors and not result['inputEvidenceFailures']
+                            and 'failure' not in result and all(result['cleanup'].values()))
+    validate_layout_result(result, manifest)
     return result, 0 if result['passed'] else failure_code
 
 
+FAILURE_CODES = frozenset((
+    'actualInputBytesMismatch', 'bundledFontMismatch', 'candidateBlobMismatch',
+    'candidateFingerprintMismatch', 'candidateIdentityMismatch', 'caseFailed', 'caseOrderMismatch',
+    'caseTestMismatch', 'checkoutHeadMismatch', 'commandCleanupFailed', 'commandExecutionFailed',
+    'commandFailed', 'commitMessageMismatch', 'copyChangedBeforeRemoval', 'duplicateCase',
+    'duplicateJsonKey', 'emptyBlobInventory', 'emptyCandidateInventory', 'eventAfterTestCompletion',
+    'extraGitBatchData', 'failedOrSkippedTest', 'fingerprintLoaderMissing', 'fixtureIdentityMismatch',
+    'flutterTestError', 'focusNotProven', 'fontInventoryMismatch', 'fullSelectionNotProven',
+    'generatedPathConflict', 'geometryBooleanMismatch', 'gitBlobMissing', 'harnessCopyMismatch',
+    'harnessMissing', 'homeNotRestored', 'hostedContextRequired', 'incompleteCase',
+    'inputEvidenceBindingMismatch', 'inputEvidenceCollectionFailed', 'inputExpectedDigestMismatch',
+    'invalidCaseDimensions', 'invalidCaseFields', 'invalidCaseState', 'invalidCommandExitCode',
+    'invalidFontLoads', 'invalidGeometry', 'invalidGitBatch', 'invalidGitCommit',
+    'invalidInputActualDigest', 'invalidInputDigest', 'invalidInputEvidenceCount',
+    'invalidInputEvidenceFields', 'invalidInputEvidenceLength', 'invalidInputMismatchFields',
+    'invalidInputMismatchIndex', 'invalidInputMismatchStatus', 'invalidInputPath',
+    'invalidLayoutEvidence', 'invalidManifest', 'invalidManifestContract', 'invalidMeasurementCount',
+    'invalidMeasurementFields', 'invalidMeasurementValue', 'invalidPartialMeasurements',
+    'invalidPrintTestId', 'invalidPushCommits', 'invalidPushMessage', 'invalidPushPayload',
+    'invalidQaSha', 'invalidRectangleSize', 'invalidRunIdentity', 'invalidSelection',
+    'invalidTestCompletion', 'invalidTestEnd', 'invalidTestEvent', 'invalidTestOutputSize',
+    'invalidTestStart', 'invalidTextScale', 'jobAssignmentFailed', 'jobCloseFailed',
+    'jobCreationFailed', 'jobLimitConfigurationFailed', 'jobProcessInventoryOverflow',
+    'jobProcessListFailed', 'jobQueryFailed', 'loadedFontSizeMismatch', 'lockFingerprintMismatch',
+    'manifestBytesMismatch', 'manifestInventoryMismatch', 'materialFontMissing',
+    'measurementOrderMismatch', 'missingRequiredCases', 'nestedRepositoryMismatch', 'nonfiniteJson',
+    'observationClosed', 'operationFailed', 'ownedDescendantsRemain', 'ownedJobTerminationFailed',
+    'ownedProcessOpenFailed', 'ownedProcessWaitFailed', 'payloadHeadMismatch', 'payloadRefMismatch',
+    'payloadRepositoryMismatch', 'primaryHitNotProven', 'primaryPointMismatch', 'primaryTargetMissed',
+    'pushCommitMismatch', 'pushContextMismatch', 'qaCandidateBlobMismatch', 'reparsePointRefused',
+    'reservedPathConflict', 'scratchPathConflict', 'sdkArchiveMismatch', 'sdkArgumentsMissing',
+    'sdkContractMismatch', 'sdkExecutableMissing', 'sdkVersionMismatch', 'sensitivityFixedPointRefused',
+    'settingsNavigationNotProven', 'snapshotCloseFailed', 'sourceFingerprintMismatch',
+    'suspendedThreadMismatch', 'symlinkRefused', 'testCaseInventoryMismatch', 'threadCloseFailed',
+    'threadOpenFailed', 'threadResumeFailed', 'threadSnapshotFailed', 'trackDidNotScroll',
+    'trackedInventoryChanged', 'unboundManifest', 'unexpectedGeneratedDirectory',
+    'unexpectedGeneratedInput', 'unknownCase', 'unsafeInputActualDigest', 'unsafeOwnedPath',
+    'windowsRunnerRequired', 'workflowRefMismatch',
+))
+
+
+def safe_failure_code(error: Exception) -> str:
+    return str(error) if isinstance(error, Refused) and str(error) in FAILURE_CODES else 'operationFailed'
+
+
+def validate_checkpoint(value: Any, manifest: dict[str, Any]) -> dict[str, Any]:
+    require(isinstance(value, dict) and value.get('stage') in CHECKPOINT_STAGES
+            and type(value.get('verified')) is bool, 'invalidLayoutEvidence')
+    if value['verified']:
+        require(set(value) == {'stage', 'verified', 'fileCount', 'sourceTreeSha256',
+                'rawInventorySha256', 'harnessSha256', 'copied', 'inputEvidence'}
+                and type(value['fileCount']) is int and value['fileCount'] == INPUT_COUNT
+                and value['sourceTreeSha256'] == manifest['sourceTreeSha256']
+                and value['rawInventorySha256'] == RAW_INVENTORY_SHA256
+                and isinstance(value['harnessSha256'], str)
+                and re.fullmatch(r'[0-9a-f]{64}', value['harnessSha256'])
+                and type(value['copied']) is bool
+                and value['copied'] is (value['stage'] not in ('beforeCopy', 'afterRemoval')),
+                'invalidLayoutEvidence')
+        evidence = validate_input_evidence(value['inputEvidence'], manifest)
+        require(evidence['mismatchCount'] == 0, 'invalidLayoutEvidence')
+    else:
+        require(set(value) == {'stage', 'verified', 'code', 'inputEvidence'}
+                and isinstance(value['code'], str) and value['code'] in FAILURE_CODES,
+                'invalidLayoutEvidence')
+        if value['code'] == 'actualInputBytesMismatch':
+            evidence = validate_input_evidence(value['inputEvidence'], manifest)
+            require(evidence['mismatchCount'] > 0, 'invalidLayoutEvidence')
+        else:
+            require(value['inputEvidence'] is None, 'invalidLayoutEvidence')
+    return value
+
+
+def validate_layout_result(value: Any, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
+    base = {'schemaVersion', 'evidenceRole', 'passed', 'observationAttempted',
+            'observationSeconds', 'inputEvidenceVersion', 'inputEvidenceFailures', 'checkpoints'}
+    execution = {'candidate', 'workflow', 'commands', 'cases', 'cleanup', 'cleanupFailures', 'gap'}
+    optional = {'failure', 'sdk', 'fontSha256', 'caseEvidenceFailure'}
+    require(isinstance(value, dict) and base <= set(value)
+            and type(value['schemaVersion']) is int and value['schemaVersion'] == 1
+            and type(value['inputEvidenceVersion']) is int and value['inputEvidenceVersion'] == 1
+            and value['evidenceRole'] == 'layoutOnly' and type(value['passed']) is bool
+            and value['observationAttempted'] is False
+            and type(value['observationSeconds']) is int and value['observationSeconds'] == 0,
+            'invalidLayoutEvidence')
+    if 'candidate' not in value:
+        require(set(value) == base | {'failure'} and value['passed'] is False
+                and value['checkpoints'] == [] and value['inputEvidenceFailures'] == []
+                and isinstance(value['failure'], dict)
+                and value['failure'].get('stage') == 'context', 'invalidLayoutEvidence')
+    else:
+        require(base | execution <= set(value) <= base | execution | optional, 'invalidLayoutEvidence')
+        if manifest is None:
+            manifest = read_manifest(ROOT / 'qa/layout/candidate_layout.json')
+        input_binding(manifest)
+        require(value['candidate'] == manifest['candidate']
+                and value['gap'] == 'asyncCrashPreReadNotControllable', 'invalidLayoutEvidence')
+        workflow = value['workflow']
+        require(isinstance(workflow, dict) and {'phase', 'observationEnabled'} <= set(workflow)
+                and set(workflow) <= {'selectorVersion', 'phase', 'requestedPhase', 'observationEnabled',
+                    'exactMessageMatched', 'commitMessageSha256', 'commit', 'run', 'runAttempt'}
+                and workflow['phase'] == 'layout' and type(workflow['observationEnabled']) is bool,
+                'invalidLayoutEvidence')
+        for field, item in workflow.items():
+            if field == 'selectorVersion':
+                require(type(item) is int and item == 1, 'invalidLayoutEvidence')
+            elif field == 'requestedPhase':
+                require(item in ('layout', 'observation'), 'invalidLayoutEvidence')
+            elif field == 'exactMessageMatched':
+                require(type(item) is bool, 'invalidLayoutEvidence')
+            elif field in ('commitMessageSha256', 'commit', 'run', 'runAttempt'):
+                pattern = (r'[0-9a-f]{64}' if field == 'commitMessageSha256' else
+                           r'[0-9a-f]{40}' if field == 'commit' else r'[1-9][0-9]{0,19}')
+                require(isinstance(item, str) and re.fullmatch(pattern, item), 'invalidLayoutEvidence')
+        checkpoints = value['checkpoints']
+        require(isinstance(checkpoints, list) and len(checkpoints) <= len(CHECKPOINT_STAGES),
+                'invalidLayoutEvidence')
+        previous, expected_failures, stopped = -1, [], False
+        for checkpoint in checkpoints:
+            validate_checkpoint(checkpoint, manifest)
+            index = CHECKPOINT_STAGES.index(checkpoint['stage'])
+            require(previous < index and (not stopped or checkpoint['stage'] == 'afterRemoval'),
+                    'invalidLayoutEvidence')
+            previous = index
+            stopped = stopped or not checkpoint['verified']
+            if checkpoint.get('code') == 'inputEvidenceCollectionFailed':
+                expected_failures.append(dict(stage=checkpoint['stage'], code='inputEvidenceCollectionFailed'))
+            if not checkpoint['verified']:
+                limit = {'beforeCopy': 0, 'afterCopy': 1, 'afterPubGet': 2,
+                         'afterTests': 5, 'afterRemoval': 5}[checkpoint['stage']]
+                require(isinstance(value['commands'], list) and len(value['commands']) <= limit,
+                        'invalidLayoutEvidence')
+        require(value['inputEvidenceFailures'] == expected_failures, 'invalidLayoutEvidence')
+        names = [item['stage'] for item in checkpoints]
+        require(not names or names[0] == 'beforeCopy' and names[-1] == 'afterRemoval',
+                'invalidLayoutEvidence')
+        if 'afterCopy' in names:
+            require(not checkpoints[names.index('afterCopy')]['verified']
+                    and 'afterPubGet' not in names and 'afterTests' not in names, 'invalidLayoutEvidence')
+        if 'afterTests' in names:
+            require('afterPubGet' in names and checkpoints[names.index('afterPubGet')]['verified'],
+                    'invalidLayoutEvidence')
+        commands = value['commands']
+        require(isinstance(commands, list) and len(commands) <= 5, 'invalidLayoutEvidence')
+        for index, command in enumerate(commands):
+            require(isinstance(command, dict) and {'stage', 'exitCode', 'cleaned'} <= set(command)
+                    and set(command) <= {'stage', 'exitCode', 'cleaned', 'elapsedSeconds', 'cleanupFailure'}
+                    and command['stage'] == ('sdk', 'pubGet', 'format', 'analyze', 'tests')[index]
+                    and type(command['exitCode']) is int and -0x80000000 <= command['exitCode'] <= 0xffffffff
+                    and type(command['cleaned']) is bool, 'invalidLayoutEvidence')
+            if 'elapsedSeconds' in command:
+                require(finite_number(command['elapsedSeconds'], 0, 3600), 'invalidLayoutEvidence')
+            if 'cleanupFailure' in command:
+                require(isinstance(command['cleanupFailure'], str)
+                        and command['cleanupFailure'] in FAILURE_CODES and not command['cleaned'],
+                        'invalidLayoutEvidence')
+            require(command['exitCode'] == 0 and command['cleaned'] or index == len(commands) - 1,
+                    'invalidLayoutEvidence')
+        if commands:
+            require(names and checkpoints[0]['verified'], 'invalidLayoutEvidence')
+        require((len(commands) < 2 or 'afterPubGet' in names)
+                and (len(commands) < 5 or 'afterTests' in names)
+                and ('afterPubGet' not in names or len(commands) >= 2)
+                and ('afterTests' not in names or len(commands) == 5)
+                and ('afterCopy' not in names or len(commands) == 1
+                     and commands[0]['exitCode'] == 0 and commands[0]['cleaned']), 'invalidLayoutEvidence')
+        cases = value['cases']
+        require(isinstance(cases, list) and len(cases) <= len(CASES), 'invalidLayoutEvidence')
+        for index, case in enumerate(cases):
+            validate_case(case, complete=False)
+            require(case['case'] == CASES[index], 'invalidLayoutEvidence')
+        cleanup = value['cleanup']
+        require(isinstance(cleanup, dict) and set(cleanup) == {'copyRemoved', 'generatedRemoved', 'processes'}
+                and all(type(item) is bool for item in cleanup.values())
+                and isinstance(value['cleanupFailures'], list) and len(value['cleanupFailures']) <= 9
+                and all(item in ('copyCleanupFailed', 'generatedCleanupFailed', 'finalInputVerificationFailed')
+                        for item in value['cleanupFailures']), 'invalidLayoutEvidence')
+        final_failed = any(item['stage'] == 'afterRemoval' and not item['verified'] for item in checkpoints)
+        require(final_failed is ('finalInputVerificationFailed' in value['cleanupFailures']), 'invalidLayoutEvidence')
+        if any(not item['verified'] for item in checkpoints) or any(item['exitCode'] != 0 for item in commands):
+            require('failure' in value, 'invalidLayoutEvidence')
+        if 'sdk' in value:
+            sdk = value['sdk']
+            require(isinstance(sdk, dict) and set(sdk) == {'frameworkVersion', 'frameworkRevision',
+                    'dartSdkVersion', 'archiveSha256'} and all(sdk[key] == manifest['sdk'][key]
+                    for key in ('frameworkVersion', 'frameworkRevision', 'dartSdkVersion'))
+                    and isinstance(sdk['archiveSha256'], str) and re.fullmatch(r'[0-9a-f]{64}', sdk['archiveSha256']),
+                    'invalidLayoutEvidence')
+        if 'fontSha256' in value:
+            require(isinstance(value['fontSha256'], list) and len(value['fontSha256']) == 3
+                    and all(isinstance(item, str) and re.fullmatch(r'[0-9a-f]{64}', item)
+                            for item in value['fontSha256']), 'invalidLayoutEvidence')
+        if 'caseEvidenceFailure' in value:
+            require(value['caseEvidenceFailure'] == 'invalidPartialMeasurements', 'invalidLayoutEvidence')
+        if value['passed']:
+            require('failure' not in value and not value['inputEvidenceFailures']
+                    and not value['cleanupFailures'] and all(cleanup.values())
+                    and workflow['observationEnabled'] is False and len(commands) == 5
+                    and all(command['exitCode'] == 0 and command['cleaned'] for command in commands)
+                    and [item['stage'] for item in checkpoints] == ['beforeCopy', 'afterPubGet', 'afterTests', 'afterRemoval']
+                    and all(item['verified'] for item in checkpoints) and len(cases) == len(CASES),
+                    'invalidLayoutEvidence')
+            for case in cases:
+                validate_case(case)
+    require(isinstance(value['inputEvidenceFailures'], list), 'invalidLayoutEvidence')
+    if 'failure' in value:
+        failure = value['failure']
+        require(isinstance(failure, dict) and set(failure) == {'stage', 'code'}
+                and failure['stage'] in ('context', 'inputs', 'sdk', 'copy', 'pubGet', 'format',
+                                         'analyze', 'tests', 'complete', 'finalInputs')
+                and isinstance(failure['code'], str) and failure['code'] in FAILURE_CODES
+                and value['passed'] is False, 'invalidLayoutEvidence')
+    return value
+
+
 def write_exclusive(path: Path, value: Any) -> None:
+    validate_layout_result(value)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('x', encoding='utf-8', newline='\n') as stream:
         json.dump(value, stream, sort_keys=True, ensure_ascii=True, indent=2, allow_nan=False)
@@ -734,8 +1177,9 @@ def main() -> int:
                                       temp / 'diagnostic-layout-private', selection)
     except Exception as error:
         result, code = dict(schemaVersion=1, evidenceRole='layoutOnly', passed=False,
-            observationAttempted=False, observationSeconds=0,
-            failure=dict(stage='context', code=str(error) if isinstance(error, Refused) else 'operationFailed')), 1
+            observationAttempted=False, observationSeconds=0, inputEvidenceVersion=1,
+            inputEvidenceFailures=[], checkpoints=[],
+            failure=dict(stage='context', code=safe_failure_code(error))), 1
     write_exclusive(output, result)
     print(json.dumps(dict(passed=result['passed'], evidenceRole='layoutOnly', exitCode=code)))
     return code
